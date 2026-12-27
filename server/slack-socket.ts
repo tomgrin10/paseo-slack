@@ -45,6 +45,9 @@ export const tokenKey = (token: string) => createHash("sha256").update(token).di
 
 const OFF: Transport = { state: "off", failures: 0, lastError: null, reason: null, since: null, connections: 0 };
 
+/** A button under one of the app's messages, not one inside a pop-up. */
+const isPress = (e: Envelope) => { const p = e.payload as { type?: string; container?: { type?: string } } | undefined; return e.type === "interactive" && p?.type === "block_actions" && p.container?.type === "message"; };
+
 export class SlackSocket {
   private readonly o: SocketOptions;
   private readonly now: () => number;
@@ -57,6 +60,7 @@ export class SlackSocket {
   private wakeUp: (() => void) | null = null;
   private woken = false;
   private taking: Promise<void> = Promise.resolve();
+  private pressing: Promise<void> = Promise.resolve();
   constructor(o: SocketOptions) { this.o = o; this.now = o.now ?? Date.now; this.backoff = o.backoff ?? { min: 1_000, max: 60_000 }; }
 
   status(): Transport { return { ...this.status_ }; }
@@ -161,8 +165,11 @@ export class SlackSocket {
         }
         if (m.type === "disconnect") { if ((m as { reason?: string }).reason === "warning") return; refresh = true; close(); return; }
         if (!m.envelope_id) return;
-        // One after the other, in the order they came. A menu or a button is somebody waiting for an answer: at once.
-        if (m.type === "events_api") this.taking = this.taking.then(() => this.receive(m, socket, close)); else void this.receive(m, socket, close);
+        // One after the other, in the order they came. The first of two presses counts, so presses keep their order too, but
+        // don't wait behind messages. A menu or a pop-up is somebody waiting for an answer: at once.
+        if (m.type === "events_api") this.taking = this.taking.then(() => this.receive(m, socket, close));
+        else if (isPress(m)) this.pressing = this.pressing.then(() => this.receive(m, socket, close));
+        else void this.receive(m, socket, close);
       });
       socket.addEventListener("close", done);
       socket.addEventListener("error", close);
