@@ -11,7 +11,7 @@ import { until } from "./support/until.ts";
 import type { ChatDelivery, ChatMessage } from "../shared/contract.ts";
 
 const ID = `${FAKE_TEAM.id}-${FAKE_DEVELOPER}`;
-const known = { app: FAKE_APP, team: FAKE_TEAM.id, bot: FAKE_BOT_USER, people: new Map([[FAKE_DEVELOPER, ID]]) };
+const known = { isCode: (t: string) => t === "K7M2QX", app: FAKE_APP, team: FAKE_TEAM.id, bot: FAKE_BOT_USER, people: new Map([[FAKE_DEVELOPER, ID]]) };
 const text = (d: ChatDelivery) => d.kind === "message" ? d.text : d.value;
 
 async function setup(t: TestContext, over: Partial<InboxOptions> = {}) {
@@ -91,13 +91,13 @@ test("a reply under an old message is found, though the message is out of reach"
   await until("both", () => got.length === 2);
   assert.deepEqual(got.map(text), ["in the thread", "a late reply"]);
 });
-test("codes, the app's own words and edits are never read back as messages", async t => {
+test("the one-time code, the app's own words and edits are never read back as messages", async t => {
   const { inbox, got, old, bot } = await setup(t), mark = old(300, "handled");
   await inbox.adopt(ID, FAKE_DM, { mark, seen: [mark], threads: [] });
-  old(50, "K7M2QX"); old(49, "own", bot); old(48, "changed", { subtype: "message_changed" }); old(47, "someone", { user: "U0STRANGER9" }); old(46, "real");
+  old(50, "K7M2QX"); old(49, "own", bot); old(48, "changed", { subtype: "message_changed" }); old(47, "someone", { user: "U0STRANGER9" }); old(46, "thanks"); old(45, "real");
   inbox.start(); await inbox.catchUp();
-  await until("read", () => got.length > 0);
-  assert.deepEqual(got.map(text), ["real"]);
+  await until("read", () => got.length > 1);
+  assert.deepEqual(got.map(text), ["thanks", "real"], "a word of six letters is a message");
 });
 test("a limit while reading back: waits as Slack asks, then goes on, and loses nothing", async t => {
   const { inbox, got, old, slack } = await setup(t), mark = old(300, "handled");

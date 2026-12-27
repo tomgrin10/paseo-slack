@@ -5,7 +5,7 @@ import { MEMBER_ID } from "../shared/slack.ts";
 import { tsMs } from "./ts.ts";
 
 /** What this plugin knows of itself and its people when an envelope arrives. */
-export type Known = { app: string; team: string; bot: string; /** Slack user ids of its people, to their ids here. */ people: ReadonlyMap<string, string> };
+export type Known = { app: string; team: string; bot: string; /** Slack user ids of its people, to their ids here. */ people: ReadonlyMap<string, string>; /** Whether words are the one-time code that is open, or the one last used. */ isCode?: (text: string) => boolean };
 export type Read =
   | { is: "delivery"; delivery: ChatDelivery }
   /** A DM from someone who isn't one of its people (or an edit): `code` when it is a one-time code and nothing else. */
@@ -60,7 +60,8 @@ export function readEnvelope(envelope: Envelope, k: Known, words = false): Read 
   return { is: "menu", user, payload: p };
 }
 
-/** A message from the DM's history, for one person. Codes, the app's own words and edits are nobody's message. */
+/** A message from the DM's history, for one person. The one-time code, the app's own words and edits are nobody's message; a word that only looks like a code ("thanks") is theirs. */
 export function readHistory(m: Raw, dm: string, person: { id: string; user: string }, k: Known): ChatMessage | null {
-  return isOwnWords(m, k) && m.user === person.user && !codeIn(m.text) ? messageOf(m, dm, k, person.id) : null;
+  const code = codeIn(m.text);
+  return isOwnWords(m, k) && m.user === person.user && !(code && k.isCode?.(code)) ? messageOf(m, dm, k, person.id) : null;
 }

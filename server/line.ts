@@ -82,7 +82,8 @@ export class Line {
 
   async known(): Promise<Known | null> {
     const l = await this.read();
-    return l.app && l.team && l.bot ? { app: l.app, team: l.team.id, bot: l.bot, people: new Map(Object.values(l.people).map(p => [p.user, p.id])) } : null;
+    return l.app && l.team && l.bot ? { app: l.app, team: l.team.id, bot: l.bot, people: new Map(Object.values(l.people).map(p => [p.user, p.id])),
+      isCode: t => [l.code?.hash, l.used?.hash].some(h => !!h && same(sha(t), h)) } : null;
   }
   async people(): Promise<Person[]> { return Object.values((await this.read()).people); }
   async person(id?: string): Promise<Person | null> { const all = await this.people(); return id === undefined ? all[0] ?? null : all.find(p => p.id === id) ?? null; }
