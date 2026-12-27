@@ -1,7 +1,7 @@
 // One side of a move in a process of its own, so a test can kill or freeze it as a crash or a sleeping computer would.
 // The test is Paseo in between: `call` goes out as a line of JSON, answers and calls come in the same way.
 import { createInterface } from "node:readline";
-import { appendFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
 import { SlackService } from "../../server/service.ts";
 import { FakeFollowUp } from "./fake-follow-up.ts";
 
@@ -27,8 +27,14 @@ if (side === "slack") {
     throw new Error(rpc);
   };
 } else {
-  // Its Assistant's list, on disk before it answers.
-  const f = new FakeFollowUp({ home, base, at, log: line => say({ log: line }), onMessage: d => appendFile(got, `${d.kind === "message" ? d.text : d.value}\n`) });
+  // Its Assistant's list, on disk before it answers. Killed between the two, it is asked again about that one message, the
+  // last in the list, and knows it (docs/contract.md). Any other one that comes twice is written twice, and the test fails.
+  let last = (await readFile(got, "utf8").catch(() => "")).split("\n").filter(Boolean).at(-1) ?? null;
+  const f = new FakeFollowUp({ home, base, at, log: line => say({ log: line }), onMessage: async d => {
+    const text = d.kind === "message" ? d.text : d.value, again = text === last;
+    last = null;
+    if (!again) await appendFile(got, `${text}\n`);
+  } });
   start = async () => { f.start(); };
   handle = async (rpc, input) => {
     if (rpc === "follow.slack-handover") return f.handover(input);
