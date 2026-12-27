@@ -59,8 +59,9 @@ test("someone who goes on writing is passed on after the longest wait; a thread 
   c.slack.say("in the thread", { thread_ts: root });
   const pen = setInterval(() => c.slack.say("more"), 50);
   try { await until("the first part", () => c.agents.sent.some(s => /first/.test(s.text))); } finally { clearInterval(pen); }
-  await until("the thread", () => c.agents.sent.some(s => s.text.startsWith(`From Slack (thread ${root})`)));
+  await until("the thread", () => c.agents.sent.some(s => /in the thread/.test(s.text)));
   const thread = c.agents.sent.find(s => /in the thread/.test(s.text))!;
+  assert.ok(thread.text.startsWith(`From Slack (thread ${root})`));
   assert.doesNotMatch(thread.text, /first|more/);
 });
 
