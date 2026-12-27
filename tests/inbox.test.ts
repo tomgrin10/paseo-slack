@@ -137,6 +137,16 @@ test("kept until the taker says it saved it, over a restart, in order; told once
   assert.deepEqual(got, ["one", "two"]); assert.deepEqual(told, ["one"]);
   assert.equal((await again.waitingCount()).count, 0);
 });
+test("told once, though other messages are being saved at that moment", async t => {
+  const told: string[] = []; let tries = 0;
+  const { inbox, live } = await setup(t, { backoff: { min: 0, max: 0 }, tellMs: 0, deliver: async () => { tries++; await new Promise(r => setImmediate(r)); throw new Error("away"); }, waiting: async e => { told.push(e.id); } });
+  const at0 = Math.floor(Date.now() / 1000), say = (n: number) => inbox.take(live(`m${n}`, `${at0}.000${100 + n}`));
+  inbox.start(); await inbox.catchUp();
+  await say(0); await Promise.all(Array.from({ length: 30 }, (_, i) => say(i + 1)));
+  await until("told", () => told.length > 0); const at = tries;
+  await until("tried on", () => tries > at + 50);
+  assert.equal(told.length, 1);
+});
 test("a button press comes once, however often Slack sends it", async t => {
   const { inbox, got } = await setup(t), r = readEnvelope({ type: "interactive", payload: pressPayload("yes") } as never, known);
   assert.equal(r.is, "delivery");

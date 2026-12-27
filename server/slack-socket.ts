@@ -56,6 +56,7 @@ export class SlackSocket {
   private current: SocketLike | null = null;
   private wakeUp: (() => void) | null = null;
   private woken = false;
+  private taking: Promise<void> = Promise.resolve();
   constructor(o: SocketOptions) { this.o = o; this.now = o.now ?? Date.now; this.backoff = o.backoff ?? { min: 1_000, max: 60_000 }; }
 
   status(): Transport { return { ...this.status_ }; }
@@ -159,7 +160,9 @@ export class SlackSocket {
           return;
         }
         if (m.type === "disconnect") { if ((m as { reason?: string }).reason === "warning") return; refresh = true; close(); return; }
-        if (m.envelope_id) void this.receive(m, socket, close);
+        if (!m.envelope_id) return;
+        // One after the other, in the order they came. A menu or a button is somebody waiting for an answer: at once.
+        if (m.type === "events_api") this.taking = this.taking.then(() => this.receive(m, socket, close)); else void this.receive(m, socket, close);
       });
       socket.addEventListener("close", done);
       socket.addEventListener("error", close);

@@ -307,7 +307,8 @@ export class Inbox {
       this.tellTimer = null;
       void this.locked(async s => {
         const still = s.entries.find(e => e.id === entry.id);
-        if (!still || aside(still) || this.stopped) return null;
+        // Another try may have started this a second time before the first was written down.
+        if (!still || aside(still) || this.stopped || s.entries.some(e => e.told && !aside(e))) return null;
         still.told = true; await this.save(); return still;
       }).then(still => still && this.o.waiting!(still)).catch(error => { this.o.log?.(`couldn't say that a message is waiting: ${String((error as Error)?.message ?? error).slice(0, 200)}`); });
     }, Math.max(0, entry.at + (this.o.tellMs ?? TELL_MS) - this.now()));
