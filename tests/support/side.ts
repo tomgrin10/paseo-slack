@@ -24,6 +24,7 @@ if (side === "slack") {
   handle = async (rpc, input) => {
     if (rpc === "act") { await s.act(input); return null; }
     if (rpc === "setup") return s.setup(true);
+    if (rpc === "paste") return s.paste(input.text, input.box);
     if (rpc === "send" || rpc === "slack.send") return s.out.send(input);
     if (rpc === "slack.edit") return s.out.edit(input);
     if (rpc === "slack.status") return s.status();

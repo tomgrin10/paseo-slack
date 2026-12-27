@@ -194,3 +194,40 @@ for (const step of ["quiet", "returned"])
     await until("it is decided", async () => ["slack", "follow-up"].includes(await c.owner()));
     await c.endsWith(await c.owner() as Side);
   });
+
+// One side is removed in the middle and the other wasn't running when the time was up: nobody is left who may settle it by
+// itself, so a person's press has to.
+for (const [how, dies] of [["before Follow-up saw it", null], ["when Follow-up was connected and hadn't confirmed", "took"]] as const)
+  test(`removed on the way back, ${how}: one press in Follow-up connects it again`, { skip: CHECKOUT ? false : "the press is Follow-up's own code" }, async t => {
+    const c = await on({}, LONG_MS); t.after(() => c.close());
+    await move(c); await until("moved", async () => await c.owner() === "slack");
+    await until("it is written down", async () => (await c.ask("slack", "setup", {})).move.state === "moved");
+    c.trialMs = TRIAL_MS;
+    await c.kill("slack"); await c.run("slack", dies ? null : "returned");
+    await until("it is connected", () => c.slack.open() === 1);
+    await c.kill("follow-up"); await c.run("follow-up", dies);
+    await move(c, "move-back");
+    if (dies) { await until("Follow-up died", () => !c.procs["follow-up"]); await c.kill("slack"); } else { await until("it died", () => !c.procs.slack); await c.kill("follow-up"); }
+    await until("the time is up", async () => await c.owner() === "expired");
+    c.say("while nobody had it");
+    await c.run("follow-up");
+    await until("it says so", async () => (await c.ask("follow-up", "status", {})).moved?.state === "gone");
+    assert.equal(c.slack.open(), 0, "never by itself");
+    await c.ask("follow-up", "again", {});
+    await c.endsWith("follow-up");
+  });
+
+test("Follow-up is removed in the middle of a move here, and this side wasn't there in time: the two keys pasted here connect it", async t => {
+  const c = await on({ slack: "hello" }); t.after(() => c.close());
+  await move(c); await until("it died", () => !c.procs.slack); await c.kill("follow-up");
+  await until("the time is up", async () => await c.owner() === "expired");
+  c.say("while nobody had it");
+  await c.run("slack");
+  await until("the move ended", async () => (await c.ask("slack", "setup", {})).move.state === "none");
+  assert.equal(c.slack.open(), 0, "never by itself");
+  for (const [box, text] of [["app", c.slack.appToken], ["bot", c.slack.botToken]]) assert.equal((await c.ask("slack", "paste", { box, text })).ok, true);
+  await until("connected", async () => (await c.ask("slack", "setup", {})).state === "connected");
+  // Installed again, it gets the messages as before, and doesn't connect.
+  await c.run("follow-up");
+  await c.endsWith("slack");
+});
