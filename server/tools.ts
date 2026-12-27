@@ -33,12 +33,12 @@ export function describe(v: SetupView): string {
     v.others ? "Another program also reads this app with the same keys, so some messages may go there. Only one may." : null,
     v.connected && (v.person ? `It answers one person: ${v.person.user}.` : "Nobody is connected yet: a person sends the one-time code to the app in Slack."),
     v.code?.state === "open" ? `One-time code: ${v.code.code} (until ${at(v.code.expiresAt)}).` : v.code ? "The one-time code ran out. Make a new one with do: code." : null,
-    v.connected && (v.chat ? `Messages go to ${v.chat.label}${v.chat.there ? "" : ", which isn't running"}.` : "Nobody is chosen to get the messages."),
+    v.connected && (v.chat ? `Messages go to ${v.chat.agent ? `the agent "${v.chat.label}" (${v.chat.agent})` : v.chat.label}${v.chat.there ? "" : v.chat.agent ? ", which isn't there any more" : ", which isn't running"}.` : "Nobody is chosen to get the messages."),
     v.menu ? `The message menu goes to ${v.menu.label}${v.menu.there ? "" : ", which isn't running"}.` : null,
     v.menuNeeds ? `The message menu needs one more permission (${MENU_SCOPE}). The person adds it in Slack (steps in Settings, Slack), and a workspace admin may have to approve it. Everything else keeps working meanwhile.` : null,
     v.waiting.count ? `${v.waiting.count} waiting to be passed on, the oldest from ${at(v.waiting.oldest!)}.` : null,
     v.waiting.refused ? `${v.waiting.refused} ${v.chat?.label ?? "nobody"} refuses. They are kept and tried again now and then. do: chat with another choice passes them on, do: let-go drops them.` : null,
-    v.offers.length ? `Can be chosen: ${v.offers.map(o => `${o.plugin} (${[o.chat && "chat", o.menu && "menu"].filter(Boolean).join(", ")})`).join("; ")}.` : null,
+    v.connected && `Can be chosen: ${[...v.offers.map(o => `${o.plugin} (${[o.chat && "chat", o.menu && "menu"].filter(Boolean).join(", ")})`), "any agent (chat)"].join("; ")}.`,
     m.state === "none" ? null : m.state === "moved" ? `This app came from ${m.name} and can go back there with do: move-back.${m.why ? ` ${m.why}` : ""}`
       : m.state === "moving" ? `Moving here from ${m.name}.` : m.state === "returning" ? `Going back to ${m.name}.` : m.state === "failed" ? `The move from ${m.name} didn't work. ${m.why ?? ""}`.trim() : null,
   ];
@@ -63,19 +63,21 @@ export function slackTools(service: SlackService) {
       do: z.enum(["look", "keys", "code", "chat", "menu", "name", "check", "move", "move-back", "let-go", "disconnect"]).default("look")
         .describe("keys: connect the app. code: a new one-time code. chat, menu: who gets the messages, or the message menu. check: ask Slack again. move, move-back, let-go and disconnect first say what will happen"),
       plugin: z.string().nullable().optional().describe("For chat and menu: a plugin id, as look lists them, or null for nobody"),
+      agent: z.string().max(200).optional().describe("For chat, instead of plugin: the id of the agent that gets the messages, or \"me\" for yourself"),
       name: z.string().max(80).optional().describe("For name"),
       appKeyFile: z.string().optional().describe("For keys: the path of the attached secret with the app-level token (xapp-). Never read the file."),
       botKeyFile: z.string().optional().describe("For keys: the path of the attached secret with the bot token (xoxb-). Never read the file."),
       confirm: z.boolean().optional().describe("For move, move-back, let-go and disconnect: the user agreed"),
     }),
-    async execute(i) {
+    async execute(i, { agent }) {
       const done = async (first: string | null = null, did = true) => { const v = await service.setup(true); return { text: [first, describe(v)].filter(Boolean).join("\n"), structuredContent: { ...did ? { done: true } : {}, ...data(v) } }; };
       const no = (text: string) => ({ text, structuredContent: { done: false, why: text } });
       try {
         switch (i.do) {
           case "look": return done(null, false);
           case "chat": case "menu":
-            if (i.plugin === undefined) return no("Say which plugin, or null for nobody.");
+            if (i.do === "chat" && i.agent) { await service.act({ do: "chat", plugin: null, agent: i.agent === "me" ? agent.id : i.agent }); return done(); }
+            if (i.plugin === undefined) return no(i.do === "chat" ? "Say which agent or plugin, or plugin: null for nobody." : "Say which plugin, or null for nobody.");
             await service.act({ do: i.do, plugin: i.plugin }); return done();
           case "name": if (i.name === undefined) return no("Say the name."); await service.act({ do: "name", name: i.name }); return done("Saved. It shows on the next app made from here.");
           case "keys": {
@@ -92,4 +94,28 @@ export function slackTools(service: SlackService) {
     },
   });
   return [setup];
+}
+
+const thread = z.string().regex(/^(new|\d{1,12}\.\d{6})$/).optional().describe("The thread, as the message from Slack names it. Leave it out for the one you are answering, or answered last; \"new\" for a new message.");
+/** For the agent that gets the messages, and nobody else: checked again at every call, as an old session keeps its tools. */
+export function agentTools(service: SlackService) {
+  const at = (t: string | undefined) => t === "new" ? null : t;
+  const run = async (agent: string, what: (person: string) => Promise<{ sent: boolean; refused?: { words: string } }>, done: string) => {
+    const p = await service.personOf(agent), r = p ? await what(p.id) : { sent: false, refused: { words: "You don't get the messages from Slack any more, so you can't write there." } };
+    return { text: r.sent ? done : `Not sent. ${r.refused?.words ?? ""}`.trim(), structuredContent: { sent: r.sent }, ...(r.sent ? {} : { isError: true }) };
+  };
+  return [
+    defineAgentTool({
+      name: "slack_send", title: "Write in Slack",
+      description: "Write to the user in Slack, in markdown. You don't need it to answer: your last message in a turn that a message from Slack started is posted there by itself. Use it for news while you work, or when something else started the turn. Once you used it in a turn, nothing of that turn is posted by itself, so send the answer with it too.",
+      input: z.object({ text: z.string().min(1).max(100_000), thread }),
+      execute: (i, { agent }) => run(agent.id, p => service.agentChat.say(agent.id, p, i.text, at(i.thread)), "Sent."),
+    }),
+    defineAgentTool({
+      name: "slack_ask", title: "Ask in Slack",
+      description: "Ask the user in Slack with buttons to press. The answer comes as a message of its own, so end your turn if you can't go on without it. They can also answer in words.",
+      input: z.object({ question: z.string().min(1).max(2_900), options: z.array(z.object({ label: z.string().min(1).max(75), description: z.string().max(300).optional() })).min(2).max(5), thread }),
+      execute: (i, { agent }) => run(agent.id, p => service.agentChat.ask(agent.id, p, i.question, i.options, at(i.thread)), "Asked. The answer comes as a message of its own."),
+    }),
+  ];
 }

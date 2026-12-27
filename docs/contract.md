@@ -4,7 +4,7 @@ Call these through Paseo's plugin RPC. The types are in `shared/contract.ts`. Ev
 
 | Call | What it does |
 |---|---|
-| `slack.status` | connected or not, the app and workspace ids, its permissions, the person, who has the messages and who the menu |
+| `slack.status` | connected or not, the app and workspace ids, its permissions, the person, who has the messages (`chat`: a plugin, `agent`: an agent) and who the menu |
 | `slack.take` | "I can take messages (`chat`) or the message menu (`menu`), at this RPC of mine." Call it at every start. It is an offer: the person chooses in Settings. The answer says what is yours now |
 | `slack.send` | text and blocks into the person's own chat with the app, `thread` for a reply. Once per `key`, also when asked twice |
 | `slack.edit` | changes a message that was sent with `slack.send` |

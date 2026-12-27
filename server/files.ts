@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
+import { copyFile, link, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
 import { sleep } from "./backoff.ts";
@@ -13,7 +13,7 @@ import type { ChatDelivery, FileSource, Refusal } from "../shared/contract.ts";
  */
 type Known = { person: string; at: number; url: string; bytes: number; type: string };
 export type FileAnswer = { state: "ready" | "loading" | "refused"; path: string | null; bytes: number; type: string; refused?: Refusal };
-const KEPT = 2000, KEEP_MS = 24 * 60 * 60_000, ANSWER_WITHIN_MS = 20_000, HOPS = 3;
+const KEPT = 2000, KEEP_MS = 24 * 60 * 60_000, ANSWER_WITHIN_MS = 20_000, HOPS = 3, NAMED_WITHIN_MS = 3 * 60_000;
 
 class Refused extends Error { readonly code: string; readonly retry: boolean; constructor(code: string, words: string, retry = false) { super(words); this.code = code; this.retry = retry; } }
 
@@ -57,6 +57,18 @@ export class Files {
     const run = this.loading.get(id) ?? this.fetch(id, f, max).finally(() => this.loading.delete(id));
     this.loading.set(id, run);
     return Promise.race([run, sleep(ANSWER_WITHIN_MS).then((): FileAnswer => ({ state: "loading", path: null, bytes: f.bytes, type: f.type }))]);
+  }
+
+  /** The same, on this computer once it returns, under a name that ends as its kind does: programs go by that. */
+  async named(id: string, max: number, name: string, type: string): Promise<{ path: string } | { why: string }> {
+    let f = await this.get(id, max);
+    for (const end = Date.now() + NAMED_WITHIN_MS; f.state === "loading" && Date.now() < end;) f = await this.get(id, max);
+    if (f.state !== "ready" || !f.path) return { why: f.refused?.words ?? "It took too long to load." };
+    const ending = /\.([a-z0-9]{1,5})$/i.exec(name)?.[1]?.toLowerCase() ?? /^(?:image|audio|video)\/([a-z0-9]{1,5})\b/.exec(type)?.[1];
+    if (!ending) return { path: f.path };
+    const path = `${f.path}.${ending}`;
+    try { await link(f.path, path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") await copyFile(f.path, path); }
+    return { path };
   }
 
   private async fetch(id: string, f: Known, max: number): Promise<FileAnswer> {

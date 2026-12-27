@@ -19,7 +19,8 @@ export const setupView = z.object({
   boxes: z.object({ app: box, bot: box, why: words.nullable() }),
   code: z.object({ state: z.enum(["open", "expired"]), code: z.string().nullable(), expiresAt: z.number(), left: z.number().nullable() }).nullable(),
   person: z.object({ id: z.string(), user: z.string() }).nullable(),
-  chat: z.object({ plugin: z.string(), label: z.string(), there: z.boolean() }).nullable(),
+  /** A plugin or an agent. `there`: the plugin runs, the agent isn't archived. */
+  chat: z.object({ plugin: z.string().nullable(), agent: z.string().nullable(), label: z.string(), there: z.boolean() }).nullable(),
   menu: z.object({ plugin: z.string(), label: z.string(), there: z.boolean() }).nullable(),
   offers: z.array(z.object({ plugin: z.string(), label: z.string(), chat: z.boolean(), menu: z.boolean() })),
   /** The menu needs one more permission that this app doesn't have yet. */
@@ -30,10 +31,12 @@ export const setupView = z.object({
 export type SetupView = z.infer<typeof setupView>;
 export const setupRpc = defineRpc({ name: "slack.setup", input: z.object({ fresh: z.boolean().optional() }), output: setupView });
 export const pasteRpc = defineRpc({ name: "slack.paste", input: z.object({ box: z.enum(["app", "bot"]), text: z.string().max(1000).nullable() }), output: z.object({ answer: pasteAnswer.nullable(), view: setupView }) });
+/** The agents to choose from, asked only while somebody chooses. */
+export const agentsRpc = defineRpc({ name: "slack.agents", input: z.object({}), output: z.object({ agents: z.array(z.object({ id: z.string(), title: z.string(), project: z.string().nullable() })) }) });
 export const actInput = z.discriminatedUnion("do", [
   z.object({ do: z.literal("name"), name: z.string().max(80) }),
   z.object({ do: z.literal("code") }),
-  z.object({ do: z.literal("chat"), plugin: z.string().nullable() }),
+  z.object({ do: z.literal("chat"), plugin: z.string().nullable(), /** Instead of a plugin. */ agent: z.string().max(200).optional() }),
   z.object({ do: z.literal("menu"), plugin: z.string().nullable() }),
   z.object({ do: z.literal("move") }),
   z.object({ do: z.literal("move-back") }),

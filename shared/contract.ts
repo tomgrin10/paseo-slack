@@ -45,7 +45,8 @@ export const statusRpc = defineRpc({ name: "slack.status", input: z.object({ v: 
   v: V, connected: z.boolean(), state: z.string(), app: z.string().nullable(), team: z.string().nullable(),
   person: z.object({ id: z.string(), user: z.string(), team: z.string(), dm: z.string().nullable() }).nullable(),
   /** The bot token's permissions, once Slack said them. */
-  scopes: z.array(z.string()), chat: z.string().nullable(), menu: z.string().nullable(),
+  scopes: z.array(z.string()), /** The plugin that gets the messages, or the agent. */
+  chat: z.string().nullable(), agent: z.string().nullable(), menu: z.string().nullable(),
 }) });
 export const takeRpc = defineRpc({ name: "slack.take", input: z.object({ v: V, plugin: pluginId, label: z.string().trim().min(1).max(60),
   chat: rpcName.nullable().default(null), menu: rpcName.nullable().default(null) }), output: z.object({ chat: z.boolean(), menu: z.boolean() }) });

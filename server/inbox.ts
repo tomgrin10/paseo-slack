@@ -99,6 +99,14 @@ export class Inbox {
     });
     this.kick();
   }
+  /** Taken once, and handed back: whoever got them can't pass them on. They wait again, in their old place. */
+  async back(deliveries: ChatDelivery[]): Promise<void> {
+    await this.locked(async s => {
+      for (const d of deliveries) if (!s.entries.some(e => e.id === d.id)) this.enter(s, d);
+      await this.save();
+    });
+    this.kick();
+  }
   /** The person lets go of what is set aside. */
   async letGo(): Promise<void> { await this.locked(async s => { s.entries = s.entries.filter(e => !aside(e)); await this.save(); }); this.kick(); }
   /** Everything of `app`; another app's notes say nothing about this one. */
@@ -227,11 +235,14 @@ export class Inbox {
     if (p.seen.includes(d.ts)) return false;
     this.saw(p, d.ts);
     this.thread(p, d.thread ?? d.ts, d.ts);
+    this.enter(s, d);
+    return true;
+  }
+  private enter(s: State, d: ChatDelivery): void {
     s.entries.push({ id: d.id, person: d.person.id, delivery: d, at: this.now(), tries: 0 });
     // What was read back goes before what came after it. Presses stay where they came.
     const messages = s.entries.filter(e => e.person === d.person.id && e.delivery.kind === "message").sort((a, b) => compareTs(a.delivery.ts, b.delivery.ts));
     s.entries = s.entries.map(e => e.person === d.person.id && e.delivery.kind === "message" ? messages.shift()! : e);
-    return true;
   }
   private saw(p: PersonInbox, ts: string): void { p.seen = [...p.seen, ts].sort(compareTs).slice(-SEEN_KEPT); }
   private thread(p: PersonInbox, root: string, at: string): void {

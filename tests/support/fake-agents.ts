@@ -1,0 +1,34 @@
+// Paseo's agents as this plugin sees them: what it sends them, and turns a test makes up.
+import type { AgentInfo, Agents, Turn } from "../../server/agent-chat.ts";
+
+export class FakeAgents implements Agents {
+  readonly all = new Map<string, AgentInfo>();
+  readonly sent: { agent: string; text: string; id: string }[] = [];
+  readonly refreshed: string[] = [];
+  readonly history = new Map<string, Turn[]>();
+  asked = 0;
+  /** Paseo can't be asked. */
+  down = false;
+  /** The next sends arrive, but their answer gets lost. */
+  lost = 0;
+  private n = 0;
+  constructor() { for (const [id, title] of [["agent-one", "Site"], ["agent-two", "Shop"]] as const) this.all.set(id, { id, title, status: "idle", archived: false, project: "acme", next: false }); }
+  private up(): void { this.asked++; if (this.down) throw new Error("Paseo isn't there"); }
+  get = async (id: string) => { this.up(); return this.all.get(id) ?? null; };
+  list = async () => { this.up(); return [...this.all.values()]; };
+  send = async (agent: string, text: string, id: string) => {
+    this.up();
+    const was = this.sent.find(s => s.id === id);
+    if (was && was.text !== text) throw new Error("agent_request_key_conflict");
+    if (!was) this.sent.push({ agent, text, id });
+    if (this.lost-- > 0) throw new Error("no answer");
+  };
+  turns = async (id: string) => { this.up(); return structuredClone(this.history.get(id) ?? []); };
+  refresh = async (id: string) => { this.up(); this.refreshed.push(id); };
+  /** A turn that asked `prompts` and ended with `answer`. Returns its id. */
+  turn(agent: string, prompts: (string | null)[], answer: string | null, o: { ended?: boolean; began?: number } = {}): string {
+    const id = `turn-${++this.n}`;
+    this.history.set(agent, [...this.history.get(agent) ?? [], { id, began: o.began ?? Date.now(), prompts, answer, ended: o.ended ?? answer !== null }]);
+    return id;
+  }
+}

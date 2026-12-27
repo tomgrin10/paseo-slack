@@ -4,7 +4,9 @@ import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
 import { LineOwner } from "./line-owner/index.ts";
 import { WorkerLock } from "./worker-lock.ts";
 import { SlackSocket, type Envelope, type SocketLike } from "./slack-socket.ts";
-import { Line, isSetUp, type Target } from "./line.ts";
+import { Line, isSetUp, type Person, type PluginTarget, type Target } from "./line.ts";
+import { AgentChat, agentChatFile, type Agents } from "./agent-chat.ts";
+import { hear } from "./voice.ts";
 import { Inbox, inboxFile, Refused, type Entry } from "./inbox.ts";
 import { Out, refusalOf, sentFile } from "./out.ts";
 import { Files } from "./files.ts";
@@ -12,7 +14,7 @@ import { Move } from "./move.ts";
 import { menu, MENU_MS } from "./menu.ts";
 import { readEnvelope, readHistory } from "./events.ts";
 import type { PluginCallResult } from "./call-plugin/index.ts";
-import { menuAnswerSchema, PLUGIN_ID, savedSchema, type MenuCall } from "../shared/contract.ts";
+import { menuAnswerSchema, PLUGIN_ID, type ChatDelivery, savedSchema, type MenuCall } from "../shared/contract.ts";
 import type { ActInput, PasteAnswer, SetupView } from "../shared/setup.ts";
 import { createLink, dmUrl, manifestText, MENU_SCOPE } from "../shared/slack.ts";
 import { appPages, explainSlackError } from "../shared/slack-setup/index.mjs";
@@ -24,6 +26,9 @@ import { appPages, explainSlackError } from "../shared/slack-setup/index.mjs";
 export type ServiceOptions = {
   paseoHome?: string;
   call: (plugin: string, rpc: string, input: unknown, timeoutMs: number) => Promise<PluginCallResult>;
+  agents?: Agents;
+  /** How long an agent's messages are collected, and how a clip becomes text (tests). */
+  collect?: { quiet: number; most: number }; hear?: (path: string) => Promise<string | null>;
   /** Which plugins run now, or null when that couldn't be asked. */
   running?: () => Promise<ReadonlySet<string> | null>;
   /** The connection to Paseo is needed often from now on, or not any more. */
@@ -37,6 +42,7 @@ export type ServiceOptions = {
   at?: (step: string) => void;
 };
 type Offer = { label: string; chat: string | null; menu: string | null };
+const FILE_MAX = 50 * 1024 * 1024, NO_AGENTS = async (): Promise<never> => { throw new Error("Paseo can't be asked."); };
 const SCOPES_MS = 10_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3;
 
 export class SlackService {
@@ -47,6 +53,8 @@ export class SlackService {
   readonly out: Out;
   readonly files: Files;
   readonly move: Move;
+  readonly agentChat: AgentChat;
+  private readonly agents: Agents;
   readonly owner: LineOwner;
   private readonly lock: WorkerLock;
   private readonly socket: SlackSocket;
@@ -75,6 +83,12 @@ export class SlackService {
       read: (m, person, dm) => this.reading ? readHistory(m, dm, { id: person, user: this.reading.users.get(person) ?? "" }, this.reading.known) : null,
       deliver: entry => this.deliver(entry), waiting: entry => this.sayWaiting(entry), refused: entry => this.sayRefused(entry), asideMs: o.asideMs,
     });
+    this.agents = o.agents ?? { get: NO_AGENTS, list: NO_AGENTS, send: NO_AGENTS, turns: NO_AGENTS, refresh: NO_AGENTS };
+    this.agentChat = new AgentChat({
+      file: agentChatFile(this.directory), agents: this.agents, now: o.now, collect: o.collect, backoff: o.backoff, tellMs: o.tellMs, log: o.log,
+      path: (s, name, type) => this.files.named(s.at, FILE_MAX, name, type), hear: o.hear ?? (path => hear(path, { paseoHome: home, log: o.log })),
+      send: i => this.out.send(i), edit: i => this.out.edit(i), back: d => this.inbox.back(d),
+    });
     this.socket = new SlackSocket({
       token: () => this.line.appToken(), api: t => this.line.api(t), may: () => this.may(), open: o.open, now: o.now, backoff: o.backoff, log: o.log,
       onEnvelope: e => this.envelope(e), onHello: h => this.hello(h), onClosed: () => { this.caughtUp = false; this.inbox.closed(); },
@@ -102,6 +116,7 @@ export class SlackService {
   async start(): Promise<void> {
     if (!await isSetUp(this.directory) && !await this.move.underWay()) return;
     if (!await this.takeLock() || this.stopped) return;
+    await this.agentChat.start();
     this.inbox.start();
     if (await this.move.underWay()) await this.move.resume(); else await this.connect();
   }
@@ -111,6 +126,7 @@ export class SlackService {
     if (this.othersTimer) clearTimeout(this.othersTimer);
     await this.socket.stop();
     await this.inbox.stop();
+    await this.agentChat.stop();
     await this.lock.release();
   }
 
@@ -123,6 +139,7 @@ export class SlackService {
   private async connect(): Promise<void> {
     if (this.stopped || !await this.takeLock() || this.stopped) return;
     this.o.keepWarm?.(true);
+    await this.agentChat.start();
     this.inbox.start();
     this.socket.start();
     if (this.socket.status().state === "held") this.socket.wake();
@@ -166,7 +183,7 @@ export class SlackService {
       const only = Object.entries(await this.readOffers()).filter(([, f]) => f.chat);
       const done = await this.line.tryCode(read.code, read.user, only.length === 1 ? { kind: "plugin", plugin: only[0]![0] } : null);
       if (done.said === "paired") {
-        for (const id of done.left) await this.inbox.forget(id);
+        for (const id of done.left) { await this.inbox.forget(id); await this.agentChat.forget(id); }
         await this.inbox.use(known.app);
         await this.inbox.consumed(done.person.id, read.dm, read.ts);
         const chat = await this.chatOf(done.person.chat);
@@ -181,9 +198,12 @@ export class SlackService {
     await this.line.drop();
   }
 
-  private async chatOf(t: Target | null): Promise<string | null> { return t ? (await this.readOffers())[t.plugin]?.label ?? t.plugin : null; }
+  private async chatOf(t: Target | null): Promise<string | null> { return t?.kind === "agent" ? t.label : t ? (await this.readOffers())[t.plugin]?.label ?? t.plugin : null; }
   private async deliver(entry: Entry): Promise<void> {
-    const p = await this.line.person(entry.person), offer = p?.chat ? (await this.readOffers())[p.chat.plugin] : null;
+    if (entry.delivery.kind === "press" && await this.agentChat.press(entry.delivery)) return;
+    const p = await this.line.person(entry.person);
+    if (p?.chat?.kind === "agent") return this.toAgent(entry.delivery, p.chat.agent, p.chat.label);
+    const offer = p?.chat ? (await this.readOffers())[p.chat.plugin] : null;
     if (!p?.chat || !offer?.chat) throw new Error("Nobody is chosen to get the messages.");
     const r = await this.o.call(p.chat.plugin, offer.chat, await this.files.hide(entry.delivery), 25_000);
     if (r.status === "absent") throw new Error(`${offer.label} isn't running.`);
@@ -192,6 +212,16 @@ export class SlackService {
     if (r.status === "unknown") throw new Error(`${offer.label} didn't answer (${r.reason}).`);
     if (!savedSchema.safeParse(r.value).success) throw new Refused(`${offer.label} didn't take it.`);
   }
+  private async toAgent(d: ChatDelivery, agent: string, label: string): Promise<void> {
+    if (d.kind === "press") { await this.out.send({ key: `over:${d.id}`, person: d.person.id, thread: d.ts, text: `This button is from before ${label} got your messages. Write what you want here instead.` }); return; }
+    const a = await this.agents.get(agent);
+    if (!a || a.archived) throw new Error(`${label} isn't there any more.`);
+    const hidden = await this.files.hide(d);
+    if (hidden.kind === "message") await this.agentChat.take(hidden, agent);
+  }
+  /** The person whose messages this agent gets: only for them, and only while it is chosen, may it write to Slack. */
+  async personOf(agent: string): Promise<Person | null> { return (await this.line.people()).find(p => p.chat?.kind === "agent" && p.chat.agent === agent) ?? null; }
+  async listAgents(): Promise<{ id: string; title: string; project: string | null }[]> { return (await this.agents.list()).map(({ id, title, project }) => ({ id, title, project })); }
   private async sayRefused(entry: Entry): Promise<void> {
     const p = await this.line.person(entry.person), chat = await this.chatOf(p?.chat ?? null) ?? "whoever gets your messages", d = entry.delivery, press = d.kind === "press";
     await this.out.send({ key: `refused:${entry.id}`, person: entry.person, thread: d.kind === "message" ? d.thread ?? d.ts : d.ts,
@@ -207,8 +237,9 @@ export class SlackService {
   async take(plugin: string, offer: Offer): Promise<{ chat: boolean; menu: boolean }> {
     await this.offer(plugin, offer);
     const p = await this.line.person();
-    if (await isSetUp(this.directory)) { if (p?.chat?.plugin === plugin) await this.inbox.retry(); else this.inbox.kick(); }
-    return { chat: p?.chat?.plugin === plugin, menu: p?.menu?.plugin === plugin };
+    const chat = p?.chat?.kind === "plugin" && p.chat.plugin === plugin;
+    if (await isSetUp(this.directory)) { if (chat) await this.inbox.retry(); else this.inbox.kick(); }
+    return { chat, menu: p?.menu?.plugin === plugin };
   }
   async view(input: { do: "open"; trigger: string; view: Record<string, unknown> } | { do: "update"; id: string; hash?: string; view: Record<string, unknown> } | { do: "permalink"; channel: string; ts: string }) {
     try {
@@ -223,7 +254,7 @@ export class SlackService {
   async status() {
     const [i, p, on] = [await this.line.info(), await this.line.person(), await this.line.connected()];
     return { v: 1 as const, connected: on, state: this.socket.status().state, app: on ? i.app : null, team: on ? i.team?.id ?? null : null, scopes: on ? i.scopes : [],
-      person: p && { id: p.id, user: p.user, team: p.team, dm: await this.inbox.dm(p.id) }, chat: p?.chat?.plugin ?? null, menu: p?.menu?.plugin ?? null };
+      person: p && { id: p.id, user: p.user, team: p.team, dm: await this.inbox.dm(p.id) }, chat: p?.chat?.kind === "plugin" ? p.chat.plugin : null, agent: p?.chat?.kind === "agent" ? p.chat.agent : null, menu: p?.menu?.plugin ?? null };
   }
 
   // What Settings and the tools do (shared/setup.ts).
@@ -232,7 +263,10 @@ export class SlackService {
     if ((await this.line.person())?.menu && !(await this.line.info()).scopes.includes(MENU_SCOPE) && Date.now() - this.asked > SCOPES_MS) { this.asked = Date.now(); void this.line.refreshScopes().catch(() => undefined); }
     const i = await this.line.info(), on = await this.line.connected(), t = this.socket.status(), b = this.line.boxes(), p = await this.line.person();
     const offers = await this.readOffers(), running = await this.o.running?.().catch(() => null) ?? null, waiting = await this.inbox.waitingCount();
-    const there = (x: Target | null) => x && { plugin: x.plugin, label: offers[x.plugin]?.label ?? x.plugin, there: running ? running.has(x.plugin) : true };
+    const there = (x: PluginTarget | null) => x && { plugin: x.plugin, label: offers[x.plugin]?.label ?? x.plugin, there: running ? running.has(x.plugin) : true };
+    const c = p?.chat ?? null, a = c?.kind === "agent" ? await this.agents.get(c.agent).catch(() => undefined) : null;
+    // Couldn't be asked: nothing is said about whether it is there.
+    const chat = c?.kind === "agent" ? { plugin: null, agent: c.agent, label: a?.title ?? c.label, there: a === undefined || !!a && !a.archived } : c && { ...there(c)!, agent: null };
     const name = i.name ?? (on ? "" : await (this.suggested ??= this.o.suggestName?.() ?? Promise.resolve(null)) ?? "");
     const list = Object.entries(offers).filter(([id]) => !running || running.has(id)).map(([plugin, f]) => ({ plugin, label: f.label, chat: !!f.chat, menu: !!f.menu }));
     const wantsMenu = !!p?.menu || list.some(f => f.menu), appRefused = on && t.state === "unauthorized";
@@ -244,7 +278,7 @@ export class SlackService {
       name, manifest: manifestText(name, wantsMenu), createLink: createLink(name, wantsMenu),
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
         why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
-      code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat: there(p?.chat ?? null), menu: there(p?.menu ?? null), offers: list,
+      code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, menu: there(p?.menu ?? null), offers: list,
       menuNeeds: on && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused }, move: await this.move.view(fresh),
     };
   }
@@ -269,14 +303,26 @@ export class SlackService {
   }
   async act(a: ActInput): Promise<void> {
     const person = async () => { const p = await this.line.person(); if (!p) throw new Error("Nobody is connected yet: send the code to your app in Slack first."); return p.id; };
-    const target = async (plugin: string | null, what: "chat" | "menu"): Promise<Target | null> => {
+    const target = async (plugin: string | null, what: "chat" | "menu"): Promise<PluginTarget | null> => {
       if (plugin !== null && !(await this.readOffers())[plugin]?.[what]) throw new Error(what === "chat" ? "That plugin doesn't take messages from Slack." : "That plugin has nothing for the message menu.");
       return plugin === null ? null : { kind: "plugin", plugin };
     };
     switch (a.do) {
       case "name": return this.line.setName(a.name);
       case "code": return this.line.startCode();
-      case "chat": await this.line.choose(await person(), { chat: await target(a.plugin, "chat") }); await this.inbox.retry(true); return this.inbox.kick();
+      case "chat": {
+        let chat: Target | null = null;
+        if (a.agent) {
+          const it = await this.agents.get(a.agent);
+          if (!it || it.archived) throw new Error("That agent isn't there any more.");
+          chat = { kind: "agent", agent: it.id, label: it.title };
+        } else chat = await target(a.plugin, "chat");
+        await this.line.choose(await person(), { chat });
+        await this.agentChat.release(chat?.kind === "agent" ? chat.agent : null);
+        await this.inbox.retry(true); this.inbox.kick();
+        if (chat?.kind === "agent") void this.agentChat.giveTools(chat.agent);
+        return;
+      }
       case "let-go": return this.inbox.letGo();
       case "menu": return this.line.choose(await person(), { menu: await target(a.plugin, "menu") });
       case "move": return this.move.begin();
@@ -290,6 +336,7 @@ export class SlackService {
     await this.socket.stop();
     await this.line.clear(true);
     await this.inbox.stop(); await this.inbox.forget();
+    await this.agentChat.stop(); await this.agentChat.forget();
     await this.files.forget();
     this.o.keepWarm?.(false);
     await this.lock.release(); this.locking = null;
