@@ -15,10 +15,11 @@ import type { ChatDelivery, ChatMessage, ChatPress, FileSource, Refusal } from "
  * - **Sent once.** The prompt's text and id are written down before it is sent and stay the same at every try, and Paseo
  *   takes one id only once.
  * - **The answer.** The last message of a turn goes into the thread by itself only if everything that was asked in that turn
- *   came from Slack, from one person. Anything else in it, or a turn that can't be read: nothing is posted. Neither is it
- *   when the agent used `slack_send` or `slack_ask` in that turn: it has spoken for itself.
+ *   came from Slack, from one person, and the agent used neither `slack_send` nor `slack_ask` in that turn.
+ * - **Never silence.** Whatever ends with nothing posted in the thread it was asked in gets one of the `LINES` there. They
+ *   are fixed: no word of the agent's is in them. So does an agent that waits for a permission for a minute.
  */
-export type AgentInfo = { id: string; title: string; status: string; archived: boolean; project: string | null; /** Another turn is about to start. */ next: boolean };
+export type AgentInfo = { id: string; title: string; status: string; archived: boolean; project: string | null; /** Another turn is about to start. */ next: boolean; /** The permissions it waits for, by id. */ asks: string[] };
 /** `prompts`: the message id of everything that was asked in it, null for what has none (another agent, a schedule, Paseo itself). */
 export type Turn = { id: string; began: number; prompts: (string | null)[]; answer: string | null; /** The answer is the last thing in it. */ ended: boolean };
 /** Paseo, as far as this needs it (server/paseo.ts). Every call throws when Paseo can't be asked. */
@@ -49,6 +50,8 @@ export type AgentChatOptions = {
   collect?: { quiet: number; most: number };
   backoff?: { min: number; max: number };
   tellMs?: number;
+  /** How long an idle agent may have a prompt that no turn of it shows. */
+  lostMs?: number;
   log?: (line: string) => void;
 };
 
@@ -60,14 +63,30 @@ type Batch = {
   parts: ChatMessage[]; /** For a pressed button: what was asked and chosen. */ chose?: { question: string; label: string };
   first: number; last: number; now?: true;
   /** From here on nothing is added to it. */
-  closed?: true; text?: string; sent?: true; tries: number; next?: number;
-  answer?: { texts: string[]; done: number };
+  closed?: true; text?: string; sent?: number; tries: number; next?: number;
+  /** `line`: one of ours, not the agent's. */
+  answer?: { texts: string[]; done: number; line?: true };
 };
 type Ask = { id: string; agent: string; person: string; question: string; options: string[]; ts: string | null; thread: string | null; chosen?: number; at: number };
-type State = { version: 1; batches: Batch[]; asks: Ask[]; /** When each agent last wrote to Slack with a tool. */ spoke: Record<string, number>; /** The thread each agent got something from last. */ where: Record<string, { person: string; thread: string }>; seen: string[] };
+type State = { version: 1; batches: Batch[]; asks: Ask[]; /** When and in which threads each agent wrote to Slack with a tool, the newest last. */ spoke: Record<string, { at: number; thread: string | null }[]>; /** The thread each agent got something from last. */ where: Record<string, { person: string; thread: string }>; seen: string[] };
 const empty = (): State => ({ version: 1, batches: [], asks: [], spoke: {}, where: {}, seen: [] });
 
 const COLLECT = { quiet: 3_000, most: 30_000 }, TELL_MS = 60_000, KEEP_MS = 7 * 24 * 60 * 60_000, SEEN = 1000, ASKS = 200;
+/** What is said when there is no answer to post. Never a word of the agent's. */
+export const LINES = {
+  mixed: "This is done, but the answer is only in Paseo.",
+  silent: "This is done, but it ended without an answer in words. Paseo shows what was done.",
+  elsewhere: "This is done. I wrote about it outside this thread.",
+  failed: "Something went wrong before I had an answer. Open Paseo to see what.",
+  canceled: "I was stopped before I had an answer.",
+  lost: "This is over, but I can't tell how it ended. Open Paseo to see it.",
+  gone: "The agent that had this isn't there any more. Paseo shows how far it got.",
+  refused: "This is done, but Slack didn't take the answer. It is in Paseo.",
+  cut: "Slack didn't take the rest of this answer. All of it is in Paseo.",
+  asks: "I need your OK in Paseo before I can go on.",
+} as const;
+type Line = keyof typeof LINES;
+const LOST_MS = 30_000, SURE_MS = 2_000, UNREADABLE = 5, SPOKE = 20;
 /** Tries before what was written later goes on without this one. */
 const HOLDS = 5;
 /** Slack's limit for one markdown block. */
@@ -84,25 +103,33 @@ export class AgentChat {
   /** Two of them, so a long voice clip never holds up an answer. */
   private readonly sending: Loop;
   private readonly answering: Loop;
+  private readonly watching: Loop;
+  /** Agents to look at, and when. */
+  private readonly watched = new Map<string, { at: number; tries: number }>();
+  /** Turns that were found over, and not yet believed. */
+  private readonly once = new Set<string>();
+  /** Permissions an agent waits for: since when, and whether it was said. */
+  private readonly asked = new Map<string, { agent: string; at: number }>();
   /** Open sessions that still have to be opened again for their tools. */
   private readonly toolless = new Set<string>();
   constructor(o: AgentChatOptions) {
     this.o = o; this.now = o.now ?? Date.now; this.collect = o.collect ?? COLLECT;
-    this.sending = new Loop(() => this.sendDue(), o.log); this.answering = new Loop(() => this.answerDue(), o.log);
+    this.sending = new Loop(() => this.sendDue(), o.log); this.answering = new Loop(() => this.answerDue(), o.log); this.watching = new Loop(() => this.watchDue(), o.log);
   }
 
   /** Until this is called nothing is read, and `turnEnded` does nothing. */
   async start(): Promise<void> {
     if (this.on) return;
     this.on = true;
-    this.sending.start(); this.answering.start();
+    this.sending.start(); this.answering.start(); this.watching.start();
     await this.locked(async s => {
       const old = this.now() - KEEP_MS, kept = s.batches.filter(b => !b.sent || b.last > old);
       if (kept.length !== s.batches.length) { s.batches = kept; await this.save(); }
     });
-    await this.missed().catch(error => this.log("looking for missed answers", error));
+    // Turns that ended, and permissions asked for, while this plugin wasn't there.
+    for (const agent of new Set((await this.load()).batches.filter(open).map(b => b.agent))) this.watch(agent);
   }
-  async stop(): Promise<void> { this.on = false; await Promise.all([this.sending.stop(), this.answering.stop()]); await this.lock.catch(() => undefined); }
+  async stop(): Promise<void> { this.on = false; await Promise.all([this.sending.stop(), this.answering.stop(), this.watching.stop()]); await this.lock.catch(() => undefined); }
   async forget(person?: string): Promise<void> {
     await this.locked(async () => {
       const s = await this.load();
@@ -176,7 +203,7 @@ export class AgentChat {
     for (const [n, piece] of split(text).entries()) {
       const r = await this.post(`${key}:${n}`, person, to, piece);
       if (!r.sent) return first ? { ...r, ts: first.ts } : r;
-      if (!first) { first = r; await this.spoke(agent); }
+      if (!first) { first = r; await this.spoke(agent, to); }
     }
     return first ?? { sent: false, ts: null, refused: { code: "empty", words: "There is no text.", retry: false } };
   }
@@ -189,10 +216,10 @@ export class AgentChat {
       { type: "actions", elements: options.map((o, n) => ({ type: "button", action_id: `ask-${n}`, value: `ask:${id}:${n}`, text: { type: "plain_text", text: o.label } })) }];
     const r = await this.o.send({ key: `ask:${id}`, person, thread: to, text: `${question}\n${options.map(o => o.label).join(" / ")}`, blocks });
     await this.locked(async s => { if (r.sent) { const a = s.asks.find(a => a.id === id); if (a) a.ts = r.ts; } else s.asks = s.asks.filter(a => a.id !== id); await this.save(); });
-    if (r.sent) await this.spoke(agent);
+    if (r.sent) await this.spoke(agent, to);
     return r;
   }
-  private async spoke(agent: string): Promise<void> { await this.locked(async s => { s.spoke = { ...s.spoke, [agent]: this.now() }; await this.save(); }); }
+  private async spoke(agent: string, thread: string | null): Promise<void> { await this.locked(async s => { s.spoke = { ...s.spoke, [agent]: [...s.spoke[agent] ?? [], { at: this.now(), thread }].slice(-SPOKE) }; await this.save(); }); }
   private async lastThread(agent: string, person: string): Promise<string | null> {
     // What was sent later still waits behind the turn that runs now.
     const s = await this.load(), last = s.where[agent];
@@ -216,39 +243,117 @@ export class AgentChat {
   /** Paseo says a turn of `agent` is over: any agent's, so this asks nothing unless something of ours is with that agent. */
   async turnEnded(agent: string, turnId: string | null, outcome: Outcome): Promise<void> {
     if (!this.on) return;
-    if (turnId && (await this.load()).batches.some(b => b.agent === agent && b.text !== undefined && !b.answer)) {
-      const turn = (await this.o.agents.turns(agent)).find(t => t.id === turnId);
+    if (await this.has(agent)) {
+      const turn = turnId ? (await this.o.agents.turns(agent).catch(error => { this.log("reading a turn", error); return []; })).find(t => t.id === turnId) : undefined;
       if (turn) await this.settle(agent, turn, outcome);
+      if (await this.has(agent)) this.watch(agent, this.now() + (turn ? this.o.lostMs ?? LOST_MS : 0));
     }
     await this.reopen(agent);
   }
-  private async settle(agent: string, turn: Turn, outcome: Outcome): Promise<void> {
+  /** It asks for a permission, or it was archived: any agent, as above. */
+  async changed(agent: string): Promise<void> { if (this.on && await this.has(agent)) this.watch(agent); }
+  private async has(agent: string): Promise<boolean> { return (await this.load()).batches.some(b => b.agent === agent && open(b)); }
+
+  private async holds(agent: string, turn: Turn): Promise<boolean> { return (await this.load()).batches.some(b => b.agent === agent && open(b) && turn.prompts.includes(b.id)); }
+
+  private async settle(agent: string, turn: Turn, outcome: Outcome | "lost"): Promise<void> {
     await this.locked(async s => {
       const ours = turn.prompts.map(id => id === null ? undefined : s.batches.find(b => b.id === id && b.agent === agent && !b.answer)), mine = ours.filter(b => b !== undefined);
       if (!mine.length) return;
-      const last = mine.at(-1)!;
-      const alone = mine.length === ours.length && mine.every(b => b.person === last.person), spoke = (s.spoke[agent] ?? 0) >= turn.began;
-      const text = !alone || spoke ? null : outcome === "completed" ? turn.answer?.trim() : outcome === "failed" ? "Something went wrong before I had an answer. Open Paseo to see what." : "I was stopped before I had an answer.";
-      s.batches = s.batches.filter(b => !mine.includes(b) || (b === last && !!text));
-      if (text) { last.answer = { texts: split(text), done: 0 }; last.tries = 0; delete last.next; }
+      const last = mine.at(-1)!, words = outcome === "completed" ? turn.answer?.trim() : "", spoke = (s.spoke[agent] ?? []).filter(x => x.at >= turn.began);
+      const alone = mine.length === ours.length && mine.every(b => b.person === last.person), posts = alone && !spoke.length && !!words;
+      const line = (b: Batch): Line | null => outcome !== "completed" ? outcome : spoke.some(x => x.thread === b.thread) ? null : posts || spoke.length ? "elsewhere" : words ? "mixed" : "silent";
+      this.end(s, mine, b => posts && b === last ? { texts: split(words!), done: 0 } : line(b));
       await this.save();
     });
     this.answering.kick();
   }
-  /** Turns that ended while this plugin wasn't there. */
-  private async missed(): Promise<void> {
-    const s = await this.load();
-    for (const agent of new Set(s.batches.filter(b => b.text !== undefined && !b.answer).map(b => b.agent))) {
-      const a = await this.o.agents.get(agent);
-      if (!a) continue;
-      const turns = await this.o.agents.turns(agent);
-      if (a.status === "running" || a.status === "initializing") turns.pop();
-      // How it ended isn't written down: without words at its end it was cut off.
-      for (const t of turns) await this.settle(agent, t, t.ended ? "completed" : "canceled");
+  /** These are over. Each thread gets one thing: the answer, a line, or nothing where the agent wrote itself. */
+  private end(s: State, all: Batch[], what: (b: Batch) => Batch["answer"] | Line | null): void {
+    // The newest of a thread stands for it, and the one with the answer is the newest of all.
+    const stands = new Set(new Map(all.map(b => [`${b.person} ${b.thread}`, b])).values()), over = new Set(all.filter(b => !stands.has(b)));
+    for (const b of stands) {
+      const w = what(b);
+      if (w === null) { over.add(b); continue; }
+      b.answer = typeof w === "string" ? { texts: [LINES[w]], done: 0, line: true } : w;
+      b.tries = 0; b.parts = []; delete b.next;
     }
+    s.batches = s.batches.filter(b => !over.has(b));
   }
 
-  // The two loops: each does what is due and says when to come back.
+  // Looking at an agent that has something of ours, when its turn's end alone doesn't tell.
+  private watch(agent: string, at = this.now()): void {
+    const w = this.watched.get(agent);
+    if (w && w.at <= at) return;
+    this.watched.set(agent, { at, tries: w?.tries ?? 0 });
+    this.watching.kick();
+  }
+  private async watchDue(): Promise<number | null> {
+    for (const [agent, w] of [...this.watched]) {
+      if (!this.on) return null;
+      if (w.at > this.now()) continue;
+      this.watched.delete(agent);
+      try { const next = await this.look(agent, w.tries); if (next !== null) this.watch(agent, next); } catch (error) {
+        this.log("looking at an agent", error);
+        this.watched.set(agent, { at: this.now() + backoffMs(w.tries + 1, this.o.backoff), tries: w.tries + 1 });
+      }
+    }
+    return this.watched.size ? Math.max(0, Math.min(...[...this.watched.values()].map(w => w.at)) - this.now()) : null;
+  }
+  /** Returns when to look again, null when only news from Paseo can change something. */
+  private async look(agent: string, tries: number): Promise<number | null> {
+    if (!await this.has(agent)) return null;
+    const a = await this.o.agents.get(agent);
+    if (!a || a.archived) { await this.over(agent, b => !!b.sent, "gone"); return null; }
+    const works = a.status === "running" || a.status === "initializing";
+    let next = await this.asks(a);
+    let turns: Turn[] = [];
+    try { turns = await this.o.agents.turns(agent); } catch (error) {
+      if (works || tries + 1 < UNREADABLE) throw error;
+      await this.over(agent, b => !!b.sent, "lost");
+      return next;
+    }
+    // How these ended isn't written down, only whether words are the last thing in them. The word of one that ended just now is still on its way: so not at first sight.
+    for (const t of works ? turns.slice(0, -1) : turns) {
+      if (!await this.holds(agent, t)) continue;
+      if (!this.once.delete(t.id)) { this.once.add(t.id); next = Math.min(next ?? Infinity, this.now() + Math.min(SURE_MS, this.o.lostMs ?? LOST_MS)); continue; }
+      await this.settle(agent, t, t.ended ? "completed" : "lost");
+    }
+    if (works || a.next) return next;
+    // It does nothing, and no turn shows these: a little later they still may.
+    const known = new Set(turns.flatMap(t => t.prompts)), late = this.now() - (this.o.lostMs ?? LOST_MS);
+    await this.over(agent, b => !!b.sent && b.sent <= late && !known.has(b.id), "lost");
+    const rest = (await this.load()).batches.filter(b => b.agent === agent && open(b) && b.sent);
+    if (rest.length) next = Math.min(next ?? Infinity, Math.max(this.now() + 100, Math.min(...rest.map(b => b.sent!)) + (this.o.lostMs ?? LOST_MS)));
+    return next;
+  }
+  private async over(agent: string, which: (b: Batch) => boolean, line: Line): Promise<void> {
+    await this.locked(async s => {
+      const all = s.batches.filter(b => b.agent === agent && open(b) && which(b));
+      if (!all.length) return;
+      this.end(s, all, () => line);
+      await this.save();
+    });
+    this.answering.kick();
+  }
+  /** What it waits for in Paseo is said once it has waited for a while, in each thread that waits for it. */
+  private async asks(a: AgentInfo): Promise<number | null> {
+    for (const [id, x] of this.asked) if (x.agent === a.id && !a.asks.includes(id)) this.asked.delete(id);
+    let next: number | null = null;
+    for (const id of a.asks) {
+      const x = this.asked.get(id) ?? { agent: a.id, at: this.now() }, due = x.at + (this.o.tellMs ?? TELL_MS);
+      this.asked.set(id, x);
+      if (due > this.now()) { next = Math.min(next ?? due, due); continue; }
+      const waits = new Map((await this.load()).batches.filter(b => b.agent === a.id && open(b) && b.sent).map(b => [`${b.person} ${b.thread}`, b]));
+      for (const b of waits.values()) {
+        const r = await this.o.send({ key: `asks:${id}:${b.thread}`, person: b.person, thread: b.thread, text: LINES.asks });
+        if (!r.sent && r.refused?.retry) throw new Error(r.refused.words);
+      }
+    }
+    return next;
+  }
+
+  // The loops: each does what is due and says when to come back.
   /** Being made or sent right now. */
   private readonly busy = new Set<string>();
   private async sendDue(): Promise<number | null> {
@@ -280,7 +385,9 @@ export class AgentChat {
     if (b.text === undefined) await this.locked(async s => { const x = s.batches.find(x => x.id === id); if (x) { x.text = text; s.where = { ...s.where, [b.agent]: { person: b.person, thread: b.thread } }; await this.save(); } });
     await this.o.agents.send(b.agent, text, b.id);
     // Its turn may be over already, and this gone with it.
-    await this.locked(async s => { const x = s.batches.find(x => x.id === id); if (x) { x.sent = true; x.parts = []; x.tries = 0; delete x.next; await this.save(); } });
+    await this.locked(async s => { const x = s.batches.find(x => x.id === id); if (x) { x.sent = this.now(); x.parts = []; x.tries = 0; delete x.next; await this.save(); } });
+    // It may be waiting for a permission already.
+    this.watch(b.agent, this.now() + (this.o.lostMs ?? LOST_MS));
   }
   /** The agent isn't there any more. Its messages wait for whoever is chosen next. */
   private async gone(id: string): Promise<void> {
@@ -297,9 +404,14 @@ export class AgentChat {
       if ((b.next ?? 0) > this.now()) { next = Math.min(next ?? Infinity, b.next!); continue; }
       try {
         for (let n = b.answer!.done; n < b.answer!.texts.length; n++) {
-          const r = await this.post(`answer:${b.id}:${n}`, b.person, b.thread, b.answer!.texts[n]!);
+          const { line } = b.answer!, r = line ? await this.o.send({ key: `line:${b.id}`, person: b.person, thread: b.thread, text: b.answer!.texts[n]! }) : await this.post(`answer:${b.id}:${n}`, b.person, b.thread, b.answer!.texts[n]!);
           if (!r.sent && r.refused?.retry) throw new Error(r.refused.words);
-          if (!r.sent) { this.o.log?.(`an answer wasn't posted: ${r.refused?.words ?? "refused"}`); break; }
+          if (!r.sent) {
+            this.o.log?.(`${line ? "a line" : "an answer"} wasn't posted: ${r.refused?.words ?? "refused"}`);
+            if (line) break;
+            await this.locked(async () => { b.answer = { texts: [LINES[n ? "cut" : "refused"]], done: 0, line: true }; await this.save(); });
+            n = -1; continue;
+          }
           await this.locked(async () => { b.answer!.done = n + 1; await this.save(); });
         }
         await this.locked(async s => { s.batches = s.batches.filter(x => x.id !== b.id); await this.save(); });
@@ -400,6 +512,8 @@ class Loop {
   }
 }
 
+/** With the agent, and not over. */
+const open = (b: Batch): boolean => b.text !== undefined && !b.answer;
 const words = (text: string): SlackBlock => ({ type: "section", text: { type: "plain_text", text: text.slice(0, 3_000) } });
 /** Slack's own writing as an agent reads it: links as links, and no `&lt;`. */
 export const readable = (text: string): string => text

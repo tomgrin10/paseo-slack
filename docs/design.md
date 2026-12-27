@@ -67,18 +67,27 @@ are files on this computer; a clip is turned into text by the Dictation plugin a
 - every prompt in that turn came from Slack and from one person (Paseo's timeline says which prompts a turn had), and
 - the agent didn't write to Slack with a tool in that turn.
 
-A turn that something else started, one that got anything else in the middle, one that can't be read: nothing is posted.
-A turn that failed or was stopped gets one line that says so. What ended while this plugin was away is looked up at the
-start. Answers are Slack `markdown` blocks, cut at 12,000 characters.
+Never silence: whatever was asked in Slack and ends without anything in its thread gets one fixed line there (`LINES`),
+without a word of the agent's. That is a turn that got anything else in the middle, one without words at its end, one that
+failed or was stopped, one that can't be read, an answer Slack refuses for good, an agent that was archived, and a thread
+whose answer went into a newer one. When the agent has waited a minute for a permission in Paseo, each thread that waits
+for it hears that too, once. A turn that nothing from Slack is part of says nothing, whatever happens in it.
+
+What ended while this plugin was away is looked up at the start, and so is a prompt that an idle agent has had for 30 s
+without any turn that shows it. Paseo's timeline doesn't say how a turn ended, so without words at its end such a turn gets
+"I can't tell how it ended". Answers are Slack `markdown` blocks, cut at 12,000 characters.
 
 **Tools.** `slack_send` and `slack_ask` (buttons) are there only for the chosen agent, and every call checks again that it
-still is. A session that was open before gets them once it is idle: it is opened again, never while it works. The first
+still is. The result of each says that nothing else of this turn is posted by itself, so the answer has to go out the same
+way. A session that was open before gets them once it is idle: it is opened again, never while it works. The first
 press on a question counts, and goes to the agent that asked.
 
 **Not there any more.** An archived agent gets nothing. Its messages wait in the inbox, also those that were being
 collected, and go to whoever is chosen next.
 
-An agent that waits for a permission in Paseo says nothing in Slack about it.
+**Who gets them.** They are a person's private messages, and any agent has `slack_setup`. So it first says what would change
+and asks for `confirm` when somebody else is chosen already, and every change, from Settings too, is said in the chat:
+"From now on <name> gets your messages."
 
 ## The move
 
@@ -100,3 +109,10 @@ every text on its way to Slack. Files are downloaded with it only from `files.sl
 
 Every message, file and choice is stored with its person's id, though there is one person today, so sharing the app needs
 no other format. A person is connected by sending a one-time code to the app: five tries per sender, ten minutes.
+
+## Its own connection to Paseo
+
+A plugin can call another one, or an agent, outside a request of its own only as a client of Paseo (`server/paseo.ts`). The
+kit's `daemonAccess` gets it in, also when Paseo has a password: Paseo's own socket for the user it runs as (0.22 and
+newer), else `PASEO_PASSWORD` or `PASEO_PASSWORD_FILE`, else the credential older versions leave in Paseo's folder. It is
+asked again for every connect.

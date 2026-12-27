@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
+import { backoffMs, sleep } from "./backoff.ts";
 import { LineOwner } from "./line-owner/index.ts";
 import { WorkerLock } from "./worker-lock.ts";
 import { SlackSocket, type Envelope, type SocketLike } from "./slack-socket.ts";
@@ -28,6 +30,7 @@ export type ServiceOptions = {
   call: (plugin: string, rpc: string, input: unknown, timeoutMs: number) => Promise<PluginCallResult>;
   agents?: Agents;
   /** How long an agent's messages are collected, and how a clip becomes text (tests). */
+  lostMs?: number;
   collect?: { quiet: number; most: number }; hear?: (path: string) => Promise<string | null>;
   /** Which plugins run now, or null when that couldn't be asked. */
   running?: () => Promise<ReadonlySet<string> | null>;
@@ -85,7 +88,7 @@ export class SlackService {
     });
     this.agents = o.agents ?? { get: NO_AGENTS, list: NO_AGENTS, send: NO_AGENTS, turns: NO_AGENTS, refresh: NO_AGENTS };
     this.agentChat = new AgentChat({
-      file: agentChatFile(this.directory), agents: this.agents, now: o.now, collect: o.collect, backoff: o.backoff, tellMs: o.tellMs, log: o.log,
+      file: agentChatFile(this.directory), agents: this.agents, now: o.now, collect: o.collect, backoff: o.backoff, tellMs: o.tellMs, lostMs: o.lostMs, log: o.log,
       path: (s, name, type) => this.files.named(s.at, FILE_MAX, name, type), hear: o.hear ?? (path => hear(path, { paseoHome: home, log: o.log })),
       send: i => this.out.send(i), edit: i => this.out.edit(i), back: d => this.inbox.back(d),
     });
@@ -301,30 +304,47 @@ export class SlackService {
     this.socket.wake();
     return answer;
   }
+  private async offered(plugin: string | null, what: "chat" | "menu"): Promise<PluginTarget | null> {
+    if (plugin !== null && !(await this.readOffers())[plugin]?.[what]) throw new Error(what === "chat" ? "That plugin doesn't take messages from Slack." : "That plugin has nothing for the message menu.");
+    return plugin === null ? null : { kind: "plugin", plugin };
+  }
+  private async wanted(a: { plugin: string | null; agent?: string }): Promise<Target | null> {
+    if (!a.agent) return this.offered(a.plugin, "chat");
+    const it = await this.agents.get(a.agent);
+    if (!it || it.archived) throw new Error("That agent isn't there any more.");
+    return { kind: "agent", agent: it.id, label: it.title };
+  }
+  /** Who gets the messages now, and who would, by name. The same name twice: nothing would change. */
+  async change(a: { plugin: string | null; agent?: string }): Promise<{ from: string | null; to: string | null }> {
+    const was = (await this.line.person())?.chat ?? null, chat = await this.wanted(a), from = await this.chatOf(was);
+    const to = await this.chatOf(chat);
+    return { from, to: same(was, chat) ? from : to === from ? `another agent called ${to}` : to };
+  }
+  /** Their messages are private: whoever gets them from now on is said where they write them. */
+  private async saysWho(person: string, who: string | null): Promise<void> {
+    const key = `who:${randomUUID()}`, text = who ? `From now on ${who} gets your messages.` : "From now on nobody gets your messages. I keep what you write until somebody is chosen in Paseo, Settings, Slack.";
+    for (let tries = 1; tries <= 8; tries++) {
+      const r = await this.out.send({ key, person, thread: null, text, plain: true });
+      if (r.sent || !r.refused?.retry) return;
+      await sleep(backoffMs(tries, this.o.backoff));
+    }
+  }
   async act(a: ActInput): Promise<void> {
     const person = async () => { const p = await this.line.person(); if (!p) throw new Error("Nobody is connected yet: send the code to your app in Slack first."); return p.id; };
-    const target = async (plugin: string | null, what: "chat" | "menu"): Promise<PluginTarget | null> => {
-      if (plugin !== null && !(await this.readOffers())[plugin]?.[what]) throw new Error(what === "chat" ? "That plugin doesn't take messages from Slack." : "That plugin has nothing for the message menu.");
-      return plugin === null ? null : { kind: "plugin", plugin };
-    };
     switch (a.do) {
       case "name": return this.line.setName(a.name);
       case "code": return this.line.startCode();
       case "chat": {
-        let chat: Target | null = null;
-        if (a.agent) {
-          const it = await this.agents.get(a.agent);
-          if (!it || it.archived) throw new Error("That agent isn't there any more.");
-          chat = { kind: "agent", agent: it.id, label: it.title };
-        } else chat = await target(a.plugin, "chat");
-        await this.line.choose(await person(), { chat });
+        const id = await person(), was = (await this.line.person(id))?.chat ?? null, chat = await this.wanted(a);
+        await this.line.choose(id, { chat });
+        if (!same(was, chat)) void this.saysWho(id, await this.chatOf(chat));
         await this.agentChat.release(chat?.kind === "agent" ? chat.agent : null);
         await this.inbox.retry(true); this.inbox.kick();
         if (chat?.kind === "agent") void this.agentChat.giveTools(chat.agent);
         return;
       }
       case "let-go": return this.inbox.letGo();
-      case "menu": return this.line.choose(await person(), { menu: await target(a.plugin, "menu") });
+      case "menu": return this.line.choose(await person(), { menu: await this.offered(a.plugin, "menu") });
       case "move": return this.move.begin();
       case "move-back": return this.move.back();
       case "check": if (await this.line.connected()) { await this.line.refreshScopes().catch(() => undefined); if (this.socket.status().state !== "connected") { await this.connect(); this.socket.wake(); } } return;
@@ -359,3 +379,4 @@ export class SlackService {
 const gone = (code: string | null) => code === "invalid_auth" || code === "not_authed" ? "token_revoked" : code ?? "";
 /** Slack's docs name the page (App Manifest, in the app's own settings) but no address for it: the app's first page, which has it in its list. */
 const manifestPage = (app: string | null) => app ? `https://api.slack.com/apps/${app}` : "https://api.slack.com/apps";
+const same = (a: Target | null, b: Target | null): boolean => a?.kind === "agent" ? b?.kind === "agent" && a.agent === b.agent : (a?.plugin ?? null) === (b?.kind === "plugin" ? b.plugin : null) && b?.kind !== "agent";

@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { CLIENT_SPECIFIER, describeConnectFailure, findWebSocket, resolveEndpoint, webSocketFactory } from "./daemon-endpoint/index.mjs";
+import { CLIENT_SPECIFIER, daemonAccess, describeConnectFailure, findWebSocket, resolveEndpoint } from "./daemon-endpoint/index.mjs";
+import type { DaemonAccess } from "./daemon-endpoint/index.mjs";
 import { pluginCaller, PluginUnreachableError, type CallPlugin } from "./call-plugin/index.ts";
 import type { AgentInfo, Agents, Turn } from "./agent-chat.ts";
 import { cleanName } from "../shared/slack-setup/index.mjs";
@@ -22,7 +23,7 @@ type Client = {
   refreshAgent(id: string): Promise<unknown>;
 };
 type Project = { projectName?: string } | null;
-type Snapshot = { id: string; title: string | null; status: string; archivedAt?: string | null; nextTurnPending?: boolean; labels?: Record<string, string> };
+type Snapshot = { id: string; title: string | null; status: string; archivedAt?: string | null; nextTurnPending?: boolean; pendingPermissions?: { id: string }[]; labels?: Record<string, string> };
 export type Row = { turnId?: string | null; timestamp: string; item: { type: string; text?: string; callId?: string; clientMessageId?: string; messageId?: string } };
 /** What Paseo shows as a line of its own, though it asked the agent something: another agent, a schedule, a pull request. */
 const ASKED = /^paseo-(agent-message|system|change-request):/;
@@ -87,16 +88,17 @@ export class PaseoLink {
     const ws = findWebSocket([() => createRequire(process.argv[1] ?? join(process.cwd(), "noop.cjs")).resolve(CLIENT_SPECIFIER), () => load.resolve(internal)]);
     const config = JSON.parse(await readFile(join(this.home, "config.json"), "utf8").catch(() => "{}")) as { daemon?: { listen?: string } };
     const endpoint = resolveEndpoint(config.daemon?.listen, process.env, homedir());
-    const password = process.env.PASEO_PASSWORD || (await readFile(join(homedir(), "paseo-hub/secrets/daemon-password"), "utf8").catch(() => "")).trim();
-    const client = new DaemonClient({ url: endpoint.url, clientId: "slack-plugin", clientType: "cli", reconnect: { enabled: false }, connectTimeoutMs: CONNECT_MS, suppressSendErrors: true,
-      ...(password ? { password } : {}), ...(ws ? { webSocketFactory: webSocketFactory(ws, endpoint) } : {}) });
+    // Paseo's own socket for this user, or the password or credential it wants (the kit's daemonAccess), asked again for every connect.
+    let access: DaemonAccess;
+    try { access = daemonAccess(ws, { home: this.home, endpoint }); } catch (error) { throw new PluginUnreachableError(describeConnectFailure(endpoint, error)); }
+    const client = new DaemonClient({ ...access, clientId: "slack-plugin", clientType: "cli", reconnect: { enabled: false }, connectTimeoutMs: CONNECT_MS, suppressSendErrors: true });
     try { await client.connect(); } catch (error) { await client.close().catch(() => undefined); throw new PluginUnreachableError(describeConnectFailure(endpoint, error)); }
     if (this.closed) { await client.close().catch(() => undefined); throw new PluginUnreachableError("stopping"); }
     return this.client = client;
   }
 }
 
-const infoOf = (a: Snapshot, project: Project): AgentInfo => ({ id: a.id, title: a.title?.trim() || "An agent without a name", status: a.status, archived: !!a.archivedAt, project: project?.projectName ?? null, next: !!a.nextTurnPending });
+const infoOf = (a: Snapshot, project: Project): AgentInfo => ({ id: a.id, title: a.title?.trim() || "An agent without a name", status: a.status, archived: !!a.archivedAt, project: project?.projectName ?? null, next: !!a.nextTurnPending, asks: (a.pendingPermissions ?? []).map(p => p.id) });
 /** Rows without a turn belong to none, and are left out: whose they are isn't known. */
 export function turnsOf(rows: Row[]): Turn[] {
   const turns = new Map<string, Turn>();

@@ -152,9 +152,9 @@ function Connected(p: Page) {
     </Card></SettingsSection>
 
     {v.person && <SettingsSection title="What arrives from Slack"><View style={{ gap: 12 }}>
-      <SettingsCard><SettingsSelect testID="slack-chat" label="Your messages go to" hint={v.chat ? "It answers in the same thread." : "Whoever you pick answers in the same thread. What you write is kept until then."} value={picking ? PICK : agent ? AGENT : plugin?.plugin ?? NOBODY} options={whoGets} disabled={act.doing !== null} onValueChange={choose} /></SettingsCard>
+      <SettingsCard><Stack on={compact} value={picking ? "" : v.chat?.label ?? ""}><SettingsSelect testID="slack-chat" label="Your messages go to" hint={v.chat ? "It answers in the same thread." : "Whoever you pick answers in the same thread. What you write is kept until then."} value={picking ? PICK : agent ? AGENT : plugin?.plugin ?? NOBODY} options={whoGets} disabled={act.doing !== null} onValueChange={choose} /></Stack></SettingsCard>
       {picking && <Agents kit={kit} now={agent?.agent ?? null} busy={act.doing === "chat"} onPick={id => { act.run({ do: "chat", plugin: null, agent: id }); setPicking(false); }} onClose={() => setPicking(false)} />}
-      {(getsMenu.length > 0 || v.menu) && <SettingsCard><SettingsSelect testID="slack-menu" label="The message menu goes to" hint="Send to Paseo, under the three dots of any message in Slack. Only you can use it." value={v.menu?.plugin ?? NOBODY} options={options(getsMenu, v.menu)} disabled={act.doing !== null} onValueChange={plugin => act.run({ do: "menu", plugin: plugin || null })} /></SettingsCard>}
+      {(getsMenu.length > 0 || v.menu) && <SettingsCard><Stack on={compact} value={v.menu?.label ?? ""}><SettingsSelect testID="slack-menu" label="The message menu goes to" hint="Send to Paseo, under a message's three dots in Slack. Only you can use it." value={v.menu?.plugin ?? NOBODY} options={options(getsMenu, v.menu)} disabled={act.doing !== null} onValueChange={plugin => act.run({ do: "menu", plugin: plugin || null })} /></Stack></SettingsCard>}
     </View></SettingsSection>}
     {v.menuNeeds && <MenuNeeds {...p} />}
 
@@ -164,6 +164,9 @@ function Connected(p: Page) {
     </View>
   </>;
 }
+
+/** On a phone Paseo puts a select under its words only when both don't fit in one line. With a short value they just fit, in a column of words. A narrower row never has room for both. */
+const Stack = ({ on, value, children }: { on: boolean; value: string; children: React.ReactNode }) => <View style={on && value.length < 24 ? { width: value.length < 10 ? 250 : 300, maxWidth: "100%" } : undefined}>{children}</View>;
 
 /** The one-time code. Whoever sends it to the app is the one it answers. */
 function Hello({ kit, v, act }: Page) {

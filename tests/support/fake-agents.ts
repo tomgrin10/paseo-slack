@@ -9,10 +9,12 @@ export class FakeAgents implements Agents {
   asked = 0;
   /** Paseo can't be asked. */
   down = false;
+  /** Its turns can't be read. */
+  unreadable = false;
   /** The next sends arrive, but their answer gets lost. */
   lost = 0;
   private n = 0;
-  constructor() { for (const [id, title] of [["agent-one", "Site"], ["agent-two", "Shop"]] as const) this.all.set(id, { id, title, status: "idle", archived: false, project: "acme", next: false }); }
+  constructor() { for (const [id, title] of [["agent-one", "Site"], ["agent-two", "Shop"]] as const) this.all.set(id, { id, title, status: "idle", archived: false, project: "acme", next: false, asks: [] }); }
   private up(): void { this.asked++; if (this.down) throw new Error("Paseo isn't there"); }
   get = async (id: string) => { this.up(); return this.all.get(id) ?? null; };
   list = async () => { this.up(); return [...this.all.values()]; };
@@ -23,7 +25,7 @@ export class FakeAgents implements Agents {
     if (!was) this.sent.push({ agent, text, id });
     if (this.lost-- > 0) throw new Error("no answer");
   };
-  turns = async (id: string) => { this.up(); return structuredClone(this.history.get(id) ?? []); };
+  turns = async (id: string) => { this.up(); if (this.unreadable) throw new Error("no timeline"); return structuredClone(this.history.get(id) ?? []); };
   refresh = async (id: string) => { this.up(); this.refreshed.push(id); };
   /** A turn that asked `prompts` and ended with `answer`. Returns its id. */
   turn(agent: string, prompts: (string | null)[], answer: string | null, o: { ended?: boolean; began?: number } = {}): string {

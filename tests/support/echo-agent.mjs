@@ -3,6 +3,8 @@
 //   "please wait"    ends its turn only once the file ECHO_GO exists
 //   "use the tool"   writes "From the tool" with slack_send, as Paseo gave it that tool
 //   "ask me"         asks with slack_ask
+//   "needs an OK"    asks Paseo for a permission first
+//   "say nothing"    ends its turn without a word
 // Each session's tool names go to the file ECHO_LOG.
 import { appendFileSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -33,6 +35,8 @@ async function opened(session, list) {
   for (const s of servers.get(session)) try { names.push(...await (await mcp(s)).tools()); } catch (e) { names.push(`error: ${e.message}`); }
   appendFileSync(process.env.ECHO_LOG, JSON.stringify({ session, tools: names.filter(x => /slack|error/.test(x)) }) + "\n");
 }
+const waits = new Map();
+const permission = sessionId => new Promise(ok => { const id = `ok-${++n}`; waits.set(id, ok); out({ id, method: "session/request_permission", params: { sessionId, toolCall: { toolCallId: id, title: "Touch the site", kind: "execute", status: "pending" }, options: [{ optionId: "yes", name: "Allow", kind: "allow_once" }, { optionId: "no", name: "Reject", kind: "reject_once" }] } }); });
 async function on(m) {
   const p = m.params ?? {};
   if (m.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true } }, authMethods: [] };
@@ -44,6 +48,8 @@ async function on(m) {
   stopped.delete(p.sessionId);
   if (/please wait/.test(text)) while (!existsSync(process.env.ECHO_GO) && !stopped.has(p.sessionId)) await new Promise(r => setTimeout(r, 50));
   if (stopped.has(p.sessionId)) return { stopReason: "cancelled" };
+  if (/needs an OK/.test(text)) await permission(p.sessionId);
+  if (/say nothing/.test(text)) return { stopReason: "end_turn" };
   try {
     if (/use the tool/.test(text)) await tool(p.sessionId, "slack_send", { text: "From the tool" });
     if (/ask me/.test(text)) await tool(p.sessionId, "slack_ask", { question: "Which one?", options: [{ label: "Staging" }, { label: "Live" }] });
@@ -53,6 +59,6 @@ async function on(m) {
 }
 createInterface({ input: process.stdin }).on("line", async line => {
   const m = JSON.parse(line);
-  if (!m.method) return;
+  if (!m.method) { waits.get(m.id)?.(m.result); waits.delete(m.id); return; }
   try { const result = await on(m); if (m.id !== undefined) out({ id: m.id, result }); } catch (e) { if (m.id !== undefined) out({ id: m.id, error: { code: -32000, message: String(e.message) } }); }
 });

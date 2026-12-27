@@ -38,6 +38,11 @@ export default function contribute(server: PluginServerContext) {
     void service.agentChat.turnEnded(agent.id, turnId, outcome.kind).catch(error => log(`after a turn: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
   });
 
+  // An agent that waits for an OK, or is gone: said in Slack, if a message from there is with it.
+  const changed = (id: string) => void service.agentChat.changed(id).catch(error => log(`after a change: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
+  server.addHook("agent.permission.before", async ({ agent }) => changed(agent.id));
+  server.addHook("agent.archive.after", async ({ agent }) => changed(agent.id));
+
   return async () => {
     // First stop, so a start that waits for the worker before this one gives up.
     await service.stop();

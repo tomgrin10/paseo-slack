@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { SlackService, type ServiceOptions } from "../server/service.ts";
-import { readable, split } from "../server/agent-chat.ts";
+import { LINES, readable, split } from "../server/agent-chat.ts";
 import { turnsOf } from "../server/paseo.ts";
 import { agentTools, slackTools } from "../server/tools.ts";
 import { cutAt, hear } from "../server/voice.ts";
@@ -28,15 +28,17 @@ async function chosen(t: TestContext, over: Partial<ServiceOptions> = {}) {
   await until("connected", async () => (await s.setup()).state === "connected");
   slack.say((await s.setup()).code!.code!); await until("greeted", () => slack.posts().length === 1);
   await s.act({ do: "chat", plugin: null, agent: ONE });
-  /** What the app wrote after the greeting. */
-  const posts = () => slack.posts().slice(1).map(p => p.body as { channel: string; text: string; thread_ts?: string; blocks?: any[] });
+  await until("said who gets them", () => slack.posts().length === 2);
+  /** What the app wrote after the greeting, without the lines that say who gets the messages (`who`). */
+  const who = () => slack.posts().slice(1).map(p => String(p.body.text)).filter(x => /^From now on/.test(x));
+  const posts = () => slack.posts().slice(1).filter(p => !/^From now on/.test(String(p.body.text))).map(p => p.body as { channel: string; text: string; thread_ts?: string; blocks?: any[] });
   const sent = (n: number) => until(`${n} sent`, () => agents.sent.length >= n);
   const ends = (turn: string | null, how: "completed" | "failed" | "canceled" = "completed", agent = ONE) => s.agentChat.turnEnded(agent, turn, how);
   /** Every answer that is on its way has gone out, and nothing else is. */
   const quiet = async () => { await until("nothing left", async () => !JSON.parse(await readFile(join(home, "plugin-data/slack/agent-chat.json"), "utf8")).batches.some((b: any) => b.answer)); };
   const [send, ask] = agentTools(s) as any[], ctx = (id: string) => ({ agent: { id } });
   const kept = async (words: string) => (await readFile(join(home, "plugin-data/slack/agent-chat.json"), "utf8").catch(() => "")).includes(words);
-  return { slack, home, agents, logs, kept, posts, sent, ends, quiet, send, ask, ctx, get s() { return s; }, restart: async () => { await s.stop(); s = make(); await s.start(); await until("connected again", async () => (await s.setup()).state === "connected"); } };
+  return { slack, home, agents, logs, kept, who, posts, sent, ends, quiet, send, ask, ctx, get s() { return s; }, restart: async () => { await s.stop(); s = make(); await s.start(); await until("connected again", async () => (await s.setup()).state === "connected"); } };
 }
 
 test("what is written in one go is one prompt, its answer goes under the last of it, once", async t => {
@@ -72,16 +74,16 @@ test("a turn that something else started posts nothing", async t => {
   await c.ends(turn); await until("the real one", () => c.posts().length === 1); await c.quiet();
   assert.deepEqual(c.posts().map(p => p.text), ["for Slack"]);
 });
-test("a turn that a Slack message started and Paseo wrote into posts nothing, in any order", async t => {
+test("a turn that a Slack message started and Paseo wrote into: none of its words, only a line that it is done, in any order", async t => {
   const c = await chosen(t);
   for (const [n, more] of [[1, (id: string) => [id, "typed-in-paseo"]], [2, (id: string) => [id, null]], [3, (id: string) => [null, id]]] as const) {
     c.slack.say(`question ${n}`); await c.sent(n);
     await c.ends(c.agents.turn(ONE, more(c.agents.sent[n - 1]!.id), "a mix"));
   }
-  await c.quiet(); assert.equal(c.posts().length, 0);
+  await c.quiet(); assert.deepEqual(c.posts().map(p => p.text), [LINES.mixed, LINES.mixed, LINES.mixed]);
   c.slack.say("a clean one"); await c.sent(4);
-  await c.ends(c.agents.turn(ONE, [c.agents.sent[3]!.id], "clean")); await until("answered", () => c.posts().length === 1); await c.quiet();
-  assert.deepEqual(c.posts().map(p => p.text), ["clean"]);
+  await c.ends(c.agents.turn(ONE, [c.agents.sent[3]!.id], "clean")); await until("answered", () => c.posts().length === 4); await c.quiet();
+  assert.equal(c.posts()[3]!.text, "clean");
 });
 test("an agent that wrote with the send tool in this turn is not quoted on top; one that did in an earlier turn is", async t => {
   const c = await chosen(t);
@@ -107,11 +109,81 @@ test("two Slack messages in one turn get one answer, under the last", async t =>
   await c.ends(c.agents.turn(ONE, c.agents.sent.map(s => s.id), "both")); await until("answered", () => c.posts().length === 1); await c.quiet();
   assert.deepEqual([c.posts().length, c.posts()[0]!.thread_ts], [1, a]);
 });
-test("a turn that failed or was stopped says so in one line, without what went wrong inside; one without words says nothing", async t => {
+test("a turn that failed or was stopped says so in one line, without what went wrong inside; so does one without words", async t => {
   const c = await chosen(t);
   for (const n of [1, 2, 3]) { c.slack.say(`q${n}`); await c.sent(n); await c.ends(c.agents.turn(ONE, [c.agents.sent[n - 1]!.id], n === 3 ? null : "half a"), (["failed", "canceled", "completed"] as const)[n - 1]); }
-  await until("two lines", () => c.posts().length === 2); await c.quiet();
-  assert.match(c.posts()[0]!.text, /Something went wrong/); assert.match(c.posts()[1]!.text, /was stopped/);
+  await until("three lines", () => c.posts().length === 3); await c.quiet();
+  assert.deepEqual(c.posts().map(p => p.text), [LINES.failed, LINES.canceled, LINES.silent]);
+});
+
+// Never silence: every thread something was asked in gets the answer, words the agent sent there, or a line of ours.
+test("two threads in one turn: the answer in the newest, a line in the other", async t => {
+  const c = await chosen(t), a = c.slack.say("one"); await c.sent(1); const b = c.slack.say("two"); await c.sent(2);
+  await c.ends(c.agents.turn(ONE, c.agents.sent.map(s => s.id), "both")); await until("both have something", () => c.posts().length === 2); await c.quiet();
+  assert.deepEqual(c.posts().map(p => [p.thread_ts, p.text]).sort(), [[a, LINES.elsewhere], [b, "both"]].sort());
+});
+test("the agent wrote outside the thread it was asked in: the thread says so", async t => {
+  const c = await chosen(t), root = c.slack.say("q"); await c.sent(1);
+  const turn = c.agents.turn(ONE, [c.agents.sent[0]!.id], "I've sent it.", { began: Date.now() - 1_000 });
+  const r = await c.send.execute({ text: "news", thread: "new" }, c.ctx(ONE)); assert.match(r.text, /send that with slack_send too/);
+  await c.ends(turn); await until("the line", () => c.posts().length === 2);
+  assert.deepEqual([c.posts()[1]!.text, c.posts()[1]!.thread_ts], [LINES.elsewhere, root]);
+});
+test("a mix that failed says that, and one where the agent wrote into the thread adds nothing", async t => {
+  const c = await chosen(t); c.slack.say("one"); await c.sent(1);
+  await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id, null], "secret of Paseo"), "failed"); await until("the line", () => c.posts().length === 1); assert.equal(c.posts()[0]!.text, LINES.failed);
+  c.slack.say("two"); await c.sent(2); const turn = c.agents.turn(ONE, [null, c.agents.sent[1]!.id], "secret of Paseo", { began: Date.now() - 1 }); await c.send.execute({ text: "for you" }, c.ctx(ONE)); await c.ends(turn); await c.quiet();
+  assert.deepEqual(c.posts().map(p => p.text), [LINES.failed, "for you"]);
+});
+test("a turn that can't be read, or that no turn shows: a line that it is over, not before the agent is idle", async t => {
+  const c = await chosen(t, { lostMs: 80 }); c.agents.all.get(ONE)!.status = "running";
+  c.slack.say("one"); await c.sent(1); c.agents.unreadable = true; const turn = c.agents.turn(ONE, [c.agents.sent[0]!.id], "words"); await c.ends(turn);
+  await new Promise(r => setTimeout(r, 400)); assert.equal(c.posts().length, 0, "it still works");
+  c.agents.all.get(ONE)!.status = "idle"; await until("said", () => c.posts().length === 1); assert.equal(c.posts()[0]!.text, LINES.lost);
+  c.agents.unreadable = false; c.slack.say("two"); await c.sent(2); await until("said again", () => c.posts().length === 2); await c.quiet();
+  assert.equal(c.posts()[1]!.text, LINES.lost);
+});
+test("a turn whose end nobody told: its answer comes all the same, once", async t => {
+  const c = await chosen(t, { lostMs: 80 }); c.agents.all.get(ONE)!.status = "running";
+  c.slack.say("one"); await c.sent(1); const turn = c.agents.turn(ONE, [c.agents.sent[0]!.id], "found"); c.agents.all.get(ONE)!.status = "idle";
+  await until("found", () => c.posts().length === 1); await c.ends(turn); await c.quiet(); assert.deepEqual(c.posts().map(p => p.text), ["found"]);
+});
+test("the agent is archived while it has a message: said, once", async t => {
+  const c = await chosen(t); const root = c.slack.say("one"); await c.sent(1); await until("noted", async () => c.kept('"sent"'));
+  c.agents.all.get(ONE)!.archived = true; await c.s.agentChat.changed(ONE); await until("said", () => c.posts().length === 1); await c.s.agentChat.changed(ONE); await c.quiet();
+  assert.deepEqual(c.posts().map(p => [p.text, p.thread_ts]), [[LINES.gone, root]]);
+});
+test("an answer Slack refuses for good: a line instead, also for the rest of a long one", async t => {
+  const c = await chosen(t); c.slack.say("one"); await c.sent(1);
+  c.slack.fail("chat.postMessage", { error: "msg_too_long" }, 1); await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], "words")); await until("the line", () => c.posts().some(p => p.text === LINES.refused)); await c.quiet();
+  assert.equal(c.posts().length, 2, "the refused one and the line");
+  c.slack.say("two"); await c.sent(2); const all = c.slack.posts().length; c.slack.fail("chat.postMessage", { error: "msg_too_long" }, 1, 1);
+  await c.ends(c.agents.turn(ONE, [c.agents.sent[1]!.id], `${"a".repeat(11_000)}\n\n${"b".repeat(5_000)}`)); await until("the other line", () => c.posts().some(p => p.text === LINES.cut)); await c.quiet();
+  assert.equal(c.slack.posts().length, all + 3);
+});
+test("an agent that waits for an OK in Paseo says so after a while, once, only where something is asked", async t => {
+  const c = await chosen(t, { tellMs: 150 }), one = c.agents.all.get(ONE)!, two = c.agents.all.get(TWO)!; one.status = two.status = "running";
+  two.asks = ["perm-2"]; await c.s.agentChat.changed(TWO);
+  const root = c.slack.say("one"); await c.sent(1); await until("noted", async () => c.kept('"sent"'));
+  one.asks = ["perm-0"]; await c.s.agentChat.changed(ONE); await new Promise(r => setTimeout(r, 60)); one.asks = []; await new Promise(r => setTimeout(r, 300)); assert.equal(c.posts().length, 0, "answered in time");
+  one.asks = ["perm-1"]; await c.s.agentChat.changed(ONE); await until("said", () => c.posts().length === 1); await c.s.agentChat.changed(ONE); await new Promise(r => setTimeout(r, 300));
+  assert.deepEqual(c.posts().map(p => [p.text, p.thread_ts]), [[LINES.asks, root]]);
+  one.asks = []; one.status = "idle"; await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], "done")); await until("answered", () => c.posts().length === 2); assert.equal(c.posts()[1]!.text, "done");
+});
+test("an agent that waited for an OK before the message came, or while this plugin was away", async t => {
+  const c = await chosen(t, { tellMs: 100, lostMs: 50 }); c.agents.all.get(ONE)!.status = "running"; c.agents.all.get(ONE)!.asks = ["perm-1"];
+  c.slack.say("one"); await until("said", () => c.posts().some(p => p.text === LINES.asks)); await c.restart(); await new Promise(r => setTimeout(r, 300));
+  assert.equal(c.posts().length, 1);
+});
+test("who gets the messages: an agent has to ask before it changes that, and every change is said in the chat", async t => {
+  const c = await chosen(t), [setup] = slackTools(c.s) as any[], run = (i: object) => setup.execute(i, c.ctx(TWO));
+  await until("said", () => c.who().length === 1); assert.deepEqual(c.who(), ["From now on Site gets your messages."]);
+  for (const i of [{ agent: "me" }, { plugin: null }]) { const r = await run({ do: "chat", ...i }); assert.equal(r.structuredContent.needsConfirm, true); assert.match(r.text, /^Site gets what the user writes in Slack now\..*Nothing has changed yet/); }
+  assert.ok(await c.s.personOf(ONE)); assert.equal((await run({ do: "chat", agent: ONE })).structuredContent.done, true, "nothing changes"); assert.equal(c.who().length, 1);
+  assert.equal((await run({ do: "chat", agent: "me", confirm: true })).structuredContent.done, true); await until("said again", () => c.who().length === 2);
+  assert.equal((await run({ do: "chat", plugin: null, confirm: true })).structuredContent.done, true); await until("and again", () => c.who().length === 3);
+  assert.deepEqual(c.who().slice(1).map(x => x.slice(0, 40)), ["From now on Shop gets your messages.", "From now on nobody gets your messages. I"]);
+  assert.equal((await run({ do: "chat", agent: "me" })).structuredContent.done, true, "nobody was chosen: nothing to ask");
 });
 test("the answer came while the next turn had begun already, and while this plugin was away", async t => {
   const c = await chosen(t);
@@ -218,7 +290,7 @@ test("an open agent is opened again for its tools only while it is idle, and a c
 });
 test("an agent can choose itself, and a turn of any other agent asks Paseo nothing", async t => {
   const c = await chosen(t), [setup] = slackTools(c.s) as any[];
-  const r = await setup.execute({ do: "chat", agent: "me" }, c.ctx(TWO)); assert.equal(r.structuredContent.done, true); assert.match(r.text, /the agent "Shop" \(agent-two\)/);
+  const r = await setup.execute({ do: "chat", agent: "me", confirm: true }, c.ctx(TWO)); assert.equal(r.structuredContent.done, true); assert.match(r.text, /the agent "Shop" \(agent-two\)/);
   await until("settled", () => c.agents.refreshed.includes(TWO));
   const asked = c.agents.asked; for (let i = 0; i < 20; i++) await c.ends(`turn-x${i}`, "completed", "agent-nine");
   assert.equal(c.agents.asked, asked);

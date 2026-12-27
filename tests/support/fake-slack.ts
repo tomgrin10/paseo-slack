@@ -34,7 +34,7 @@ export type FakeSlack = {
   /** Revoke both tokens: every call then answers invalid_auth. */
   revoke(): void;
   /** The next `count` calls of `method` fail this way. */
-  fail(method: string, how: { error?: string; status?: number; retryAfter?: number }, count?: number): void;
+  fail(method: string, how: { error?: string; status?: number; retryAfter?: number }, count?: number, /** So many calls work before. */ after?: number): void;
   /** Every answer to `method` waits this long (a check in progress); 0 ends it. */
   slow(method: string, ms: number): void;
   /** The next call to `method` waits for its answer until the returned function is called. */
@@ -102,7 +102,7 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
   const botToken = `xoxb-1111111111-2222222222-${"a".repeat(24)}`;
   const calls: Call[] = [];
   const sockets: Socket[] = [];
-  const failures = new Map<string, { how: { error?: string; status?: number; retryAfter?: number }; count: number }>();
+  const failures = new Map<string, { how: { error?: string; status?: number; retryAfter?: number }; count: number; after: number }>();
   const appTokens = new Set([appToken]), botTokens = new Map([[botToken, FAKE_BOT_USER]]);
   const slowed = new Map<string, number>(), stalls = new Map<string, number>();
   const holds = new Map<string, Promise<void>[]>();
@@ -146,7 +146,8 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
     const stalled = stalls.get(method) ?? 0;
     if (stalled > 0) { stalls.set(method, stalled - 1); res.writeHead(200, { "content-type": "application/json" }); res.write('{"ok":true,'); return; }
     const f = failures.get(method);
-    if (f && f.count > 0) {
+    if (f && f.after > 0) f.after--;
+    else if (f && f.count > 0) {
       f.count--;
       if (f.how.status) return reply(res, f.how.status, { ok: false, error: f.how.error ?? "ratelimited" }, f.how.retryAfter ? { "retry-after": String(f.how.retryAfter) } : {});
       return reply(res, 200, { ok: false, error: f.how.error ?? "internal_error" });
@@ -237,7 +238,7 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
     },
     disconnect(reason = "refresh_requested") { live().at(-1)?.send({ type: "disconnect", reason, debug_info: { host: "fake-slack" } }); },
     revoke() { revoked = true; for (const s of live()) s.close(1000); },
-    fail(method, how, count = 1) { failures.set(method, { how, count }); },
+    fail(method, how, count = 1, after = 0) { failures.set(method, { how, count, after }); },
     accept(token) { appTokens.add(token); },
     acceptBot(token, userId) { botTokens.set(token, userId); },
     slow(method, ms) { slowed.set(method, ms); },
