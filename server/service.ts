@@ -332,11 +332,13 @@ export class SlackService {
       await sleep(backoffMs(tries, this.o.backoff));
     }
   }
+  /** For an agent: a code only while nobody is connected. False: somebody is, and nothing changed. */
+  firstCode(): Promise<boolean> { return this.line.startCode(true); }
   async act(a: ActInput): Promise<void> {
     const person = async () => { const p = await this.line.person(); if (!p) throw new Error("Nobody is connected yet: send the code to your app in Slack first."); return p.id; };
     switch (a.do) {
       case "name": return this.line.setName(a.name);
-      case "code": return this.line.startCode();
+      case "code": await this.line.startCode(); return;
       case "chat": {
         const id = await person(), was = (await this.line.person(id))?.chat ?? null, chat = await this.wanted(a);
         await this.line.choose(id, { chat });

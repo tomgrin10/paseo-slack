@@ -228,10 +228,26 @@ test("an agent can set Slack up from nothing: the link, the keys, the code, who 
   await mkdir(secrets); await writeFile(join(secrets, "a"), slack.appToken); await writeFile(join(secrets, "b"), slack.botToken);
   assert.equal((await run({ do: "keys", appKeyFile: join(secrets, "a"), botKeyFile: join(secrets, "b") })).structuredContent.done, true);
   await until("connected", async () => (await s.setup()).state === "connected");
-  slack.say(/code: (\w{6})/.exec((await run({})).text)![1]!);
+  const seen = await run({}), { code } = (await s.setup()).code!;
+  assert.match(seen.text, /Only the user sees it, in Settings, Slack/); assert.equal(seen.structuredContent.code.state, "open");
+  slack.say(code!);
   await until("paired", async () => !!(await s.setup()).person);
   rpcs["demo.in"] = () => ({ saved: true }); await s.take("demo", { label: "Demo", chat: "demo.in", menu: null });
   assert.match((await run({ do: "chat", plugin: "demo" })).text, /Messages go to Demo/);
+});
+test("who the app answers is set only in Settings: no agent gets the code, or opens one while somebody is connected", async t => {
+  const { s, slack, home } = await computer(t), secrets = join(home, "secrets"), [setup] = slackTools(s) as any[], answers: string[] = [];
+  const run = async (i: Record<string, unknown>) => { const r = await setup.execute(setup.input.parse(i), {} as never); answers.push(JSON.stringify(r)); return r; };
+  const code = async () => (await s.setup()).code?.code ?? null, hidden = async () => { const c = await code(); assert.ok(c); await run({}); assert.equal(answers.some(a => a.includes(c)), false); return c; };
+  await mkdir(secrets); await writeFile(join(secrets, "a"), slack.appToken); await writeFile(join(secrets, "b"), slack.botToken);
+  await run({ do: "keys", appKeyFile: join(secrets, "a"), botKeyFile: join(secrets, "b") });
+  const first = await hidden(); assert.equal((await run({ do: "code" })).structuredContent.done, true, "nobody is connected: a new one is fine");
+  const second = await hidden(); assert.notEqual(second, first);
+  await until("connected", async () => (await s.setup()).state === "connected"); slack.say(second);
+  await until("paired", async () => !!(await s.setup()).person);
+  const refused = await run({ do: "code", confirm: true }); assert.equal(refused.structuredContent.done, false); assert.match(refused.text, /Only the user can change/);
+  assert.equal(await code(), null); assert.equal((await s.setup()).person!.user, FAKE_DEVELOPER);
+  await s.act({ do: "code" }); await hidden();
 });
 test("one message that is refused doesn't hold up the ones behind it: said once, tried again, never dropped by itself", async t => {
   const { s, slack, rpcs, pair } = await computer(t, { asideMs: { min: 40, max: 200 } }), got: string[] = [];

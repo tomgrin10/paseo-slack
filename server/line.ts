@@ -178,9 +178,10 @@ export class Line {
     this.refused = auth ? null : this.refused;
   }
 
-  async startCode(): Promise<void> {
+  /** `first`: only while nobody is connected. Says whether there is a new code. */
+  async startCode(first = false): Promise<boolean> {
     if (!await this.connected()) throw new Error("Connect Slack first: the code is sent to your app there.");
-    await this.locked(() => this.newCode());
+    return this.locked(async l => { if (first && Object.keys(l.people).length) return false; await this.newCode(); return true; });
   }
   private async newCode(): Promise<void> {
     const code = Array.from({ length: CODE_LENGTH }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
