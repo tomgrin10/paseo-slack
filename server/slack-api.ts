@@ -81,6 +81,7 @@ export type SlackApi = {
   updateView(args: { view_id: string; view: Record<string, unknown>; hash?: string }, signal?: AbortSignal): Promise<void>;
   permalink(args: { channel: string; message_ts: string }, signal?: AbortSignal): Promise<string | null>;
 };
+const PAGES = 50;
 /** A message as conversations.history writes it: an event's fields, without the channel and the event's id. */
 export type SlackMessage = { type?: string; subtype?: string; user?: string; bot_id?: string; app_id?: string; text?: string; ts: string; thread_ts?: string; reply_count?: number; latest_reply?: string; team?: string; [field: string]: unknown };
 
@@ -114,7 +115,7 @@ export function slackApi({ token, base = SLACK_API, fetch = globalThis.fetch, ti
     head?.(response.headers);
     return reply.body;
   };
-  /** Slack's reading methods take their arguments as a form. */
+  /** Slack's reading methods take their arguments as a form. `PAGES` of 200: more than a day of one chat, so reading back never gets stuck on it. */
   const pages = async (method: string, args: Record<string, unknown>, most: number, signal?: AbortSignal): Promise<SlackMessage[]> => {
     const out: SlackMessage[] = [];
     for (let cursor = "", n = 0; n < most; n++) {
@@ -126,8 +127,8 @@ export function slackApi({ token, base = SLACK_API, fetch = globalThis.fetch, ti
     throw new SlackError(200, "too_many_messages");
   };
   return {
-    history: ({ channel, oldest, pages: most = 10 }, signal) => pages("conversations.history", { channel, oldest }, most, signal),
-    replies: ({ channel, ts, oldest, pages: most = 10 }, signal) => pages("conversations.replies", { channel, ts, oldest }, most, signal),
+    history: ({ channel, oldest, pages: most = PAGES }, signal) => pages("conversations.history", { channel, oldest }, most, signal),
+    replies: ({ channel, ts, oldest, pages: most = PAGES }, signal) => pages("conversations.replies", { channel, ts, oldest }, most, signal),
     openView: async (args, signal) => { await call("views.open", args, signal); },
     updateView: async (args, signal) => { await call("views.update", args, signal); },
     permalink: async (args, signal) => (await call<{ permalink?: string }>("chat.getPermalink", args, signal, undefined, true)).permalink ?? null,

@@ -24,7 +24,7 @@ export const setupView = z.object({
   offers: z.array(z.object({ plugin: z.string(), label: z.string(), chat: z.boolean(), menu: z.boolean() })),
   /** The menu needs one more permission that this app doesn't have yet. */
   menuNeeds: z.boolean(),
-  waiting: z.object({ count: z.number(), oldest: z.number().nullable() }),
+  waiting: z.object({ count: z.number(), oldest: z.number().nullable(), /** Set aside: whoever gets the messages is there and refuses them. */ refused: z.number() }),
   move: moveView,
 });
 export type SetupView = z.infer<typeof setupView>;
@@ -38,6 +38,8 @@ export const actInput = z.discriminatedUnion("do", [
   z.object({ do: z.literal("move") }),
   z.object({ do: z.literal("move-back") }),
   z.object({ do: z.literal("check") }),
+  /** Let go of the messages that whoever gets them refuses. */
+  z.object({ do: z.literal("let-go") }),
   z.object({ do: z.literal("disconnect") }),
 ]);
 export type ActInput = z.infer<typeof actInput>;

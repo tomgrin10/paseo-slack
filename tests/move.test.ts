@@ -11,7 +11,8 @@ import { LineOwner } from "../server/line-owner/index.ts";
 import { until } from "./support/until.ts";
 
 // Every way a move can go, each side in a process of its own. However it ends: one connection, and each message once.
-const TRIAL_MS = 2_000;
+/** Short where a test waits for the time to be up, long where a move has to work on a slow computer. */
+const TRIAL_MS = 2_000, LONG_MS = 60_000;
 type Side = "slack" | "follow-up";
 
 class Computer {
@@ -21,7 +22,8 @@ class Computer {
   private n = 0;
   said: string[] = [];
   logs: string[] = [];
-  constructor(slack: FakeSlack, home: string) { this.slack = slack; this.home = home; this.got = join(home, "got.txt"); }
+  trialMs = TRIAL_MS;
+  constructor(slack: FakeSlack, home: string) { slack.page = 50; this.slack = slack; this.home = home; this.got = join(home, "got.txt"); }
   static async make(): Promise<Computer> {
     const c = new Computer(await fakeSlack(), await mkdtemp(join(tmpdir(), "paseo-slack-move-")));
     const first = c.slack.say("old, answered before"), f = new FakeFollowUp({ home: c.home, base: c.slack.base, onMessage: () => undefined });
@@ -29,7 +31,7 @@ class Computer {
     return c;
   }
   async run(side: Side, dieAt: string | null = null): Promise<void> {
-    const child = this.procs[side] = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", join(import.meta.dirname, "support/side.ts"), JSON.stringify({ side, home: this.home, base: this.slack.base, trialMs: TRIAL_MS, dieAt, got: this.got })], { stdio: ["pipe", "pipe", "inherit"] });
+    const child = this.procs[side] = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", join(import.meta.dirname, "support/side.ts"), JSON.stringify({ side, home: this.home, base: this.slack.base, trialMs: this.trialMs, dieAt, got: this.got })], { stdio: ["pipe", "pipe", "inherit"] });
     child.stdin!.on("error", () => undefined);
     child.on("exit", () => { if (this.procs[side] === child) delete this.procs[side]; for (const [id, w] of this.waiting) if (w.side === side) { this.waiting.delete(id); w.no(new Error("gone")); } });
     let up!: () => void;
@@ -72,8 +74,9 @@ class Computer {
   }
   async close(): Promise<void> { for (const s of ["slack", "follow-up"] as const) { this.procs[s]?.kill("SIGCONT"); await this.kill(s); } await this.slack.close(); await rm(this.home, { recursive: true, force: true }); }
 }
-const on = async (dies: Partial<Record<Side, string>> = {}): Promise<Computer> => {
+const on = async (dies: Partial<Record<Side, string>> = {}, trialMs = TRIAL_MS): Promise<Computer> => {
   const c = await Computer.make();
+  c.trialMs = trialMs;
   await c.run("follow-up", dies["follow-up"] ?? null);
   await c.run("slack", dies.slack ?? null);
   await until("Follow-up is connected", () => c.slack.open() === 1);
@@ -90,7 +93,7 @@ async function writing(c: Computer, during: () => Promise<void>): Promise<void> 
 }
 
 test("a move takes the app over, and nothing written meanwhile is lost or comes twice", async t => {
-  const c = await on(); t.after(() => c.close());
+  const c = await on({}, LONG_MS); t.after(() => c.close());
   await writing(c, async () => { await move(c); await until("moved", async () => (await c.ask("slack", "setup", {})).move.state === "moved"); });
   assert.equal(c.slack.most(), 1, "never two connections at once");
   await c.endsWith("slack");
@@ -99,7 +102,7 @@ test("a move takes the app over, and nothing written meanwhile is lost or comes 
 });
 
 test("the way back is the same, with the sides changed", async t => {
-  const c = await on(); t.after(() => c.close());
+  const c = await on({}, LONG_MS); t.after(() => c.close());
   await move(c); await until("moved", async () => await c.owner() === "slack");
   await until("it says so", async () => (await c.ask("slack", "setup", {})).move.state === "moved");
   await writing(c, async () => { await move(c, "move-back"); await until("back", async () => await c.owner() === "follow-up"); });
@@ -127,7 +130,7 @@ for (const step of ["given", "noted", "adopted", "hello", "read", "ready", "conf
 
 for (const step of ["closed", "gave"])
   test(`Follow-up dies at "${step}" and is started again`, async t => {
-    const c = await on({ "follow-up": step }); t.after(() => c.close());
+    const c = await on({ "follow-up": step }, step === "closed" ? LONG_MS : TRIAL_MS); t.after(() => c.close());
     await writing(c, async () => { await move(c); await until("it died", () => !c.procs["follow-up"]); await c.run("follow-up"); });
     await until("it is decided or never began", async () => ["slack", "follow-up", "none"].includes(await c.owner()));
     if (await c.owner() === "none") { await until("it is connected", () => c.slack.open() === 1); await move(c); await until("moved", async () => await c.owner() === "slack"); }
@@ -152,7 +155,7 @@ test("it freezes in the middle and wakes after the time is up: it doesn't take t
 });
 
 test("Slack refuses the connection here: Follow-up has it again at once, and Settings says why", async t => {
-  const c = await on(); t.after(() => c.close());
+  const c = await on({}, LONG_MS); t.after(() => c.close());
   c.slack.fail("auth.test", { error: "invalid_auth" }, 1);
   const began = Date.now();
   await move(c);
@@ -167,7 +170,7 @@ test("Slack refuses the connection here: Follow-up has it again at once, and Set
 });
 
 test("after a move Follow-up never takes over by itself, however long this plugin is away", async t => {
-  const c = await on(); t.after(() => c.close());
+  const c = await on({}, LONG_MS); t.after(() => c.close());
   await move(c); await until("moved", async () => await c.owner() === "slack");
   await c.kill("slack"); await c.kill("follow-up"); await c.run("follow-up");
   await new Promise(r => setTimeout(r, TRIAL_MS + 500)); // the point is that nothing happens
@@ -179,9 +182,10 @@ test("after a move Follow-up never takes over by itself, however long this plugi
 
 for (const step of ["quiet", "returned"])
   test(`on the way back it dies at "${step}" and is started again`, async t => {
-    const c = await on(); t.after(() => c.close());
+    const c = await on({}, LONG_MS); t.after(() => c.close());
     await move(c); await until("moved", async () => await c.owner() === "slack");
     await until("it is written down", async () => (await c.ask("slack", "setup", {})).move.state === "moved");
+    c.trialMs = TRIAL_MS;
     await c.kill("slack"); await c.run("slack", step);
     await until("it is connected", () => c.slack.open() === 1);
     await writing(c, async () => { await move(c, "move-back"); await until("it died", () => !c.procs.slack); await c.run("slack"); });

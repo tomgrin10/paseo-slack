@@ -152,6 +152,12 @@ try {
   check("a kept message reaches the chosen plugin once", (await other()).got.filter(t => t === kept).length === 1);
   await until("nothing waits", async () => (await setup()).waiting.count === 0);
   await shot("connected", "slack-status", ["slack-status", "slack-chat"]);
+  await other({ taking: false });
+  slack.say("one it can't read");
+  await until("set aside", async () => (await setup()).waiting.refused === 1, 60_000);
+  await shot("refused-message", "slack-refused", ["slack-refused", "slack-let-go"]);
+  await other({ taking: true }); await act({ do: "let-go" });
+  check("letting go of it leaves nothing", (await setup()).waiting.refused === 0);
   await call("slack.take", { v: 1, plugin: "send-to-paseo", label: "Send to Paseo", menu: "stp.menu" });
   await act({ do: "menu", plugin: "send-to-paseo" });
   await shot("menu-permission", "slack-menu-needs", ["slack-menu-needs"]);

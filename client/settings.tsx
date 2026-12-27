@@ -24,7 +24,7 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
       if (!v) return 5_000;
       if (v.move.state === "moving" || v.move.state === "returning") return 1_000;
       if (!v.connected) return false;
-      return v.code?.state === "open" || v.state !== "connected" && v.state !== "unauthorized" ? 1_500 : v.waiting.count || v.menuNeeds ? 5_000 : 20_000;
+      return v.code?.state === "open" || v.state !== "connected" && v.state !== "unauthorized" ? 1_500 : v.waiting.count || v.waiting.refused || v.menuNeeds ? 5_000 : 20_000;
     },
   });
   const onView = (v: SetupView) => cache.setQueryData(KEY, v);
@@ -141,6 +141,8 @@ function Connected(p: Page) {
       </View>
       {v.others && v.state === "connected" && <Warning kit={kit} testID="slack-others" words="Another program is connected to this app with the same tokens, so some of your messages go there. Disconnect it there, or make new tokens in Slack." />}
       {v.waiting.count > 0 && <Warning kit={kit} testID="slack-waiting" words={`${v.waiting.count === 1 ? "1 message has been waiting" : `${v.waiting.count} messages wait, the oldest`} for ${ago(v.waiting.oldest!)}. ${v.chat ? v.chat.there ? `${v.chat.label} hasn't taken ${v.waiting.count === 1 ? "it" : "them"} yet.` : `${v.chat.label} isn't running.` : "Choose below who gets your messages."}`} />}
+      {v.waiting.refused > 0 && <Warning kit={kit} testID="slack-refused" words={`${v.chat?.label ?? "Nobody"} refused ${v.waiting.refused === 1 ? "1 message" : `${v.waiting.refused} messages`}. ${v.waiting.refused === 1 ? "It is" : "They are"} kept and tried again now and then.`} />}
+      {v.waiting.refused > 0 && <View style={row}><Button theme={theme} compact={compact} title={v.waiting.refused === 1 ? "Stop trying it" : "Stop trying them"} loading={act.doing === "let-go"} onPress={() => act.run({ do: "let-go" })} testID="slack-let-go" /></View>}
       {refused && <Keys kit={kit} v={v} onView={p.onView} only={refused} />}
       {!refused && (!v.person || v.code) && <Hello {...p} />}
     </Card></SettingsSection>

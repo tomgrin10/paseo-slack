@@ -9,7 +9,7 @@ Slack ── Socket Mode ──▶ slack-socket ─▶ service ─▶ inbox (sav
 Slack ◀── Web API ─────── out / files / views ◀──────────────────────────────── slack.send, slack.file, ...
 ```
 
-Until somebody sets it up there is no file, timer, connection or agent tool.
+Until somebody sets it up there is no file, timer or connection. Only `slack_setup` is there, so an agent can do it too.
 
 ## One owner
 
@@ -36,6 +36,10 @@ the old one never takes over by itself, because "off" can just as well be a relo
 - The place to read on from moves only while connected with nothing left to read back.
 - A message older than that place that isn't known is the one unclear case. If the app wrote after it in its thread, it
   was handled and stays out. After that place this rule isn't used: a later answer there can belong to an older question.
+- A taker that is away or doesn't answer holds everything, so the order stays. One that is there and refuses a message
+  five times only holds that one: the ones behind it go on, the person is told once in its thread, and it is tried again
+  after 1 minute, then ever more rarely up to once an hour, and whenever the taker starts again. Nothing is dropped until
+  the person says so.
 - A taker can get a message twice (its answer got lost). It drops the second by chat and `ts`.
 
 What can't be read back: a button press or a message menu press while nobody was connected. It has to be pressed again.

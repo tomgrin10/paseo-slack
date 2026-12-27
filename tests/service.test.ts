@@ -200,14 +200,55 @@ test("keys from files: only from Paseo's secrets folder, no way out by a link", 
 test("the agent tools: no key, and a second word before what can't simply be undone", async t => {
   const { s, slack, pair } = await computer(t);
   await pair();
-  const [status, setup] = slackTools(s) as any[], ctx = {} as never;
-  const seen = await status.execute({}, ctx);
+  const [setup] = slackTools(s) as any[], ctx = {} as never;
+  const seen = await setup.execute({ do: "look" }, ctx);
   assert.match(seen.text, /Connected to Acme Example/); assert.equal(JSON.stringify(seen).includes(slack.botToken), false);
   const first = await setup.execute({ do: "disconnect" }, ctx);
   assert.equal(first.structuredContent.needsConfirm, true); assert.equal((await s.setup()).connected, true);
   assert.equal((await setup.execute({ do: "chat", plugin: "nobody-here" }, ctx)).structuredContent.done, false);
   assert.equal((await setup.execute({ do: "disconnect", confirm: true }, ctx)).structuredContent.done, true);
   assert.equal((await s.setup()).connected, false);
+});
+test("an agent can set Slack up from nothing: the link, the keys, the code, who gets the messages", async t => {
+  const { s, slack, home, rpcs } = await computer(t), secrets = join(home, "secrets"), [setup] = slackTools(s) as any[], ctx = {} as never;
+  const run = (i: Record<string, unknown>) => setup.execute(setup.input.parse(i), ctx);
+  const first = await run({});
+  assert.match(first.text, /https:\/\/api\.slack\.com\/apps\?new_app/); assert.equal(first.structuredContent.done, undefined);
+  assert.equal(slack.calls.length, 0, "looking alone does nothing");
+  await mkdir(secrets); await writeFile(join(secrets, "a"), slack.appToken); await writeFile(join(secrets, "b"), slack.botToken);
+  assert.equal((await run({ do: "keys", appKeyFile: join(secrets, "a"), botKeyFile: join(secrets, "b") })).structuredContent.done, true);
+  await until("connected", async () => (await s.setup()).state === "connected");
+  slack.say(/code: (\w{6})/.exec((await run({})).text)![1]!);
+  await until("paired", async () => !!(await s.setup()).person);
+  rpcs["demo.in"] = () => ({ saved: true }); await s.take("demo", { label: "Demo", chat: "demo.in", menu: null });
+  assert.match((await run({ do: "chat", plugin: "demo" })).text, /Messages go to Demo/);
+});
+test("one message that is refused doesn't hold up the ones behind it: said once, tried again, never dropped by itself", async t => {
+  const { s, slack, rpcs, pair } = await computer(t, { asideMs: { min: 40, max: 200 } }), got: string[] = [];
+  let bad = 0, well = false;
+  rpcs["acme.in"] = (d: any) => { if (d.text === "poison" && !well) { bad++; throw new Error("can't read this one"); } got.push(d.text); return { saved: true }; };
+  await pair(); await s.take("acme", { label: "Acme", chat: "acme.in", menu: null }); await s.act({ do: "chat", plugin: "acme" });
+  slack.say("first"); const poison = slack.say("poison"); slack.say("second"); slack.say("third");
+  await until("the others", () => got.length === 3);
+  assert.deepEqual(got, ["first", "second", "third"]);
+  const said = () => slack.posts().filter(p => /couldn't pass this message on/.test(String(p.body.text)));
+  await until("tried again", () => bad >= 8); await until("said", () => said().length === 1);
+  assert.equal(said()[0]!.body.thread_ts, poison); assert.equal(said().length, 1);
+  assert.deepEqual([(await s.setup()).waiting.count, (await s.setup()).waiting.refused], [0, 1]);
+  well = true; await until("taken in the end", () => got.length === 4);
+  assert.equal((await s.setup()).waiting.refused, 0);
+  well = false; slack.say("poison"); await until("set aside", async () => (await s.setup()).waiting.refused === 1);
+  await s.act({ do: "let-go" }); assert.equal((await s.setup()).waiting.refused, 0);
+});
+test("a taker that is away gets everything in order once it is back, however long that took", async t => {
+  const { s, slack, rpcs, pair, calls } = await computer(t), got: string[] = [];
+  await pair(); await s.take("acme", { label: "Acme", chat: "acme.in", menu: null }); await s.act({ do: "chat", plugin: "acme" });
+  slack.say("one"); slack.say("two"); slack.say("three");
+  await until("asked often", () => calls.filter(c => c.rpc === "acme.in").length > 8);
+  assert.ok(calls.filter(c => c.rpc === "acme.in").every(c => c.input.text === "one"), "nothing overtakes the first");
+  assert.deepEqual([(await s.setup()).waiting.count, (await s.setup()).waiting.refused], [3, 0]);
+  rpcs["acme.in"] = (d: any) => { got.push(d.text); return { saved: true }; };
+  await until("all", () => got.length === 3); assert.deepEqual(got, ["one", "two", "three"]);
 });
 test("only this computer can stand in for Slack", () => {
   assert.equal(apiBase("http://127.0.0.1:9/api"), "http://127.0.0.1:9/api");

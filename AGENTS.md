@@ -4,7 +4,8 @@ Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/desi
 
 - **Never connect a test or a dev run to the real Slack.** A second connection swallows somebody's messages. Tests use
   `tests/support/fake-slack.ts`; `PASEO_SLACK_API` accepts only this computer's own addresses.
-- **Off means nothing**: no file, timer, connection, call or agent tool until it is set up (`tests/service.test.ts`).
+- **Off means nothing**: no file, timer, connection or call until it is set up (`tests/service.test.ts`). Only the
+  `slack_setup` tool is there, so an agent can set it up.
 - **One owner**: nothing connects or acks without `LineOwner.mayConnect`. Any change to the move or the record runs
   `tests/move.test.ts`: each side in a process of its own, killed or frozen at every step, ending with one connection and
   each message once.

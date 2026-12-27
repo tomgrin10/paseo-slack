@@ -15,8 +15,13 @@ import type { ChatDelivery, Handled } from "../shared/contract.ts";
  *   and only then `mark` moves on. New messages wait for that (at most `HOLD_MS`), so the order stays.
  * - **Older than `mark` but unknown** is the one case where it can't tell from its own notes. There an answer of the app
  *   after it in the thread means it was handled, and it stays out.
+ * - **Two ways not to be taken.** The taker is away or doesn't answer: everything waits, in order. It is there and refuses
+ *   this one (`Refused`): after `REFUSALS` tries the ones behind it go on, and this one is tried again ever more rarely,
+ *   until it is taken or the person lets it go.
  */
-export type Entry = { id: string; person: string; delivery: ChatDelivery; at: number; tries: number; error?: string; /** The person was told it is waiting. */ told?: true };
+export class Refused extends Error {}
+export type Entry = { id: string; person: string; delivery: ChatDelivery; at: number; tries: number; error?: string; /** The person was told it is waiting. */ told?: true;
+  /** Times the taker refused it. From `REFUSALS` on it is set aside: tried again at `again`, and nothing waits for it. */ refusals?: number; again?: number };
 type PersonInbox = { dm: string | null; mark: string | null; seen: string[]; threads: { root: string; at: string }[] };
 type State = { version: 1; app: string; people: Record<string, PersonInbox>; entries: Entry[]; presses: string[] };
 
@@ -31,10 +36,14 @@ export type InboxOptions = {
   read: (message: SlackMessage, person: string, dm: string) => ChatDelivery | null;
   /** Waiting for longer than `tellMs`: said once, in the DM. */
   waiting?: (entry: Entry) => Promise<void>;
+  /** Set aside because the taker refuses it. Called at each refusal from then on: say it once per message. */
+  refused?: (entry: Entry) => Promise<void>;
   /** A step was reached (tests stop the process here). */
   at?: (step: string) => void;
   log?: (line: string) => void;
   backoff?: { min: number; max: number };
+  /** How long until a message that is set aside is tried again, growing. */
+  asideMs?: { min: number; max: number };
   tellMs?: number;
   holdMs?: number;
 };
@@ -42,6 +51,9 @@ export type InboxOptions = {
 export const DAY_MS = 24 * 60 * 60_000;
 /** How far behind `mark` the history is read again: Slack may deliver two messages the other way round. */
 const OVERLAP_MS = 2 * 60_000;
+/** Tries of one message that the taker refuses before the ones behind it go on. */
+export const REFUSALS = 5;
+const ASIDE_MS = { min: 60_000, max: 60 * 60_000 };
 const HOLD_MS = 20_000, TELL_MS = 60_000;
 const SEEN_KEPT = 1000, THREADS_KEPT = 200, THREADS_READ = 20, THREAD_DAYS = 7;
 
@@ -74,10 +86,21 @@ export class Inbox {
     await this.lock.catch(() => undefined);
   }
 
-  async waitingCount(): Promise<{ count: number; oldest: number | null; error: string | null }> {
-    const { entries } = await this.load();
-    return { count: entries.length, oldest: entries[0]?.at ?? null, error: entries[0]?.error ?? null };
+  async waitingCount(): Promise<{ count: number; oldest: number | null; error: string | null; refused: number }> {
+    const { entries } = await this.load(), waiting = entries.filter(e => !aside(e));
+    return { count: waiting.length, oldest: waiting[0]?.at ?? null, error: waiting[0]?.error ?? null, refused: entries.length - waiting.length };
   }
+  /** The taker started again, or it is another one now (`other`): what was set aside is tried at once. */
+  async retry(other = false): Promise<void> {
+    await this.locked(async s => {
+      if (!s.entries.some(e => e.refusals)) return;
+      for (const e of s.entries) { if (other) delete e.refusals; delete e.again; }
+      await this.save();
+    });
+    this.kick();
+  }
+  /** The person lets go of what is set aside. */
+  async letGo(): Promise<void> { await this.locked(async s => { s.entries = s.entries.filter(e => !aside(e)); await this.save(); }); this.kick(); }
   /** Everything of `app`; another app's notes say nothing about this one. */
   async use(app: string): Promise<void> { await this.locked(async s => { if (s.app !== app) { this.state = { version: 1, app, people: {}, entries: [], presses: [] }; await this.save(); } }); }
   /** A person's place to read on from, as another owner of the app left it. */
@@ -229,8 +252,13 @@ export class Inbox {
     while (!this.stopped) {
       this.again = false;
       if (this.held !== null) { await Promise.race([this.held, this.pause(60_000)]); continue; }
-      const entry = (await this.load()).entries[0];
-      if (!entry) { if (this.again) continue; return; }
+      const { entries } = await this.load(), entry = entries.find(e => (e.again ?? 0) <= this.now());
+      if (!entry) {
+        if (this.again) continue;
+        if (!entries.length) return;
+        await this.pause(Math.max(5, Math.min(...entries.map(e => e.again ?? 0)) - this.now()));
+        continue;
+      }
       try {
         await this.o.deliver(entry);
         this.o.at?.("delivered");
@@ -238,11 +266,31 @@ export class Inbox {
         this.failures = 0;
       } catch (error) {
         entry.tries++; entry.error = String((error as Error)?.message ?? error).slice(0, 200);
-        this.tell(entry);
+        if (error instanceof Refused) {
+          if (await this.refuse(entry.id)) { this.failures = 0; continue; }
+        } else this.tell(entry);
         if (this.stopped) return;
         await this.pause(backoffMs(++this.failures, this.backoff));
       }
     }
+  }
+  /** One refusal more. True once it is set aside. */
+  private async refuse(id: string): Promise<boolean> {
+    const entry = await this.locked(async s => {
+      const e = s.entries.find(e => e.id === id);
+      if (!e) return null;
+      e.refusals = (e.refusals ?? 0) + 1;
+      if (!aside(e)) return e;
+      e.again = this.now() + backoffMs(e.refusals - REFUSALS + 1, { ...this.o.asideMs ?? ASIDE_MS, random: () => 1 });
+      // From here on it comes after newer ones.
+      if (e.delivery.kind === "message") e.delivery.late = true;
+      await this.save();
+      return e;
+    });
+    if (!entry) return true;
+    if (!aside(entry)) return false;
+    void this.o.refused?.(entry).catch(error => { this.o.log?.(`couldn't say that a message was refused: ${String((error as Error)?.message ?? error).slice(0, 200)}`); });
+    return true;
   }
   private pause(ms: number): Promise<void> {
     if (this.stopped || this.again) return Promise.resolve();
@@ -254,12 +302,12 @@ export class Inbox {
   }
   /** One line in the DM about the first message that has waited too long; the ones behind it wait for the same reason. */
   private tell(entry: Entry): void {
-    if (!this.o.waiting || this.tellTimer || this.state?.entries.some(e => e.told)) return;
+    if (!this.o.waiting || this.tellTimer || this.state?.entries.some(e => e.told && !aside(e))) return;
     this.tellTimer = setTimeout(() => {
       this.tellTimer = null;
       void this.locked(async s => {
         const still = s.entries.find(e => e.id === entry.id);
-        if (!still || this.stopped) return null;
+        if (!still || aside(still) || this.stopped) return null;
         still.told = true; await this.save(); return still;
       }).then(still => still && this.o.waiting!(still)).catch(error => { this.o.log?.(`couldn't say that a message is waiting: ${String((error as Error)?.message ?? error).slice(0, 200)}`); });
     }, Math.max(0, entry.at + (this.o.tellMs ?? TELL_MS) - this.now()));
@@ -279,4 +327,5 @@ export class Inbox {
   }
   private async save(): Promise<void> { await writeFileAtomic(this.o.file, JSON.stringify(this.state)); }
 }
+const aside = (e: Entry) => (e.refusals ?? 0) >= REFUSALS;
 export const inboxFile = (directory: string) => join(directory, "inbox.json");

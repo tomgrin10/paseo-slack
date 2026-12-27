@@ -48,6 +48,8 @@ export type FakeSlack = {
   say(text: string, o?: { thread_ts?: string; user?: string; files?: unknown[]; attachments?: unknown[] }): string;
   /** The DM's history, as conversations.history and conversations.replies read it. */
   dm: Stored[];
+  /** Messages in one page of the history. */
+  page: number;
   /** Most sockets open at the same moment, ever. */
   most(): number;
   /** Each hello says this many connections (null: as many as there are). */
@@ -105,6 +107,7 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
   const slowed = new Map<string, number>(), stalls = new Map<string, number>();
   const holds = new Map<string, Promise<void>[]>();
   let closing = false, revoked = false, hold = false, last = 0, most = 0, connections: number | null = null;
+  let page_ = 3;
   const dm: Stored[] = [], answers = new Map<string, unknown>();
   /** Real times, each later than the one before. */
   const nextTs = () => { last = Math.max(last + 1, Date.now() * 1000); return `${Math.floor(last / 1e6)}.${String(last % 1e6).padStart(6, "0")}`; };
@@ -167,8 +170,8 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
       const all = method === "conversations.replies" ? [...dm.filter(m => m.ts === root), ...replies(root).filter(after)]
         : dm.filter(m => after(m) && (!m.thread_ts || m.thread_ts === m.ts)).reverse().map(m => { const r = replies(m.ts); return r.length ? { ...m, thread_ts: m.ts, reply_count: r.length, latest_reply: r.at(-1)!.ts } : m; });
       // Small pages, so paging is always run.
-      const from = Number(body.cursor ?? 0), page = all.slice(from, from + 3), more = from + 3 < all.length;
-      return reply(res, 200, { ok: true, messages: page, has_more: more, response_metadata: { next_cursor: more ? String(from + 3) : "" } });
+      const from = Number(body.cursor ?? 0), page = all.slice(from, from + page_), more = from + page_ < all.length;
+      return reply(res, 200, { ok: true, messages: page, has_more: more, response_metadata: { next_cursor: more ? String(from + page_) : "" } });
     }
     if (method === "views.open" || method === "views.update") return reply(res, 200, { ok: true, view: { id: "V0ACME0001" } });
     if (method === "chat.getPermalink") return reply(res, 200, { ok: true, permalink: `https://acme-example.slack.invalid/archives/${body.channel}/p${String(body.message_ts).replace(".", "")}` });
@@ -212,6 +215,7 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
   const port = (server.address() as AddressInfo).port;
   return {
     base: `http://127.0.0.1:${port}/api`, appToken, botToken, calls, sockets, scopes, dm, answers,
+    get page() { return page_; }, set page(n) { page_ = n; },
     get connections() { return connections; }, set connections(n) { connections = n; },
     most: () => most,
     say(text, o = {}) {

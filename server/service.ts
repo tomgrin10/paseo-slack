@@ -5,7 +5,7 @@ import { LineOwner } from "./line-owner/index.ts";
 import { WorkerLock } from "./worker-lock.ts";
 import { SlackSocket, type Envelope, type SocketLike } from "./slack-socket.ts";
 import { Line, isSetUp, type Target } from "./line.ts";
-import { Inbox, inboxFile, type Entry } from "./inbox.ts";
+import { Inbox, inboxFile, Refused, type Entry } from "./inbox.ts";
 import { Out, refusalOf, sentFile } from "./out.ts";
 import { Files } from "./files.ts";
 import { Move } from "./move.ts";
@@ -31,7 +31,7 @@ export type ServiceOptions = {
   suggestName?: () => Promise<string | null>;
   log?: (line: string) => void;
   base?: string; now?: () => number; open?: (url: string) => SocketLike;
-  trialMs?: number; backoff?: { min: number; max: number }; tellMs?: number; holdMs?: number; othersMs?: number;
+  trialMs?: number; asideMs?: { min: number; max: number }; backoff?: { min: number; max: number }; tellMs?: number; holdMs?: number; othersMs?: number;
   lock?: { beatMs?: number; staleMs?: number; pollMs?: number };
   /** A step was reached (tests stop the process there). */
   at?: (step: string) => void;
@@ -73,7 +73,7 @@ export class SlackService {
       file: inboxFile(this.directory), now: o.now, backoff: o.backoff, tellMs: o.tellMs, holdMs: o.holdMs, at: o.at, log: o.log,
       api: async () => { const t = await this.line.botToken(); return t ? this.line.api(t) : null; },
       read: (m, person, dm) => this.reading ? readHistory(m, dm, { id: person, user: this.reading.users.get(person) ?? "" }, this.reading.known) : null,
-      deliver: entry => this.deliver(entry), waiting: entry => this.sayWaiting(entry),
+      deliver: entry => this.deliver(entry), waiting: entry => this.sayWaiting(entry), refused: entry => this.sayRefused(entry), asideMs: o.asideMs,
     });
     this.socket = new SlackSocket({
       token: () => this.line.appToken(), api: t => this.line.api(t), may: () => this.may(), open: o.open, now: o.now, backoff: o.backoff, log: o.log,
@@ -187,8 +187,15 @@ export class SlackService {
     if (!p?.chat || !offer?.chat) throw new Error("Nobody is chosen to get the messages.");
     const r = await this.o.call(p.chat.plugin, offer.chat, await this.files.hide(entry.delivery), 25_000);
     if (r.status === "absent") throw new Error(`${offer.label} isn't running.`);
+    // It answered, with an error of its own or with something else than "saved": it is there, and it refuses this one.
+    if (r.status === "unknown" && r.reason === "error") throw new Refused(`${offer.label} refused it: ${r.message}`);
     if (r.status === "unknown") throw new Error(`${offer.label} didn't answer (${r.reason}).`);
-    if (!savedSchema.safeParse(r.value).success) throw new Error(`${offer.label} didn't take it.`);
+    if (!savedSchema.safeParse(r.value).success) throw new Refused(`${offer.label} didn't take it.`);
+  }
+  private async sayRefused(entry: Entry): Promise<void> {
+    const p = await this.line.person(entry.person), chat = await this.chatOf(p?.chat ?? null) ?? "whoever gets your messages", d = entry.delivery, press = d.kind === "press";
+    await this.out.send({ key: `refused:${entry.id}`, person: entry.person, thread: d.kind === "message" ? d.thread ?? d.ts : d.ts,
+      text: `I couldn't pass this ${press ? "answer" : "message"} on: ${chat} doesn't take it. I keep it and try again now and then. ${press ? "You can also write it here in words." : "You can also send it again in other words."}` });
   }
   private async sayWaiting(entry: Entry): Promise<void> {
     const p = await this.line.person(entry.person), chat = await this.chatOf(p?.chat ?? null), d = entry.delivery;
@@ -200,7 +207,7 @@ export class SlackService {
   async take(plugin: string, offer: Offer): Promise<{ chat: boolean; menu: boolean }> {
     await this.offer(plugin, offer);
     const p = await this.line.person();
-    if (await isSetUp(this.directory)) this.inbox.kick();
+    if (await isSetUp(this.directory)) { if (p?.chat?.plugin === plugin) await this.inbox.retry(); else this.inbox.kick(); }
     return { chat: p?.chat?.plugin === plugin, menu: p?.menu?.plugin === plugin };
   }
   async view(input: { do: "open"; trigger: string; view: Record<string, unknown> } | { do: "update"; id: string; hash?: string; view: Record<string, unknown> } | { do: "permalink"; channel: string; ts: string }) {
@@ -238,7 +245,7 @@ export class SlackService {
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
         why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
       code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat: there(p?.chat ?? null), menu: there(p?.menu ?? null), offers: list,
-      menuNeeds: on && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest }, move: await this.move.view(fresh),
+      menuNeeds: on && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused }, move: await this.move.view(fresh),
     };
   }
   async paste(text: string | null, box: "app" | "bot"): Promise<PasteAnswer | null> {
@@ -269,7 +276,8 @@ export class SlackService {
     switch (a.do) {
       case "name": return this.line.setName(a.name);
       case "code": return this.line.startCode();
-      case "chat": await this.line.choose(await person(), { chat: await target(a.plugin, "chat") }); return this.inbox.kick();
+      case "chat": await this.line.choose(await person(), { chat: await target(a.plugin, "chat") }); await this.inbox.retry(true); return this.inbox.kick();
+      case "let-go": return this.inbox.letGo();
       case "menu": return this.line.choose(await person(), { menu: await target(a.plugin, "menu") });
       case "move": return this.move.begin();
       case "move-back": return this.move.back();

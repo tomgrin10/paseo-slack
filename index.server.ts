@@ -26,7 +26,7 @@ export default function contribute(server: PluginServerContext) {
 
   const tools = slackTools(service);
   server.addHook("agent.open.before", async ({ request }) => {
-    if (request.purpose === "history" || !request.capabilities.tools || !await service.line.connected()) return;
+    if (request.purpose === "history" || !request.capabilities.tools) return;
     return { ...request, tools: [...request.tools, ...tools] };
   });
 
