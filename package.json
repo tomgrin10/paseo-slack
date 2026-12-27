@@ -1,0 +1,26 @@
+{
+  "name": "paseo-slack",
+  "version": "0.1.0-beta.0",
+  "private": true,
+  "description": "One Slack app for Paseo: your messages reach your Assistant or any agent, and answers come back in the thread.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Tom Gringauz",
+  "keywords": ["paseo", "paseo-plugin", "slack"],
+  "files": ["paseo-plugin.json", "OVERVIEW.md", "assets/", "index.client.tsx", "index.server.ts", "client/", "server/", "shared/", "LICENSE", "README.md"],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-concurrency=4 --experimental-strip-types tests/*.test.ts",
+    "verify": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.21.3",
+    "@tanstack/react-query": "^5.90.11",
+    "@types/node": "^24.0.0",
+    "@types/react": "~19.2.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "^5.9.3",
+    "zod": "^4.4.3"
+  }
+}

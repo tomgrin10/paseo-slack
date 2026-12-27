@@ -1,0 +1,65 @@
+# How it works
+
+Slack gives each message to **any one** of an app's open connections. If two programs connect to one app, each gets part
+of the messages. So on one computer one plugin holds the app, and the others ask it. This plugin is that one.
+
+```
+Slack ── Socket Mode ──▶ slack-socket ─▶ service ─▶ inbox (saved, then acked) ─▶ the chosen plugin's RPC
+                                            └─▶ menu (live, within 3 s) ───────▶ the chosen plugin's RPC
+Slack ◀── Web API ─────── out / files / views ◀──────────────────────────────── slack.send, slack.file, ...
+```
+
+Until somebody sets it up there is no file, timer, connection or agent tool.
+
+## One owner
+
+`plugin-data/slack-line/<app>.json` says which plugin has the app (`server/line-owner`). Every plugin that could connect
+reads it before each connect and each ack. If it can't be read, nobody connects.
+
+Changing hands is a trial of two minutes. `<app>.<trial>.decided` ends it, and that file can be created only once:
+
+- by the new owner, once Slack said hello and everything missed was read back;
+- by the old owner, once the time is up or the new one gave up.
+
+Whoever is first wins. A process that was frozen and wakes late finds the file and stays away. A new owner that crashed,
+was switched off or removed changes nothing: the time runs out and the old one connects again. After a confirmed move
+the old one never takes over by itself, because "off" can just as well be a reload.
+
+`server/worker-lock.ts` is about this plugin alone: a reload can start the new worker before the old one has stopped.
+
+## Nothing lost, nothing twice
+
+- A message is on disk before Slack gets its ack, and stays until the taker says it saved it.
+- It is known by its chat and `ts`, however it came: live, sent again by Slack, or read back.
+- After **every** new connection the chat's history is read from the last handled message on, at most a day back, with
+  the replies of the 20 newest threads of the last week. New messages wait for that (20 s at most), so the order stays.
+- The place to read on from moves only while connected with nothing left to read back.
+- A message older than that place that isn't known is the one unclear case. If the app wrote after it in its thread, it
+  was handled and stays out. After that place this rule isn't used: a later answer there can belong to an older question.
+- A taker can get a message twice (its answer got lost). It drops the second by chat and `ts`.
+
+What can't be read back: a button press or a message menu press while nobody was connected. It has to be pressed again.
+
+Slack's lower limits for reading history (May 2025) are for apps sold outside its marketplace. An app a workspace makes
+for itself keeps the normal ones.
+
+## The move
+
+Follow-up had a Slack app before this plugin. One press in Settings moves it:
+
+1. This plugin asks for the app. Follow-up closes its connection, starts the trial, and answers with the **folder** of its
+   keys and the last handled messages. No key goes through a call.
+2. This plugin copies the keys (0600), checks them with Slack, connects, reads back, confirms.
+3. Follow-up sees the record and puts its keys aside (`*.moved`), so an older version of it finds none and can't connect.
+
+During the trial messages already go to Follow-up's inbox through its RPC, so one that came before a failed move isn't
+lost. The way back is the same with the sides changed. Plugins without the handover are only asked whether they are
+connected; then Settings says to update them first. "It didn't answer" is never read as "it has none".
+
+## Keys and people
+
+Two files, 0600, read by `server/line.ts` alone. A key is never returned, logged, or put in an error, and is cut out of
+every text on its way to Slack. Files are downloaded with it only from `files.slack.com`.
+
+Every message, file and choice is stored with its person's id, though there is one person today, so sharing the app needs
+no other format. A person is connected by sending a one-time code to the app: five tries per sender, ten minutes.

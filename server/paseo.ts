@@ -1,0 +1,81 @@
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { CLIENT_SPECIFIER, describeConnectFailure, findWebSocket, resolveEndpoint, webSocketFactory } from "./daemon-endpoint/index.mjs";
+import { pluginCaller, PluginUnreachableError, type CallPlugin } from "./call-plugin/index.ts";
+import { cleanName } from "../shared/slack-setup/index.mjs";
+
+/**
+ * This plugin's own connection to Paseo: a plugin gets no other way to call another one outside a request of its own.
+ * Opened when it is needed. Kept while Slack is connected (the message menu has 3 s), else closed after a minute.
+ */
+type Client = {
+  connect(): Promise<void>; close(): Promise<void>; invokePluginRpc(plugin: string, method: string, input: unknown): Promise<unknown>;
+  getConnectionState?(): { status: string }; listPlugins?(): Promise<{ id: string; status?: string; enabled?: boolean }[]>;
+};
+const IDLE_MS = 60_000, CONNECT_MS = 10_000;
+
+export class PaseoLink {
+  private client: Client | null = null;
+  private opening: Promise<Client> | null = null;
+  private idle: ReturnType<typeof setTimeout> | null = null;
+  private warm = false;
+  private closed = false;
+  private readonly home: string;
+  private readonly caller: CallPlugin;
+  constructor(home = process.env.PASEO_HOME ?? join(homedir(), ".paseo")) {
+    this.home = home;
+    // Never remembered: a plugin that comes back gets what waits for it at once.
+    this.caller = pluginCaller(async (plugin, method, input) => (await this.get()).invokePluginRpc(plugin, method, input), { absentTtlMs: 0, isConnected: () => this.up() });
+  }
+  call = (plugin: string, rpc: string, input: unknown, timeoutMs: number) => this.caller(plugin, rpc, input, { timeoutMs });
+  async running(): Promise<ReadonlySet<string> | null> {
+    const client = await this.get();
+    return client.listPlugins ? new Set((await client.listPlugins()).filter(p => p.status === "running").map(p => p.id)) : null;
+  }
+  keepWarm = (on: boolean): void => { this.warm = on; if (on) void this.get().catch(() => undefined); else this.rest(); };
+  async close(): Promise<void> {
+    this.closed = true;
+    if (this.idle) clearTimeout(this.idle);
+    const client = this.client;
+    this.client = null;
+    await client?.close().catch(() => undefined);
+  }
+
+  private up(): boolean { return !!this.client && (this.client.getConnectionState?.().status ?? "connected") === "connected"; }
+  private rest(): void {
+    if (this.idle) clearTimeout(this.idle);
+    this.idle = this.warm ? null : setTimeout(() => { const c = this.client; this.client = null; void c?.close().catch(() => undefined); }, IDLE_MS);
+    this.idle?.unref?.();
+  }
+  private async get(): Promise<Client> {
+    if (this.closed) throw new PluginUnreachableError("stopping");
+    this.rest();
+    if (this.up()) return this.client!;
+    const old = this.client;
+    this.client = null;
+    void old?.close().catch(() => undefined);
+    return this.opening ??= this.open().finally(() => { this.opening = null; });
+  }
+  private async open(): Promise<Client> {
+    // Paseo's own client, found beside Paseo at run time. Put together so the plugin compiler doesn't look for it.
+    const load: NodeRequire = typeof require === "function" ? require : createRequire(join(process.cwd(), "noop.cjs"));
+    const internal = ["@getpaseo", "client", "internal", "daemon-client"].join("/");
+    const { DaemonClient } = load(internal) as { DaemonClient: new (o: Record<string, unknown>) => Client };
+    const ws = findWebSocket([() => createRequire(process.argv[1] ?? join(process.cwd(), "noop.cjs")).resolve(CLIENT_SPECIFIER), () => load.resolve(internal)]);
+    const config = JSON.parse(await readFile(join(this.home, "config.json"), "utf8").catch(() => "{}")) as { daemon?: { listen?: string } };
+    const endpoint = resolveEndpoint(config.daemon?.listen, process.env, homedir());
+    const password = process.env.PASEO_PASSWORD || (await readFile(join(homedir(), "paseo-hub/secrets/daemon-password"), "utf8").catch(() => "")).trim();
+    const client = new DaemonClient({ url: endpoint.url, clientId: "slack-plugin", clientType: "cli", reconnect: { enabled: false }, connectTimeoutMs: CONNECT_MS, suppressSendErrors: true,
+      ...(password ? { password } : {}), ...(ws ? { webSocketFactory: webSocketFactory(ws, endpoint) } : {}) });
+    try { await client.connect(); } catch (error) { await client.close().catch(() => undefined); throw new PluginUnreachableError(describeConnectFailure(endpoint, error)); }
+    if (this.closed) { await client.close().catch(() => undefined); throw new PluginUnreachableError("stopping"); }
+    return this.client = client;
+  }
+}
+
+/** The first word of this computer's git user name, as a name to suggest. Read only while the setup steps show. */
+export const gitFirstName = (): Promise<string | null> => new Promise(resolve =>
+  execFile("git", ["config", "--global", "user.name"], { timeout: 2_000, windowsHide: true }, (error, out) => resolve(error ? null : cleanName(out).split(" ")[0] || null)));

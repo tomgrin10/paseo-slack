@@ -1,0 +1,229 @@
+// Every state of the Settings page, and a move, in a real Paseo of its own against the fake Slack (tests/support).
+//   node --experimental-strip-types scripts/shots.mjs --out <dir> [--only name,name]
+// Needs PLAYWRIGHT_CORE (a playwright-core folder), CHROMIUM (a browser binary) and the Paseo CLI (0.21 or newer) on PATH.
+// Its Paseo has a temporary home, a port of its own and no agent provider. Follow-up is a stand-in built here from
+// tests/support/fake-follow-up.ts: the real one has no handover yet. All names, ids and keys are invented.
+import { execFile, spawn } from "node:child_process";
+import { openSync, realpathSync } from "node:fs";
+import * as fs from "node:fs/promises";
+import { createRequire } from "node:module";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { FAKE_APP, FAKE_DEVELOPER, FAKE_DM, FAKE_TEAM, dmEvent, fakeSlack } from "../tests/support/fake-slack.ts";
+
+const exec = promisify(execFile), sleep = ms => new Promise(r => setTimeout(r, ms));
+const arg = name => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
+const out = resolve(arg("--out") ?? "shots"), only = arg("--only")?.split(",") ?? null;
+const repo = resolve(import.meta.dirname, "..");
+await fs.mkdir(out, { recursive: true });
+const root = await fs.mkdtemp(join(tmpdir(), "paseo-slack-shots-")), home = join(root, "paseo"), user = join(root, "user");
+await fs.mkdir(home, { recursive: true }); await fs.mkdir(user, { recursive: true });
+const port = await new Promise(done => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => done(p)); }); });
+const paseo = realpathSync(process.env.PATH.split(delimiter).map(d => join(d, "paseo")).find(p => { try { return realpathSync(p); } catch { return false; } }));
+const slack = await fakeSlack();
+await fs.writeFile(join(user, ".gitconfig"), "[user]\n\tname = Dana Example\n");
+await fs.writeFile(join(root, "host.cjs"), 'const os = require("node:os"); os.hostname = () => "dev-box"; require("node:module").syncBuiltinESMExports();\n');
+await fs.writeFile(join(home, "config.json"), JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}`, relay: { enabled: false }, mcp: { enabled: false }, browserTools: { enabled: false } }, features: { webUi: { enabled: true } }, agents: { providers: { claude: { enabled: false }, codex: { enabled: false } } } }));
+// Nothing of the caller's session but its PATH: no agent id, password, sign-in or home.
+const env = { PATH: process.env.PATH, LANG: "C.UTF-8", TMPDIR: tmpdir(), HOME: user, XDG_CONFIG_HOME: join(user, ".config"), CLAUDE_CONFIG_DIR: join(user, ".claude"), CODEX_HOME: join(user, ".codex"), PASEO_HOME: home, PASEO_SERVER_ID: "srv_slackshots", PASEO_RELAY_ENABLED: "false", PASEO_WEB_UI_ENABLED: "true",
+  PASEO_DICTATION_ENABLED: "false", PASEO_VOICE_MODE_ENABLED: "false", DBUS_SESSION_BUS_ADDRESS: "disabled:", PASEO_SLACK_API: slack.base, NODE_OPTIONS: `--require ${join(root, "host.cjs")}` };
+const log = openSync(join(out, "daemon.log"), "w");
+const daemon = spawn("paseo", ["daemon", "run", "--home", home], { env, stdio: ["ignore", log, log], detached: true });
+const kill = signal => { try { process.kill(-daemon.pid, signal); } catch { /* gone */ } };
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => process.exit(1));
+process.on("exit", () => kill("SIGKILL"));
+const cli = async (...a) => (await exec("paseo", ["--home", home, "--json", ...a], { env, timeout: 120_000 })).stdout;
+const until = async (what, check, ms = 30_000) => { const end = Date.now() + ms; for (let last; ;) { try { const v = await check(); if (v) return v; } catch (e) { last = e; } if (Date.now() > end) throw new Error(`timed out: ${what}${last ? ` (${String(last).slice(0, 200)})` : ""}`); await sleep(100); } };
+
+/** The stand-in: `mode` says which Follow-up it plays; `taking`: whether its Assistant takes messages now. */
+async function standIn() {
+  const at = join(root, "follow-up");
+  await fs.cp(join(repo, "server"), join(at, "server"), { recursive: true }); await fs.cp(join(repo, "shared"), join(at, "shared"), { recursive: true });
+  for (const f of ["fake-slack.ts", "fake-follow-up.ts"]) await fs.writeFile(join(at, "server", f), (await fs.readFile(join(repo, "tests/support", f), "utf8")).replaceAll("../../server/", "./").replaceAll("../../shared/", "../shared/"));
+  await fs.copyFile(join(repo, "package.json"), join(at, "package.json"));
+  await fs.writeFile(join(at, "paseo-plugin.json"), JSON.stringify({ id: "follow-up", name: "Follow-up", requirements: { paseo: ">=0.21.0" } }));
+  await fs.writeFile(join(at, "index.server.ts"), `
+import { existsSync } from "node:fs"; import { defineRpc } from "@getpaseo/plugin"; import { z } from "zod";
+import { FakeFollowUp } from "./server/fake-follow-up.ts"; import { handoverAnswer, handoverInput, savedSchema } from "./shared/contract.ts";
+export default function contribute(server) {
+  let mode = "none", taking = true; const got = [];
+  const it = new FakeFollowUp({ home: ${JSON.stringify(home)}, base: ${JSON.stringify(slack.base)}, onMessage: d => { got.push(d.ts); }, log: l => console.error(l) });
+  server.handle(defineRpc({ name: "test.do", input: z.object({ mode: z.string().optional(), taking: z.boolean().optional(), keys: z.any().optional(), from: z.string().optional() }), output: z.any() }), async i => {
+    mode = i.mode ?? mode; taking = i.taking ?? taking;
+    if (i.keys) { await it.setUp(i.keys, i.from); it.start(); }
+    return { got, state: it.state() };
+  });
+  server.handle(defineRpc({ name: "follow.slack-in", input: z.any(), output: savedSchema }), d => { if (!taking) throw new Error("busy"); if (mode === "none") { got.push(d.ts); return { saved: true }; } return it.chat(d); });
+  server.handle(defineRpc({ name: "follow.slack-status", input: z.any(), output: z.any() }), () => { if (mode === "unasked") throw new Error("starting"); return { connected: mode !== "none" }; });
+  if (!existsSync(${JSON.stringify(join(root, "older"))})) server.handle(defineRpc({ name: "follow.slack-handover", input: handoverInput, output: handoverAnswer }), i => { if (mode === "none") return { has: false, app: null, team: null, given: null }; if (mode === "unasked") throw new Error("starting"); return it.handover(i); });
+  return () => it.stop();
+}
+`);
+  return at;
+}
+/** A plugin with something for the message menu, and nothing else. */
+async function menuStandIn() {
+  const at = join(root, "send-to-paseo"); await fs.mkdir(at);
+  await fs.writeFile(join(at, "package.json"), JSON.stringify({ name: "stand-in", version: "1.0.0", type: "module" }));
+  await fs.writeFile(join(at, "paseo-plugin.json"), JSON.stringify({ id: "send-to-paseo", name: "Send to Paseo", requirements: { paseo: ">=0.21.0" } }));
+  await fs.writeFile(join(at, "index.server.ts"), `import { defineRpc } from "@getpaseo/plugin"; import { z } from "zod";
+export default server => { server.handle(defineRpc({ name: "stp.menu", input: z.any(), output: z.any() }), i => ({ ack: { response_action: "clear", heard: i.person.user } })); return () => {}; };\n`);
+  return at;
+}
+
+const results = [];
+let browser, client;
+try {
+  await until("the daemon", () => cli("plugin", "ls"), 90_000);
+  const pack = join(root, "pack"); await fs.mkdir(pack);
+  const [{ filename }] = JSON.parse((await exec("npm", ["pack", "--json", "--pack-destination", pack], { cwd: repo })).stdout);
+  await exec("tar", ["-xzf", join(pack, filename), "-C", pack]);
+  for (const at of [join(pack, "package"), await standIn(), await menuStandIn()]) await cli("plugin", "install", at);
+  const load = createRequire(paseo), { DaemonClient } = load("@getpaseo/client/internal/daemon-client");
+  client = new DaemonClient({ url: `ws://127.0.0.1:${port}/ws`, clientId: "slack-shots", clientType: "cli", reconnect: { enabled: false }, suppressSendErrors: true });
+  await client.connect();
+  const call = (m, i = {}) => client.invokePluginRpc("slack", m, i), other = (i = {}) => client.invokePluginRpc("follow-up", "test.do", i);
+  await until("the plugins", async () => await call("slack.setup") && await other(), 90_000);
+  const setup = () => call("slack.setup", { fresh: true }), act = i => call("slack.act", i);
+  const { chromium } = createRequire(join(process.env.PLAYWRIGHT_CORE, "package.json"))(process.env.PLAYWRIGHT_CORE);
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--no-sandbox"] });
+  const pages = [];
+  for (const [name, viewport, colorScheme, scale] of [["1440-light", { width: 1440, height: 1000 }, "light", 1], ["1440-dark", { width: 1440, height: 1000 }, "dark", 1], ["phone-dark", { width: 390, height: 844 }, "dark", 2]]) {
+    const context = await browser.newContext({ viewport, colorScheme, deviceScaleFactor: scale, reducedMotion: "reduce" });
+    // Never a page outside this computer.
+    await context.route(u => !["127.0.0.1", "localhost"].includes(u.hostname), r => r.abort());
+    await context.addInitScript(theme => { try { localStorage.setItem("@paseo:onboarding", JSON.stringify({ completedAt: "2026-03-04T09:00:00.000Z" })); localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); localStorage.setItem("@paseo:app-settings", JSON.stringify({ theme })); } catch { /* none */ } }, colorScheme);
+    pages.push({ name, page: await context.newPage(), scale });
+  }
+  const url = `http://127.0.0.1:${port}/settings/hosts/srv_slackshots/plugins/slack/settings`;
+  const keys = [slack.appToken, slack.botToken];
+  /** One state in every size at once. `marks`: what to look at. `before`: what a person does on the page first. */
+  const shot = async (name, wait, marks, before) => {
+    if (only && !only.includes(name)) return;
+    await Promise.all(pages.map(async ({ name: size, page, scale }) => {
+      const id = i => page.getByTestId(i).filter({ visible: true }).first();
+      try {
+        await page.goto(url); await id(wait).waitFor({ timeout: 30_000 });
+        if (before) await before(page, id);
+        await page.waitForTimeout(400);
+        await id(marks[0]).evaluate(el => el.scrollIntoView({ block: "center" })); await page.waitForTimeout(150);
+        const boxes = [];
+        for (const m of marks) { const b = await id(m).boundingBox(); if (b) boxes.push([b.x - 5, b.y - 5, b.width + 10, b.height + 10].map(v => Math.max(0, Math.round(v * scale))).join(",")); }
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
+        const leak = await page.evaluate(k => { const t = [document.body.innerText, ...[...document.querySelectorAll("input,textarea")].map(e => e.value)].join("\n"); return k.some(x => t.includes(x)); }, keys);
+        await page.screenshot({ path: join(out, `${name}-${size}.png`) });
+        results.push({ shot: `${name}-${size}`, ok: !wide && !leak, wide, leak, boxes });
+      } catch (error) { await page.screenshot({ path: join(out, `${name}-${size}-FAILED.png`) }).catch(() => undefined); results.push({ shot: `${name}-${size}`, ok: false, why: String(error).slice(0, 300), boxes: [] }); }
+    }));
+    console.log("shot", name, results.filter(r => r.shot?.startsWith(`${name}-`)).map(r => r.ok ? "ok" : `NOT OK ${r.why ?? (r.leak ? "a key on the page" : "wider than the page")}`).join(", "));
+  };
+  const check = (what, ok) => { results.push({ check: what, ok: !!ok }); console.log(ok ? "ok  " : "FAIL", what); };
+
+  // A new app.
+  check("nothing set up: no call to Slack, no connection, no files", slack.calls.length === 0 && !(await fs.readdir(join(home, "plugin-data", "slack")).catch(() => [])).some(f => /token|lock|inbox/.test(f)));
+  await shot("new", "slack-steps", ["slack-create", "slack-box-app", "slack-box-bot"]);
+  await shot("new-text", "slack-steps", ["slack-manifest"], (_p, id) => id("slack-manifest-fold").click());
+  await shot("wrong-token", "slack-steps", ["slack-box-bot"], async (page, id) => { await page.getByLabel("Bot token").filter({ visible: true }).first().fill(`xoxp-1111111111-${"b".repeat(24)}`); await id("slack-box-bot").getByText("user token").waitFor(); });
+  await call("slack.paste", { box: "app", text: slack.appToken });
+  await shot("one-token", "slack-steps", ["slack-change-app", "slack-box-bot"]);
+  await call("slack.paste", { box: "bot", text: slack.botToken });
+  const open = async () => (await until("a code", async () => { const s = await setup(); return s.state === "connected" && s.code?.code && s; })).code.code;
+  let code = await open();
+  await shot("code", "slack-code", ["slack-code", "slack-code-open"]);
+  slack.push("events_api", dmEvent(code === "AAAAAA" ? "BBBBBB" : "AAAAAA", { user: "U0STRANGER9" }));
+  await until("the wrong code counted", async () => (await setup()).code.left === 4);
+  await shot("wrong-code", "slack-code", ["slack-code-wrong"]);
+  await cli("plugin", "reload", "slack");
+  await until("the code gone", async () => (await setup()).code?.state === "expired");
+  await shot("code-over", "slack-new-code", ["slack-new-code"]);
+  await act({ do: "code" }); code = await open();
+  slack.say(code);
+  await until("paired", async () => (await setup()).person?.user === FAKE_DEVELOPER);
+  await until("the first answer", () => slack.posts().length === 1);
+  await shot("nobody-takes", "slack-chat-none", ["slack-status", "slack-chat-none"]);
+  await call("slack.take", { v: 1, plugin: "follow-up", label: "Follow-up's Assistant", chat: "follow.slack-in" });
+  const kept = slack.say("Is the deploy done?");
+  await until("it waits", async () => (await setup()).waiting.count === 1);
+  await shot("waiting", "slack-waiting", ["slack-waiting", "slack-chat"]);
+  await act({ do: "chat", plugin: "follow-up" });
+  await until("passed on through Paseo", async () => (await other()).got.includes(kept));
+  check("a kept message reaches the chosen plugin once", (await other()).got.filter(t => t === kept).length === 1);
+  await until("nothing waits", async () => (await setup()).waiting.count === 0);
+  await shot("connected", "slack-status", ["slack-status", "slack-chat"]);
+  await call("slack.take", { v: 1, plugin: "send-to-paseo", label: "Send to Paseo", menu: "stp.menu" });
+  await act({ do: "menu", plugin: "send-to-paseo" });
+  await shot("menu-permission", "slack-menu-needs", ["slack-menu-needs"]);
+  slack.scopes.push("commands"); await act({ do: "check" });
+  await until("the permission seen", async () => !(await setup()).menuNeeds);
+  await shot("menu", "slack-menu", ["slack-chat", "slack-menu"]);
+  const press = slack.push("interactive", { type: "message_action", callback_id: "send_to_paseo", trigger_id: "1.2.a", api_app_id: FAKE_APP, user: { id: FAKE_DEVELOPER, team_id: FAKE_TEAM.id }, team: { id: FAKE_TEAM.id }, channel: { id: "C0ACME0001" }, message: { ts: "1700000001.000100", text: "x" } });
+  await until("the menu answered", () => slack.acks().includes(press), 5_000);
+  check("the menu's answer comes from the chosen plugin", slack.answers.get(press)?.heard === FAKE_DEVELOPER);
+  await shot("details", "slack-details", ["slack-details-open"], async (_p, id) => { await id("slack-details").click(); await id("slack-disconnect").click(); });
+  slack.connections = 2;
+  for (const n of [1, 2]) { const had = slack.sockets.length; slack.disconnect(); await until(`hello ${n} with two connections`, () => slack.sockets.length > had && slack.open() === 1); await sleep(300); }
+  await until("the other one noticed", async () => (await setup()).others);
+  await shot("others", "slack-others", ["slack-others"]);
+  slack.connections = null;
+  slack.fail("apps.connections.open", { error: "ratelimited" }, 1e6); slack.disconnect();
+  await until("reconnecting", async () => (await setup()).state === "backoff");
+  await shot("reconnecting", "slack-status", ["slack-status"]);
+  slack.fail("apps.connections.open", {}, 0);
+  await act({ do: "disconnect" });
+  const left = (await fs.readdir(join(home, "plugin-data", "slack"))).filter(f => /token|lock/.test(f));
+  check("disconnected: no keys, no lock, no connection", left.length === 0 && slack.open() === 0);
+
+  // An app Follow-up has. The first part settled this app here; for the second it is Follow-up's from the start.
+  await fs.rm(join(home, "plugin-data", "slack-line"), { recursive: true, force: true });
+  slack.scopes.pop();
+  // An older Follow-up has no handover at all: its status alone says that it is connected.
+  await fs.writeFile(join(root, "older"), ""); await cli("plugin", "reload", "follow-up"); await until("the older one", () => other({ mode: "old" }));
+  await until("seen as older", async () => (await setup()).move.state === "old");
+  await shot("older-follow-up", "slack-look-again", ["slack-move"]);
+  const refused = await (async () => { await call("slack.paste", { box: "app", text: slack.appToken }); return call("slack.paste", { box: "bot", text: slack.botToken }); })();
+  check("an app an older Follow-up has is refused, with no connection", refused.answer.ok === false && slack.open() === 0);
+  for (const box of ["app", "bot"]) await call("slack.paste", { box, text: null });
+  await fs.rm(join(root, "older")); await cli("plugin", "reload", "follow-up"); await until("the newer one", () => other());
+  await other({ mode: "new", keys: { appToken: slack.appToken, botToken: slack.botToken }, from: slack.say("before") });
+  await until("Follow-up connected", async () => (await other()).state === "connected");
+  await other({ mode: "unasked" }); await setup(); await shot("unasked", "slack-look-again", ["slack-move"]);
+  await other({ mode: "new" }); await setup();
+  await shot("move", "slack-move-here", ["slack-move-here"]);
+  slack.fail("auth.test", { error: "internal_error", status: 500 }, 1);
+  await act({ do: "move" });
+  await until("the move failed", async () => (await setup()).move.state === "failed");
+  await until("Follow-up has it again", async () => (await other()).state === "connected");
+  await shot("move-failed", "slack-move-failed", ["slack-move-failed", "slack-move-here"]);
+  slack.holdHello(true);
+  await act({ do: "move" });
+  const during = slack.say("written during the move");
+  await shot("moving", "slack-moving", ["slack-moving"]);
+  slack.holdHello(false); for (const s of slack.sockets) s.close();
+  await until("moved", async () => (await setup()).move.state === "moved" && (await setup()).state === "connected", 60_000);
+  await until("what was written meanwhile", async () => (await other()).got.includes(during));
+  check("after the move: one connection, the message written meanwhile came once", slack.open() === 1 && (await other()).got.filter(t => t === during).length === 1);
+  await shot("moved", "slack-status", ["slack-status", "slack-chat"]);
+  await shot("way-back", "slack-details", ["slack-move-back"], (_p, id) => id("slack-details").click());
+  await act({ do: "move-back" });
+  await until("back in Follow-up", async () => (await setup()).move.state === "found" && (await other()).state === "connected", 60_000);
+  const after = slack.say("after the way back");
+  await until("heard there", async () => (await other()).got.includes(after));
+  check("after the way back: one connection", slack.open() === 1);
+  await act({ do: "move" });
+  await until("moved again", async () => (await setup()).state === "connected" && (await setup()).move.state === "moved", 60_000);
+  slack.revoke();
+  await until("refused", async () => (await setup()).state === "unauthorized");
+  await shot("refused", "slack-box-app", ["slack-status"]);
+  check("never more than one connection at a moment", slack.most() === 1);
+  void FAKE_DM;
+} catch (error) { results.push({ check: "the run", ok: false, why: String(error?.stack ?? error).slice(0, 600) }); console.log("FAILED", error); } finally {
+  await fs.writeFile(join(out, "results.json"), JSON.stringify(results, null, 1));
+  await browser?.close(); await client?.close?.(); await slack.close();
+  kill("SIGTERM"); for (let i = 0; i < 50 && daemon.exitCode === null; i++) await sleep(100);
+  await fs.rm(root, { recursive: true, force: true });
+}
+const bad = results.filter(r => !r.ok);
+console.log(bad.length ? `${bad.length} not ok` : `all ${results.length} ok`);
+process.exit(bad.length ? 1 : 0);

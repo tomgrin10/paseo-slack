@@ -1,0 +1,25 @@
+# Slack for Paseo
+
+Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/design.md`, `docs/contract.md`: read both first).
+
+- **Never connect a test or a dev run to the real Slack.** A second connection swallows somebody's messages. Tests use
+  `tests/support/fake-slack.ts`; `PASEO_SLACK_API` accepts only this computer's own addresses.
+- **Off means nothing**: no file, timer, connection, call or agent tool until it is set up (`tests/service.test.ts`).
+- **One owner**: nothing connects or acks without `LineOwner.mayConnect`. Any change to the move or the record runs
+  `tests/move.test.ts`: each side in a process of its own, killed or frozen at every step, ending with one connection and
+  each message once.
+- **Couldn't ask is never "no"**: when another plugin doesn't answer, don't connect, and say why.
+- A key never leaves its file: not in an answer, error, log or tool result.
+- Every message, file and setting carries its person's id.
+- Everything a person can do in Settings, an agent can do with `slack_setup`; what can't simply be undone asks for `confirm`.
+- UI text: plain words, no names of our own for things. Colours from the theme only. Phone and desktop.
+- `shared/slack-setup`, `server/call-plugin` and `server/daemon-endpoint` come from paseo-plugin-kit: change them there.
+  `server/line-owner` with `server/files-atomic.ts` is made to be copied into the other plugins.
+
+`npm run verify` checks types and runs all tests. `scripts/shots.mjs` runs everything in a real Paseo of its own and takes
+a picture of every state of the page.
+
+## No real identifiers
+
+Never write an employer, colleague, customer, real Slack id, host name, work email or home path in code, tests, docs,
+pictures, commits or PRs. Invented names only (`Acme Example`, `Dana`).
