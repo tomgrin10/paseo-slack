@@ -18,6 +18,9 @@ answer holds everything until you are back. An error, or another answer, means y
 ones behind it go on. So don't answer with an error while you only start up or are busy. Both are tried again, so drop a message whose `dm` and `ts` you know, and a press whose `id` you know. `late: true` says it
 was read back after a gap.
 
+A plugin that takes the menu can also be asked to call `slack.take` again (`MENU_TAKERS` in `shared/contract.ts`): it may
+have started before this plugin was installed.
+
 **Your `menu` RPC** gets Slack's payload live. Answer within 2 s; `ack` goes back to Slack as it is. Before you ack a
 submitted pop-up as done, save it.
 

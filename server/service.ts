@@ -16,7 +16,7 @@ import { Move } from "./move.ts";
 import { menu, MENU_MS } from "./menu.ts";
 import { readEnvelope, readHistory } from "./events.ts";
 import type { PluginCallResult } from "./call-plugin/index.ts";
-import { menuAnswerSchema, PLUGIN_ID, type ChatDelivery, savedSchema, type MenuCall } from "../shared/contract.ts";
+import { MENU_TAKERS, menuAnswerSchema, PLUGIN_ID, type ChatDelivery, savedSchema, type MenuCall } from "../shared/contract.ts";
 import type { ActInput, PasteAnswer, SetupView } from "../shared/setup.ts";
 import { createLink, dmUrl, manifestText, MENU_SCOPE } from "../shared/slack.ts";
 import { appPages, explainSlackError } from "../shared/slack-setup/index.mjs";
@@ -46,7 +46,7 @@ export type ServiceOptions = {
 };
 type Offer = { label: string; chat: string | null; menu: string | null };
 const FILE_MAX = 50 * 1024 * 1024, NO_AGENTS = async (): Promise<never> => { throw new Error("Paseo can't be asked."); };
-const SCOPES_MS = 10_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3;
+const SCOPES_MS = 10_000, OFFER_MS = 1_000, OFFERS_MS = 60_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3;
 
 export class SlackService {
   private readonly o: ServiceOptions;
@@ -66,6 +66,7 @@ export class SlackService {
   private caughtUp = false;
   private others = 0;
   private asked = 0;
+  private offersAsked = 0;
   private othersTimer: ReturnType<typeof setTimeout> | null = null;
   private offers: Record<string, Offer> | null = null;
   private suggested: Promise<string | null> | null = null;
@@ -265,7 +266,9 @@ export class SlackService {
     // The missing permission shows up in Slack's own answer, never in an event: asked again while somebody looks.
     if ((await this.line.person())?.menu && !(await this.line.info()).scopes.includes(MENU_SCOPE) && Date.now() - this.asked > SCOPES_MS) { this.asked = Date.now(); void this.line.refreshScopes().catch(() => undefined); }
     const i = await this.line.info(), on = await this.line.connected(), t = this.socket.status(), b = this.line.boxes(), p = await this.line.person();
-    const offers = await this.readOffers(), running = await this.o.running?.().catch(() => null) ?? null, waiting = await this.inbox.waitingCount();
+    const running = await this.o.running?.().catch(() => null) ?? null;
+    if (on) await this.askOffers(running);
+    const offers = await this.readOffers(), waiting = await this.inbox.waitingCount();
     const there = (x: PluginTarget | null) => x && { plugin: x.plugin, label: offers[x.plugin]?.label ?? x.plugin, there: running ? running.has(x.plugin) : true };
     const c = p?.chat ?? null, a = c?.kind === "agent" ? await this.agents.get(c.agent).catch(() => undefined) : null;
     // Couldn't be asked: nothing is said about whether it is there.
@@ -366,6 +369,14 @@ export class SlackService {
     if (this.offers) return this.offers;
     const text = await readIfThere(join(this.directory, "offers.json"));
     return this.offers ??= text === null ? {} : JSON.parse(text) as Record<string, Offer>;
+  }
+  /** A plugin that started before this one was installed offered its menu to nobody: asked once a minute at most, while Settings is open. */
+  private async askOffers(running: ReadonlySet<string> | null): Promise<void> {
+    if (!running || Date.now() - this.offersAsked < OFFERS_MS) return;
+    const known = await this.readOffers(), ask = MENU_TAKERS.filter(t => running.has(t.plugin) && !known[t.plugin]?.menu);
+    if (!ask.length) return;
+    this.offersAsked = Date.now();
+    await Promise.all(ask.map(t => this.o.call(t.plugin, t.rpc, { v: 1 }, OFFER_MS)));
   }
   private async offer(plugin: string, f: Partial<Offer> & { label: string }): Promise<void> {
     const all = await this.readOffers(), next = { label: f.label, chat: f.chat ?? null, menu: f.menu ?? null };

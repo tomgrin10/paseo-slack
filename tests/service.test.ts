@@ -156,6 +156,16 @@ test("the message menu: a live answer, words when there is none, and nothing for
   assert.equal((slack.answers.get(submit) as any).response_action, "errors");
   slack.push("interactive", pressPayload("yes")); await until("a press waits for the chat", async () => (await s.setup()).waiting.count === 1);
 });
+test("a menu's plugin that started before this one was there is asked for its offer, once, only when it runs and Slack is connected", async t => {
+  const there = new Set<string>(), { s, connect, rpcs, calls } = await computer(t, { running: async () => there });
+  const asked = () => calls.filter(c => c.rpc === "send-to-paseo.slack.offer").length;
+  rpcs["send-to-paseo.slack.offer"] = async () => { await s.take("send-to-paseo", { label: "Send to Paseo", chat: null, menu: "send-to-paseo.slack.menu" }); return {}; };
+  there.add("send-to-paseo"); await s.setup(); assert.equal(asked(), 0, "nothing is set up");
+  there.clear(); await connect(); await s.setup(); assert.equal(asked(), 0, "it doesn't run");
+  there.add("send-to-paseo");
+  assert.deepEqual((await s.setup()).offers, [{ plugin: "send-to-paseo", label: "Send to Paseo", chat: false, menu: true }]);
+  await s.setup(); assert.equal(asked(), 1);
+});
 test("an app Follow-up has is never connected to: an older one, a newer one, and one that doesn't answer", async t => {
   const none = () => { throw Object.assign(new Error("no"), { absent: "no-method" }); };
   for (const [rpcs, words] of [
