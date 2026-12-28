@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Image, Platform, Pressable, Text, View, type TextStyle } from "react-native";
 import { openExternalUrl, useRpc, type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { copyText, Icon, Modal, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
@@ -118,18 +118,29 @@ function Where({ look, m }: { look: Look; m: Seen }) {
     {m.link ? <SlackLink look={look} href={m.link} title="Open in Slack" label="Open this message in Slack" /> : null}
   </View>;
 }
+/** Paseo's own fill for what the person writes, which a theme (Chat Polish's too) can change. Plugins aren't told it, so in a browser its variable is read. */
+const mineOf = (c: Colors): string => (c as Colors & { surface3?: string }).surface3 ?? (WEB ? `var(--colors-surface3, ${c.surface2})` : c.surface2);
+/** The quiet buttons show while the pointer is on the card or the keyboard is in it; always where there is no pointer. */
+function useNear(always: boolean): { near: boolean; watch: object } {
+  const [over, setOver] = useState(false), [inside, setInside] = useState(false), touch = useRef(WEB && !!(globalThis as { matchMedia?(q: string): { matches: boolean } }).matchMedia?.("(hover: none)").matches).current;
+  if (always || !WEB || touch) return { near: true, watch: {} };
+  // A press with the mouse leaves the focus behind too: only the keyboard's counts.
+  const byKey = (e: { target: unknown }) => { try { return !!(e.target as { matches?(q: string): boolean }).matches?.(":focus-visible"); } catch { return true; } };
+  return { near: over || inside, watch: { onMouseEnter: () => setOver(true), onMouseLeave: () => setOver(false), onFocus: (e: { target: unknown }) => setInside(byKey(e)), onBlur: () => setInside(false) } };
+}
 function SlackMessage({ item, theme, layout }: PluginTimelineItemProps<Card>) {
-  const look = lookOf(theme), { c, meta } = look, { messages, text } = item.data, one = messages.length === 1 ? messages[0]! : null, [open, setOpen] = useState(false), toast = useToast();
+  // The person's own fill is a step darker than the page's: quiet words get a little more ink on it.
+  const base = lookOf(theme), quiet = withAlpha(base.c.foreground, 0.7), c = { ...base.c, foregroundMuted: quiet }, meta = { ...base.meta, color: quiet }, look: Look = { ...base, c, meta }, { messages, text } = item.data, one = messages.length === 1 ? messages[0]! : null, [open, setOpen] = useState(false), toast = useToast(), { near, watch } = useNear(layout.compact);
   const copy = () => void copyText(messages.map(m => m.words).filter(Boolean).join("\n\n")).then(() => toast.show("Copied"), () => toast.error("Couldn't copy"));
-  return <View testID="slack-message" style={{ alignSelf: "flex-end", alignItems: "stretch", maxWidth: layout.compact ? "100%" : 640, minWidth: Math.min(layout.compact ? 240 : 300, 640), marginVertical: 16 }}>
-    <View style={{ backgroundColor: c.surface2, borderRadius: 16, borderTopRightRadius: 4, overflow: "hidden" }}>
+  return <View testID="slack-message" {...watch} style={{ alignSelf: "flex-end", alignItems: "stretch", maxWidth: layout.compact ? "100%" : 640, minWidth: Math.min(layout.compact ? 240 : 300, 640), marginVertical: 16 }}>
+    <View style={{ backgroundColor: mineOf(c), borderRadius: 16, borderTopRightRadius: 4, overflow: "hidden" }}>
       <View style={{ paddingHorizontal: 16, paddingTop: 14, gap: 12 }}>
         {messages.map((m, n) => <View key={`${m.ts}:${n}`} style={n ? { borderTopWidth: 1, borderTopColor: withAlpha(c.foreground, 0.1), paddingTop: 12 } : null}><Message look={look} m={m} many={!one} /></View>)}
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 10, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><Icon icon={SLACK_MARK} size={12} color={c.foregroundMuted} /><Text style={meta}>From Slack</Text></View>
         {one ? <Where look={look} m={one} /> : null}
-        <View style={{ marginLeft: "auto", flexDirection: "row", gap: 2 }}>
+        <View testID="slack-message-buttons" style={{ marginLeft: "auto", flexDirection: "row", gap: 2, opacity: near || open ? 1 : 0 }}>
         <Quiet look={look} label="Copy the message" onPress={copy} compact={layout.compact}><Icon name="Copy" size={13} color={c.foregroundMuted} /></Quiet>
         <Quiet look={look} label={open ? "Hide what the agent got" : "Show what the agent got"} open={open} onPress={() => setOpen(!open)} compact={layout.compact}><View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}><Icon name="ChevronDown" size={14} color={c.foregroundMuted} /></View></Quiet>
         </View>

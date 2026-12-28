@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { SlackService, type ServiceOptions } from "../server/service.ts";
-import { LINES, readable, split } from "../server/agent-chat.ts";
+import { LINES, readable, split, reasonOf } from "../server/agent-chat.ts";
 import { readPrompt, RULES } from "../shared/message.ts";
 import type { PostedRow } from "../shared/chat.ts";
 import { turnsOf } from "../server/paseo.ts";
@@ -163,7 +163,7 @@ test("an answer Slack refuses for good: a line instead, also for the rest of a l
   const c = await chosen(t); c.slack.say("one"); await c.sent(1);
   c.slack.fail("chat.postMessage", { error: "msg_too_long" }, 1); await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], "words")); await until("the line", () => c.posts().some(p => p.text === LINES.refused)); await c.quiet();
   assert.equal(c.posts().length, 2, "the refused one and the line");
-  c.slack.say("two"); await c.sent(2); const all = c.slack.posts().length; c.slack.fail("chat.postMessage", { error: "msg_too_long" }, 1, 1);
+  c.slack.say("two"); await c.sent(2); const all = c.slack.posts().length; c.slack.fail("chat.postMessage", { error: "restricted_action" }, 1, 1);
   await c.ends(c.agents.turn(ONE, [c.agents.sent[1]!.id], `${"a".repeat(11_000)}\n\n${"b".repeat(5_000)}`)); await until("the other line", () => c.posts().some(p => p.text === LINES.cut)); await c.quiet();
   assert.equal(c.slack.posts().length, all + 3);
 });
@@ -379,9 +379,21 @@ test("the chat in Paseo says what was posted, with its link, or why nothing was"
   c.slack.say("three"); await c.sent(3); await c.ends(c.agents.turn(ONE, [c.agents.sent[2]!.id, null], "mixed"));
   const mixed = (await row(3))!; assert.equal(mixed.state, "not"); assert.match(mixed.words!, /^Something other than Slack/); assert.equal(c.posts().at(-1)!.text, LINES.mixed);
   c.slack.say("four"); await c.sent(4); c.slack.fail("chat.postMessage", { error: "msg_too_long" }, 1); await c.ends(c.agents.turn(ONE, [c.agents.sent[3]!.id], "refused"));
-  const refused = (await row(4))!; assert.equal(refused.state, "not"); assert.match(refused.words!, /^Slack didn't take it: ./);
+  const refused = (await row(4))!; assert.equal(refused.state, "not"); assert.equal(refused.words, "The answer was too long for Slack.");
   await c.send.execute({ text: "From the tool", thread: link(c.slack.dm[0]!.ts) }, c.ctx(ONE)); const tool = (await row(5))!;
   assert.deepEqual([tool.did, tool.words, c.posts().at(-1)!.thread_ts], ["wrote", "From the tool", c.slack.dm[0]!.ts]);
+});
+test("no code of Slack's stands in the chat", () => {
+  assert.equal(reasonOf("msg_too_long"), "The answer was too long for Slack"); assert.equal(reasonOf("restricted_action"), "Your Slack workspace doesn't allow it"); assert.match(reasonOf("token_revoked"), /token/);
+  for (const code of ["something_new", "", "invalid_arguments"]) assert.equal(reasonOf(code), "Slack refused it");
+});
+test("an answer that Slack finds too long goes out in smaller pieces, all of it, in order", async t => {
+  const c = await chosen(t), words = Array.from({ length: 300 }, (_, n) => `Line ${n}.`).join("\n\n"), got = () => c.slack.dm.filter(m => m.bot_id && /^Line/.test(m.text)).map(m => m.text);
+  c.slack.say("one"); await c.sent(1); c.slack.fail("chat.postMessage", { error: "msg_too_long" }, 2); await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], words));
+  await until("the row", () => c.rows().length === 1); assert.equal(c.rows()[0]!.state, "posted");
+  assert.ok(got().length >= 3); assert.deepEqual(got().join("\n\n").match(/\d+/g), words.match(/\d+/g));
+  const before = got().length; c.slack.fail("chat.postMessage", { error: "msg_blocks_too_long" }, 1); await c.send.execute({ text: words }, c.ctx(ONE));
+  assert.deepEqual(got().slice(before).join("\n\n").match(/\d+/g), words.match(/\d+/g));
 });
 test("while Slack is away the row says so, and the same row says it was posted", async t => {
   const c = await chosen(t, { backoff: { min: 300, max: 300 } });

@@ -73,7 +73,7 @@ type Batch = {
   /** From here on nothing is added to it. */
   closed?: true; text?: string; sent?: number; tries: number; next?: number;
   /** `line`: one of ours, not the agent's. */
-  answer?: { texts: string[]; done: number; line?: Line; /** The agent wrote more after it. */ more?: true; /** Where its first piece is. */ link?: string | null; /** Why Slack refused it. */ why?: string };
+  answer?: { texts: string[]; done: number; line?: Line; /** The agent wrote more after it. */ more?: true; /** Where its first piece is. */ link?: string | null; /** Slack's code for why it refused it. */ why?: string };
 };
 type Ask = { id: string; agent: string; person: string; question: string; options: string[]; ts: string | null; thread: string | null; chosen?: number; at: number };
 type State = { version: 1; batches: Batch[]; asks: Ask[]; /** When and in which threads each agent wrote to Slack with a tool, the newest last. */ spoke: Record<string, { at: number; thread: string | null }[]>; /** The thread each agent got something from last. */ where: Record<string, { person: string; thread: string }>; /** Agents whose session has the rules in its instructions. */ told: string[]; seen: string[] };
@@ -99,8 +99,20 @@ const WHY: Record<Line, string | null> = {
   mixed: "Something other than Slack wrote to the agent in the same turn. Slack only says it is done",
   silent: "The turn ended without an answer in words. Slack says so",
   failed: "The turn failed. Slack says so", canceled: "The turn was stopped. Slack says so", lost: "How the turn ended isn't known. Slack says so",
-  refused: "Slack didn't take it", cut: "Slack didn't take the rest of it", elsewhere: null, gone: null, asks: null,
+  refused: "", cut: "The rest is missing there. ", elsewhere: null, gone: null, asks: null,
 };
+/** Slack's reasons in plain words, for the chat in Paseo. A code never stands there: the log has it. */
+const REASONS: [RegExp, string][] = [
+  [/too_long|too_many_characters/, "The answer was too long for Slack"],
+  [/^(invalid_auth|not_authed|account_inactive|token_|missing_scope|no_permission|not_allowed_token_type)/, "Slack doesn't accept the app's token any more. See Settings, Slack"],
+  [/^(channel_not_found|not_in_channel|is_archived|user_not_found|user_disabled|messages_tab_disabled|cannot_dm|no_dm)/, "The app can't write in your chat with it any more"],
+  [/^(restricted_action|access_denied|team_access|ekm_|org_login|enterprise_|two_factor|as_user|cannot_)/, "Your Slack workspace doesn't allow it"],
+  [/^(off|nobody)$/, "Slack isn't connected"],
+];
+export const reasonOf = (code: string): string => REASONS.find(([known]) => known.test(code))?.[1] ?? "Slack refused it";
+const TOO_LONG = /too_long|too_many_characters/, SHORTEST = 500;
+/** Smaller pieces of one that Slack found too long, or null when its length can't be why. */
+const smaller = (r: Sent, text: string): string[] | null => TOO_LONG.test(r.refused?.code ?? "") && text.length > SHORTEST ? split(text, Math.ceil(text.length / 2) + 100) : null;
 const START = 160;
 const startOf = (text: string): string => { const t = text.replace(/\s+/g, " ").trim(); return t.length > START ? `${t.slice(0, START - 1).trimEnd()}\u2026` : t; };
 const LOST_MS = 30_000, SURE_MS = 2_000, UNREADABLE = 5, SPOKE = 20;
@@ -217,8 +229,10 @@ export class AgentChat {
   async say(agent: string, person: string, text: string, thread: string | null | undefined): Promise<Sent> {
     const to = thread === undefined ? await this.lastThread(agent, person) : thread, key = `tool:${randomUUID()}`;
     let first: Sent | null = null;
-    for (const [n, piece] of split(text).entries()) {
-      const r = await this.post(`${key}:${n}`, person, to, piece);
+    const pieces = split(text);
+    for (let n = 0; n < pieces.length; n++) {
+      const r = await this.post(`${key}:${n}`, person, to, pieces[n]!), less = smaller(r, pieces[n]!);
+      if (less) { pieces.splice(n--, 1, ...less); continue; }
       if (!r.sent) return first ? { ...r, ts: first.ts } : r;
       if (!first) { first = r; await this.spoke(agent, to); }
     }
@@ -433,7 +447,9 @@ export class AgentChat {
           if (!r.sent) {
             this.o.log?.(`${line ? "a line" : "an answer"} wasn't posted: ${r.refused?.words ?? "refused"}`);
             if (line) break;
-            await this.locked(async () => { b.answer = { texts: [LINES[n ? "cut" : "refused"]], done: 0, line: n ? "cut" : "refused", why: r.refused?.words, link: b.answer!.link }; await this.save(); });
+            const less = smaller(r, b.answer!.texts[n]!);
+            if (less) { await this.locked(async () => { b.answer!.texts.splice(n, 1, ...less); await this.save(); }); n--; continue; }
+            await this.locked(async () => { b.answer = { texts: [LINES[n ? "cut" : "refused"]], done: 0, line: n ? "cut" : "refused", why: r.refused?.code ?? "", link: b.answer!.link }; await this.save(); });
             n = -1; continue;
           }
           const link = n || line ? b.answer!.link : await this.linkOf(r);
@@ -451,7 +467,7 @@ export class AgentChat {
   private async showAnswer(b: Batch): Promise<void> {
     const { line, texts, more, why, link = null } = b.answer!, about = line && WHY[line];
     if (about === null) return;
-    await this.show(b.agent, `slack-answer-${b.id}`, line ? { state: "not", did: "answered", words: `${about}${why ? `: ${why.replace(/^Slack answered (\w+)$/, "$1")}` : ""}.`, link } : { state: "posted", did: "answered", words: more ? startOf(texts[0]!) : null, link });
+    await this.show(b.agent, `slack-answer-${b.id}`, line ? { state: "not", did: "answered", words: `${about}${why === undefined ? "" : reasonOf(why)}.`, link } : { state: "posted", did: "answered", words: more ? startOf(texts[0]!) : null, link });
   }
   /** Never in the way of what goes to Slack. */
   private async show(agent: string, id: string, row: PostedRow): Promise<void> { await this.o.show?.(agent, id, row).catch(error => this.log("a row in the chat", error)); }

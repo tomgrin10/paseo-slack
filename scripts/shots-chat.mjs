@@ -69,7 +69,7 @@ export async function chatShots({ slack, call, act, setup, until, sleep, check, 
     await idle(three);
     slack.push("interactive", pressPayload(button.value, { ts: asked.ts })); await answered("Then staging it is. It is up in a minute."); await idle(three);
     slack.say("Tell me when the backup is through"); await answered("The backup is through: 42 files, no errors."); await idle(three);
-    slack.fail("chat.postMessage", { error: "msg_too_long" }, 1); slack.say("Is the site up?"); await answered("This is done, but Slack didn't take the answer. It is in Paseo."); await idle(three);
+    slack.fail("chat.postMessage", { error: "restricted_action" }, 1); slack.say("Is the site up?"); await answered("This is done, but Slack didn't take the answer. It is in Paseo."); await idle(three);
 
     async function rows(id) { return (await client.fetchAgentTimeline(id, { direction: "tail", limit: 200 })).entries; }
     for (const [name, id] of [["words", one], ["parts", two], ["several", four], ["turns", three]]) await fs.writeFile(join(out, `${name}.json`), JSON.stringify((await rows(id)).map(r => r.item), null, 1));
@@ -92,7 +92,17 @@ export async function chatShots({ slack, call, act, setup, until, sleep, check, 
           const wide = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), raw = await page.evaluate(() => /\[From Slack|How to answer/.test(document.body.innerText));
           await page.screenshot({ path: join(out, `${name}-${i + 1}-${size}.png`) }); results.push({ shot: `${name}-${i + 1}-${size}`, ok: !wide && !raw, wide, raw, boxes });
         }
+        if (name === "several") {
+          const fill = await cards.first().evaluate(card => { const of = el => getComputedStyle(el).backgroundColor; return [of(card.firstElementChild), of(document.querySelector('[data-testid="user-message"] > div > div:not([data-testid])'))]; });
+          results.push({ check: `the card has the fill of the person's other messages (${size})`, ok: fill[0] === fill[1] && fill[0] !== "rgba(0, 0, 0, 0)", why: fill.join(" / ") });
+        }
         if (name === "words") {
+          const seen = () => page.getByTestId("slack-message-buttons").filter({ visible: true }).first().evaluate(el => getComputedStyle(el).opacity), phone = size.startsWith("phone");
+          await cards.first().evaluate(el => el.scrollIntoView({ block: "center" })); await page.mouse.move(5, 5); await page.waitForTimeout(200); const away = await seen();
+          if (!phone) { await cards.first().hover(); await page.waitForTimeout(200); await page.screenshot({ path: join(out, `${name}-pointer-${size}.png`) }); }
+          const over = await seen(); await page.mouse.move(5, 5);
+          await page.getByRole("button", { name: "Copy the message" }).filter({ visible: true }).first().focus(); await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab"); await page.waitForTimeout(200); const byKey = await seen(); await page.evaluate(() => document.activeElement?.blur());
+          results.push({ check: `copy and the arrow only with the pointer or the keyboard there, always on a phone (${size})`, ok: away === (phone ? "1" : "0") && over === "1" && byKey === "1", why: [away, over, byKey].join(" ") });
           const href = await page.getByRole("link", { name: "Open this message in Slack" }).filter({ visible: true }).first().evaluate(el => el.closest("a")?.href ?? el.outerHTML.slice(0, 200));
           results.push({ check: `a real link (${size})`, ok: /^https:\/\/acme-example\.slack\.invalid\/archives\/D/.test(href ?? ""), why: href });
           const fold = page.getByRole("button", { name: "Show what the agent got" }).filter({ visible: true }).first(); await fold.evaluate(el => el.scrollIntoView({ block: "center" })); await page.waitForTimeout(300); await fold.click(); await page.waitForTimeout(400);
