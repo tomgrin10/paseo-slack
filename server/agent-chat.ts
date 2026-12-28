@@ -21,7 +21,7 @@ import type { ChatDelivery, ChatMessage, ChatPress, FileSource, Refusal } from "
  */
 export type AgentInfo = { id: string; title: string; status: string; archived: boolean; project: string | null; /** Another turn is about to start. */ next: boolean; /** The permissions it waits for, by id. */ asks: string[] };
 /** `prompts`: the message id of everything that was asked in it, null for what has none (another agent, a schedule, Paseo itself). */
-export type Turn = { id: string; began: number; prompts: (string | null)[]; answer: string | null; /** The answer is the last thing in it. */ ended: boolean };
+export type Turn = { id: string; began: number; prompts: (string | null)[]; answer: string | null; /** Words are the last thing in it. */ ended: boolean; /** It wrote more after the answer, because a hook spoke to it. */ more: boolean };
 /** Paseo, as far as this needs it (server/paseo.ts). Every call throws when Paseo can't be asked. */
 export type Agents = {
   get(id: string): Promise<AgentInfo | null>;

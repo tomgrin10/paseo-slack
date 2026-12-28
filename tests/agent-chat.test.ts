@@ -342,3 +342,22 @@ test("long answers are cut between paragraphs, and a cut code block stays one", 
   assert.equal(parts.join("\n").match(/const a = 1;/g)!.length, 200);
   assert.equal(readable("<mailto:dana@example.com|dana@example.com> <https://example.com> &lt;b&gt;"), "dana@example.com https://example.com <b>");
 });
+
+// The answer is what the agent said to the person, not what it wrote once a hook or a plugin's reminder spoke to it.
+const rowsOf = (...items: ([string, Record<string, unknown>] | [string])[]) => items.map(([type, more = {}]) => ({ provider: "claude", turnId: "a", timestamp: "2026-03-04T09:00:00.000Z", item: { type, ...more } }) as any);
+const said = (text: string, messageId?: string): [string, Record<string, unknown>] => ["assistant_message", { text, messageId }], did = (name: string): [string, Record<string, unknown>] => ["tool_call", { callId: `t-${name}`, name }];
+const asked: [string, Record<string, unknown>] = ["user_message", { clientMessageId: "slack-1" }], thought: [string] = ["reasoning"];
+const answerOf = (...items: Parameters<typeof rowsOf>) => { const [t] = turnsOf(rowsOf(asked, ...items)); return [t!.answer, t!.ended, !!t!.more]; };
+test("what is written after a reminder at the turn's end is not the answer (the first real \"hi!\")", () => {
+  assert.deepEqual(answerOf(said("Hi! It works. What do you need?", "m1"), thought, did("mcp__paseo__follow_sync_workspace"), did("mcp__paseo__follow_needs_you"), thought, said("I'm here and ready.", "m3")), ["Hi! It works. What do you need?", true, true]);
+  assert.deepEqual(answerOf(said("Yes.", "m1"), did("ToolSearch"), did("mcp__paseo__smart_checkpoint"), said("The state is saved, everything you asked for is answered above.", "m3")), ["Yes.", true, true]);
+  assert.deepEqual(answerOf(said("Yes.", "m1"), thought, said("Nothing more to do.", "m2")), ["Yes.", true, true], "a reminder that needed no tool");
+});
+test("work after the first words: the words after the last work are the answer", () => {
+  assert.deepEqual(answerOf(said("I'll look.", "m1"), did("Bash"), said("Two orders are late.", "m2")), ["Two orders are late.", true, false]);
+  assert.deepEqual(answerOf(said("I'll look.", "m1"), did("Read"), said("Found it.", "m2"), did("follow_sync_workspace"), said("Synced.", "m3")), ["Found it.", true, true]);
+  assert.deepEqual(answerOf(said("I'll note it.", "m1"), did("mcp__paseo__follow_update_obligation"), said("Noted.", "m2")), ["Noted.", true, false], "a task the person asked for is work");
+  assert.deepEqual(answerOf(said("Done.", "m1"), did("Bash")), ["Done.", false, false]);
+  assert.deepEqual(answerOf(said("Part one.", "m1"), thought, said("Part two.", "m1")), ["Part one.\n\nPart two.", true, false], "one message in two pieces");
+  assert.deepEqual(answerOf(did("mcp__paseo__follow_sync_workspace"), said("Hello.", "m2")), ["Hello.", true, false]);
+});
