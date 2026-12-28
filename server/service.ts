@@ -248,7 +248,7 @@ export class SlackService {
     try { await this.hand(d, who); return null; } catch (error) {
       if (error instanceof Refused) return now => `${label} doesn't take messages from this thread any more. ${now} answers here from now on.`;
       // A plugin that is updated is away for a moment too.
-      if (error instanceof Away && this.awayFor(who.plugin) > (this.o.goneMs ?? GONE_MS)) { this.away.delete(who.plugin); return gone; }
+      if (error instanceof Away && this.awayFor(who.plugin) > (this.o.goneMs ?? GONE_MS)) return gone;
       throw error;
     }
   }

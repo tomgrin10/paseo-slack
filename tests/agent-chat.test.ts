@@ -484,3 +484,13 @@ test("away is counted from when this run found the plugin away: neither an old m
   slept = 3_600_000; await new Promise(r => setTimeout(r, 300)); away = false; await until("Acme has that too", () => got.length === 3);
   assert.equal(c.agents.sent.length, 0); assert.equal(c.posts().some(p => /isn't there any more/.test(p.text)), false);
 });
+test("a plugin that is gone for good loses all its waiting threads at once, not one every ten minutes", async t => {
+  let away = false, slept = 0, tries = 0; const call = async (p: string) => { if (p !== "acme") return { status: "absent", reason: "not-installed" } as PluginCallResult; tries++; return (away ? { status: "absent", reason: "not-installed" } : { status: "ok", value: { saved: true } }) as PluginCallResult; };
+  const c = await chosen(t, { call, now: () => Date.now() + slept });
+  await c.s.take("acme", { label: "Acme", chat: "acme.in", menu: null }); await c.s.act({ do: "chat", plugin: "acme" });
+  const roots = ["a", "b", "c"].map(x => c.slack.say(x)); await until("taken", () => tries === 3); await until("noted", async () => !!await c.s.threads.of(ID, roots[2]!));
+  await c.s.act({ do: "chat", plugin: null, agent: ONE }); away = true; for (const r of roots) c.slack.say(`more ${r}`, { thread_ts: r });
+  // Eleven minutes, in steps that are each shorter than the pause that starts the count again.
+  for (let n = 0; n < 6; n++) { const had = tries; await until("tried", () => tries >= had + 2); assert.equal(c.agents.sent.length, 0); slept += 110_000; }
+  await c.sent(3); assert.equal((await c.s.setup()).waiting.count, 0);
+});
