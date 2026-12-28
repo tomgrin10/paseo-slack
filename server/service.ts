@@ -10,6 +10,7 @@ import { Line, isSetUp, type Person, type PluginTarget, type Target } from "./li
 import { AgentChat, agentChatFile, type Agents } from "./agent-chat.ts";
 import { hear } from "./voice.ts";
 import { Inbox, inboxFile, Refused, type Entry } from "./inbox.ts";
+import { Threads, threadsFile } from "./threads.ts";
 import { Out, refusalOf, sentFile } from "./out.ts";
 import { Files } from "./files.ts";
 import { Move } from "./move.ts";
@@ -18,6 +19,7 @@ import { readEnvelope, readHistory } from "./events.ts";
 import type { PluginCallResult } from "./call-plugin/index.ts";
 import type { PostedRow } from "../shared/chat.ts";
 import { MENU_TAKERS, menuAnswerSchema, PLUGIN_ID, type ChatDelivery, savedSchema, type MenuCall } from "../shared/contract.ts";
+import type { SendInput } from "./out.ts";
 import type { ActInput, PasteAnswer, SetupView } from "../shared/setup.ts";
 import { createLink, dmUrl, manifestText, MENU_SCOPE } from "../shared/slack.ts";
 import { appPages, explainSlackError } from "../shared/slack-setup/index.mjs";
@@ -34,6 +36,8 @@ export type ServiceOptions = {
   show?: (agent: string, id: string, row: PostedRow) => Promise<void>;
   /** How long an agent's messages are collected, and how a clip becomes text (tests). */
   lostMs?: number;
+  /** How long a plugin that has a thread may be away before the chosen one takes the thread over (tests). */
+  goneMs?: number;
   collect?: { quiet: number; most: number }; hear?: (path: string) => Promise<string | null>;
   /** Which plugins run now, or null when that couldn't be asked. */
   running?: () => Promise<ReadonlySet<string> | null>;
@@ -49,6 +53,7 @@ export type ServiceOptions = {
 };
 type Offer = { label: string; chat: string | null; menu: string | null };
 const FILE_MAX = 50 * 1024 * 1024, NO_AGENTS = async (): Promise<never> => { throw new Error("Paseo can't be asked."); };
+const GONE_MS = 10 * 60_000;
 const SCOPES_MS = 10_000, OFFER_MS = 1_000, OFFERS_MS = 60_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3, LINK_MS = 3_000;
 
 export class SlackService {
@@ -60,6 +65,7 @@ export class SlackService {
   readonly files: Files;
   readonly move: Move;
   readonly agentChat: AgentChat;
+  readonly threads: Threads;
   private readonly agents: Agents;
   readonly owner: LineOwner;
   private readonly lock: WorkerLock;
@@ -84,17 +90,19 @@ export class SlackService {
     this.files = new Files({ directory: this.directory, token: () => this.line.botToken(), base: this.line.base });
     this.out = new Out({ file: sentFile(this.directory), api: fn => this.line.withApi(fn), clean: t => this.line.clean(t),
       to: async id => { const p = await this.line.person(id); return p && { id: p.id, dm: await this.inbox.dm(p.id) }; } });
+    this.threads = new Threads(threadsFile(this.directory));
     this.inbox = new Inbox({
       file: inboxFile(this.directory), now: o.now, backoff: o.backoff, tellMs: o.tellMs, holdMs: o.holdMs, at: o.at, log: o.log,
       api: async () => { const t = await this.line.botToken(); return t ? this.line.api(t) : null; },
       read: (m, person, dm) => this.reading ? readHistory(m, dm, { id: person, user: this.reading.users.get(person) ?? "" }, this.reading.known) : null,
-      deliver: entry => this.deliver(entry), waiting: entry => this.sayWaiting(entry), refused: entry => this.sayRefused(entry), asideMs: o.asideMs,
+      deliver: entry => this.deliver(entry), lane: async entry => laneOf((await this.whose(entry)).who), waiting: entry => this.sayWaiting(entry), refused: entry => this.sayRefused(entry), asideMs: o.asideMs,
     });
     this.agents = o.agents ?? { get: NO_AGENTS, list: NO_AGENTS, send: NO_AGENTS, turns: NO_AGENTS, refresh: NO_AGENTS };
     this.agentChat = new AgentChat({
       file: agentChatFile(this.directory), agents: this.agents, now: o.now, collect: o.collect, backoff: o.backoff, tellMs: o.tellMs, lostMs: o.lostMs, log: o.log,
       path: (s, name, type) => this.files.named(s.at, FILE_MAX, name, type), hear: o.hear ?? (path => hear(path, { paseoHome: home, log: o.log })),
-      send: i => this.out.send(i), edit: i => this.out.edit(i), link: (dm, ts) => this.link(dm, ts), show: o.show, back: d => this.inbox.back(d),
+      send: i => this.out.send(i), edit: i => this.out.edit(i), link: (dm, ts) => this.link(dm, ts), show: o.show,
+      began: async (agent, person, ts) => { await this.threads.set(person, ts, { kind: "agent", agent, label: (await this.agents.get(agent).catch(() => null))?.title ?? "The agent" }); }, back: d => this.inbox.back(d),
     });
     this.socket = new SlackSocket({
       token: () => this.line.appToken(), api: t => this.line.api(t), may: () => this.may(), open: o.open, now: o.now, backoff: o.backoff, log: o.log,
@@ -110,7 +118,7 @@ export class SlackService {
         const chat: Target = { kind: "plugin", plugin: given.plugin };
         await this.offer(given.plugin, { ...(await this.readOffers())[given.plugin], label: given.chat.label, chat: given.chat.rpc });
         const person = await this.line.adopt({ directory: given.directory, app: given.app, team: given.team, bot: given.bot, name: given.name, person: given.person, chat });
-        await this.inbox.use(given.app);
+        await this.inbox.use(given.app); await this.threads.use(given.app);
         if (person) await this.inbox.adopt(person, given.person!.dm, given.handled);
         this.inbox.start();
       },
@@ -190,8 +198,8 @@ export class SlackService {
       const only = Object.entries(await this.readOffers()).filter(([, f]) => f.chat);
       const done = await this.line.tryCode(read.code, read.user, only.length === 1 ? { kind: "plugin", plugin: only[0]![0] } : null);
       if (done.said === "paired") {
-        for (const id of done.left) { await this.inbox.forget(id); await this.agentChat.forget(id); }
-        await this.inbox.use(known.app);
+        for (const id of done.left) { await this.inbox.forget(id); await this.agentChat.forget(id); await this.threads.forget(id); }
+        await this.inbox.use(known.app); await this.threads.use(known.app);
         await this.inbox.consumed(done.person.id, read.dm, read.ts);
         const chat = await this.chatOf(done.person.chat);
         void this.out.send({ key: `hello:${read.dm}:${read.ts}`, person: done.person.id, thread: null, text: chat ? `Connected. Write to me here and ${chat} answers.` : "Connected. Now open Paseo, Settings, Slack, and choose who gets your messages." }).catch(() => undefined);
@@ -206,15 +214,49 @@ export class SlackService {
   }
 
   private async chatOf(t: Target | null): Promise<string | null> { return t?.kind === "agent" ? t.label : t ? (await this.readOffers())[t.plugin]?.label ?? t.plugin : null; }
-  private async deliver({ person, delivery: d }: Entry): Promise<void> {
+  private async deliver(whole: Entry): Promise<void> {
+    const { person, delivery: d } = whole;
     const entry = { person, delivery: { ...d, source: "slack" as const, link: await this.link(d.dm, d.ts) } };
     if (entry.delivery.kind === "press" && await this.agentChat.press(entry.delivery)) return;
-    const p = await this.line.person(entry.person);
-    if (p?.chat?.kind === "agent") return this.toAgent(entry.delivery, p.chat.agent, p.chat.label);
-    const offer = p?.chat ? (await this.readOffers())[p.chat.plugin] : null;
-    if (!p?.chat || !offer?.chat) throw new Error("Nobody is chosen to get the messages.");
-    const r = await this.o.call(p.chat.plugin, offer.chat, await this.files.hide(entry.delivery), 25_000);
-    if (r.status === "absent") throw new Error(`${offer.label} isn't running.`);
+    const { who, chosen } = await this.whose(whole), root = rootOf(d);
+    if (!who) throw new Error("Nobody is chosen to get the messages.");
+    let taker = who, over: ((now: string) => string) | null = null;
+    // Whoever is in the thread and isn't chosen can lose it to the chosen one. The chosen one is only waited for.
+    if (same(who, chosen)) await this.hand(entry.delivery, who); else {
+      over = await this.lost(entry.delivery, who, whole.at);
+      if (over) { if (!chosen) throw new Error("Nobody is chosen to get the messages."); taker = chosen; await this.hand(entry.delivery, chosen); }
+    }
+    if (over && d.kind === "message") void this.out.send({ key: `over-to:${root}:${laneOf(taker)}:${d.ts}`, person, thread: root, text: over(await this.chatOf(taker) ?? "") }).catch(() => undefined);
+    // A press alone doesn't put anybody into a thread.
+    if (d.kind === "message") await this.threads.set(person, root, taker);
+  }
+  /** Who a message is for: whoever is in its thread, else the chosen one. */
+  private async whose({ person, delivery: d, anew }: Entry): Promise<{ who: Target | null; chosen: Target | null }> {
+    const chosen = (await this.line.person(person))?.chat ?? null;
+    return { who: anew || d.kind === "message" && !d.thread ? chosen : await this.threads.of(person, rootOf(d)) ?? chosen, chosen };
+  }
+  /** Hands it to whoever is in its thread. Returns what is said there when they aren't any more. */
+  private async lost(d: ChatDelivery, who: Target, since: number): Promise<((now: string) => string) | null> {
+    const label = await this.chatOf(who), gone = (now: string) => `${label} isn't there any more. ${now} answers in this thread from now on.`;
+    if (who.kind === "agent") {
+      const a = await this.agents.get(who.agent);
+      if (!a || a.archived) return gone;
+      await this.hand(d, who);
+      return null;
+    }
+    try { await this.hand(d, who); return null; } catch (error) {
+      if (error instanceof Refused) return now => `${label} doesn't take messages from this thread any more. ${now} answers here from now on.`;
+      // A plugin that is updated is away for a moment too.
+      if (error instanceof Away && (this.o.now ?? Date.now)() - since > (this.o.goneMs ?? GONE_MS)) return gone;
+      throw error;
+    }
+  }
+  private async hand(d: ChatDelivery, to: Target): Promise<void> {
+    if (to.kind === "agent") return this.toAgent(d, to.agent, to.label);
+    const offer = (await this.readOffers())[to.plugin];
+    if (!offer?.chat) throw new Away(`${to.plugin} doesn't take messages.`);
+    const r = await this.o.call(to.plugin, offer.chat, await this.files.hide(d), 25_000);
+    if (r.status === "absent") throw new Away(`${offer.label} isn't running.`);
     // It answered, with an error of its own or with something else than "saved": it is there, and it refuses this one.
     if (r.status === "unknown" && r.reason === "error") throw new Refused(`${offer.label} refused it: ${r.message}`);
     if (r.status === "unknown") throw new Error(`${offer.label} didn't answer (${r.reason}).`);
@@ -229,14 +271,33 @@ export class SlackService {
   }
   /** The person whose messages this agent gets: only for them, and only while it is chosen, may it write to Slack. */
   async personOf(agent: string): Promise<Person | null> { return (await this.line.people()).find(p => p.chat?.kind === "agent" && p.chat.agent === agent) ?? null; }
+  /** Whether this agent may write to Slack, and where: everywhere while it is chosen, else in the threads it is in. */
+  async writer(agent: string): Promise<{ person: string; everywhere: boolean } | null> {
+    const p = await this.personOf(agent), person = p?.id ?? await this.threads.personOf(agent);
+    return person ? { person, everywhere: !!p } : null;
+  }
+  /** Whether it may write under this message (null: a new one; undefined: where it was last), or why not. */
+  async mayWrite(agent: string, thread: string | null | undefined): Promise<{ person: string } | { why: string }> {
+    const w = await this.writer(agent);
+    if (!w) return { why: "You don't get the messages from Slack any more, so you can't write there." };
+    if (w.everywhere) return w;
+    const at = thread === undefined ? await this.agentChat.lastThread(agent, w.person) : thread, who = at && await this.threads.of(w.person, at);
+    return who && who.kind === "agent" && who.agent === agent ? w : { why: "New messages from Slack go to somebody else now, so you can only write in the threads you are in. Give the link of a message in one of them." };
+  }
+  /** `slack.send`. A message that begins a thread: its replies are for the plugin that is chosen now. Who called isn't known. */
+  async send(i: SendInput) {
+    const r = await this.out.send(i), chat = i.thread === null && r.sent && !r.duplicate && r.ts ? (await this.line.person(i.person))?.chat : null;
+    if (chat?.kind === "plugin") await this.threads.set((await this.line.person(i.person))!.id, r.ts!, chat).catch(error => this.o.log?.(`whose thread it is: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
+    return r;
+  }
   async listAgents(): Promise<{ id: string; title: string; project: string | null }[]> { return (await this.agents.list()).map(({ id, title, project }) => ({ id, title, project })); }
   private async sayRefused(entry: Entry): Promise<void> {
-    const p = await this.line.person(entry.person), chat = await this.chatOf(p?.chat ?? null) ?? "whoever gets your messages", d = entry.delivery, press = d.kind === "press";
+    const chat = await this.chatOf((await this.whose(entry)).who) ?? "whoever gets your messages", d = entry.delivery, press = d.kind === "press";
     await this.out.send({ key: `refused:${entry.id}`, person: entry.person, thread: d.kind === "message" ? d.thread ?? d.ts : d.ts,
       text: `I couldn't pass this ${press ? "answer" : "message"} on: ${chat} doesn't take it. I keep it and try again now and then. ${press ? "You can also write it here in words." : "You can also send it again in other words."}` });
   }
   private async sayWaiting(entry: Entry): Promise<void> {
-    const p = await this.line.person(entry.person), chat = await this.chatOf(p?.chat ?? null), d = entry.delivery;
+    const chat = await this.chatOf((await this.whose(entry)).who), d = entry.delivery;
     await this.out.send({ key: `waiting:${entry.id}`, person: entry.person, thread: d.kind === "message" ? d.thread ?? d.ts : d.ts,
       text: chat ? `I have this, but ${chat} isn't taking messages right now. I'll pass it on as soon as it does.` : "I have this, but nobody is chosen to get your messages. Open Paseo, Settings, Slack, and choose." });
   }
@@ -246,7 +307,7 @@ export class SlackService {
     await this.offer(plugin, offer);
     const p = await this.line.person();
     const chat = p?.chat?.kind === "plugin" && p.chat.plugin === plugin;
-    if (await isSetUp(this.directory)) { if (chat) await this.inbox.retry(); else this.inbox.kick(); }
+    if (await isSetUp(this.directory)) { if (chat || await this.threads.has(plugin)) await this.inbox.retry(); else this.inbox.kick(); }
     return { chat, menu: p?.menu?.plugin === plugin };
   }
   async view(input: { do: "open"; trigger: string; view: Record<string, unknown> } | { do: "update"; id: string; hash?: string; view: Record<string, unknown> } | { do: "permalink"; channel: string; ts: string }) {
@@ -295,9 +356,11 @@ export class SlackService {
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
         why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
       code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, menu: there(p?.menu ?? null), offers: list,
-      menuNeeds: on && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused }, move: await this.move.view(fresh),
+      menuNeeds: on && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
     };
   }
+  /** Who it waits for, when that is whoever is in its thread and not the chosen one. */
+  private async elsewhere(e: Entry): Promise<string | null> { const { who, chosen } = await this.whose(e); return same(who, chosen) ? null : this.chatOf(who); }
   async paste(text: string | null, box: "app" | "bot"): Promise<PasteAnswer | null> {
     if (text === null) { await this.line.unpaste(box); return null; }
     return this.pasted(await this.line.paste(text, box));
@@ -311,7 +374,7 @@ export class SlackService {
     if (o.state !== "settled" || o.owner !== PLUGIN_ID) await this.owner.claim(app);
     // The name that stood in the link the app was made from.
     if ((await this.line.info()).name === null) await this.line.setName(await this.suggested ?? "");
-    await this.inbox.use(app);
+    await this.inbox.use(app); await this.threads.use(app);
     this.others = 0;
     await this.connect();
     this.socket.wake();
@@ -334,8 +397,8 @@ export class SlackService {
     return { from, to: same(was, chat) ? from : to === from ? `another agent called ${to}` : to };
   }
   /** Their messages are private: whoever gets them from now on is said where they write them. */
-  private async saysWho(person: string, who: string | null): Promise<void> {
-    const key = `who:${randomUUID()}`, text = who ? `From now on ${who} gets your messages.` : "From now on nobody gets your messages. I keep what you write until somebody is chosen in Paseo, Settings, Slack.";
+  private async saysWho(person: string, who: string | null, before: boolean): Promise<void> {
+    const key = `who:${randomUUID()}`, text = [`From now on ${who ?? "nobody"} gets your ${before ? "new " : ""}messages.`, before && "A thread stays with whoever is in it.", !who && "I keep the others until somebody is chosen in Paseo, Settings, Slack."].filter(Boolean).join(" ");
     for (let tries = 1; tries <= 8; tries++) {
       const r = await this.out.send({ key, person, thread: null, text, plain: true });
       if (r.sent || !r.refused?.retry) return;
@@ -352,7 +415,7 @@ export class SlackService {
       case "chat": {
         const id = await person(), was = (await this.line.person(id))?.chat ?? null, chat = await this.wanted(a);
         await this.line.choose(id, { chat });
-        if (!same(was, chat)) void this.saysWho(id, await this.chatOf(chat));
+        if (!same(was, chat)) void this.saysWho(id, await this.chatOf(chat), was !== null);
         await this.agentChat.release(chat?.kind === "agent" ? chat.agent : null);
         await this.inbox.retry(true); this.inbox.kick();
         if (chat?.kind === "agent") void this.agentChat.giveTools(chat.agent);
@@ -371,7 +434,7 @@ export class SlackService {
     await this.socket.stop();
     await this.line.clear(true);
     await this.inbox.stop(); await this.inbox.forget();
-    await this.agentChat.stop(); await this.agentChat.forget();
+    await this.agentChat.stop(); await this.agentChat.forget(); await this.threads.forget();
     await this.files.forget();
     this.o.keepWarm?.(false);
     await this.lock.release(); this.locking = null;
@@ -397,6 +460,11 @@ export class SlackService {
     await writeFileAtomic(join(this.directory, "offers.json"), JSON.stringify(this.offers));
   }
 }
+
+/** The taker isn't running, or takes nothing: it may come back. */
+class Away extends Error {}
+const rootOf = (d: ChatDelivery): string => d.thread ?? d.ts;
+const laneOf = (t: Target | null): string => !t ? "" : t.kind === "agent" ? `agent:${t.agent}` : `plugin:${t.plugin}`;
 
 /** A kept key worked once: one Slack doesn't know any more was taken back, never "cut short". */
 const gone = (code: string | null) => code === "invalid_auth" || code === "not_authed" ? "token_revoked" : code ?? "";

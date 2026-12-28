@@ -19,7 +19,7 @@ export default function contribute(server: PluginServerContext) {
   // For other plugins (docs/contract.md).
   server.handle(statusRpc, () => service.status());
   server.handle(takeRpc, ({ plugin, label, chat, menu }) => service.take(plugin, { label, chat, menu }));
-  server.handle(sendRpc, ({ v: _v, ...input }) => service.out.send(input));
+  server.handle(sendRpc, ({ v: _v, ...input }) => service.send(input));
   server.handle(editRpc, ({ v: _v, ...input }) => service.out.edit(input));
   server.handle(fileRpc, ({ file, max }) => service.files.get(file, max));
   server.handle(viewRpc, input => service.view(input));
@@ -36,7 +36,7 @@ export default function contribute(server: PluginServerContext) {
   server.addHook("agent.open.before", async ({ request }, context) => {
     api = context.paseo;
     if (request.purpose === "history") return;
-    const { tools: may, appendSystemPrompt: told } = request.capabilities, gets = await service.personOf(request.agentId).catch(() => null);
+    const { tools: may, appendSystemPrompt: told } = request.capabilities, gets = await service.writer(request.agentId).catch(() => null);
     if (gets) await service.agentChat.opened(request.agentId, told).catch(error => log(`opening an agent: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
     return { ...request, tools: [...request.tools, ...may ? tools : [], ...may && gets ? chosen : []], ...(gets && told ? { appendSystemPrompt: [...request.appendSystemPrompt ?? [], RULES] } : {}) };
   });

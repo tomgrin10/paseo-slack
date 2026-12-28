@@ -184,11 +184,11 @@ test("an agent that waited for an OK before the message came, or while this plug
 test("who gets the messages: an agent has to ask before it changes that, and every change is said in the chat", async t => {
   const c = await chosen(t), [setup] = slackTools(c.s) as any[], run = (i: object) => setup.execute(i, c.ctx(TWO));
   await until("said", () => c.who().length === 1); assert.deepEqual(c.who(), ["From now on Site gets your messages."]);
-  for (const i of [{ agent: "me" }, { plugin: null }]) { const r = await run({ do: "chat", ...i }); assert.equal(r.structuredContent.needsConfirm, true); assert.match(r.text, /^Site gets what the user writes in Slack now\..*Nothing has changed yet/); }
+  for (const i of [{ agent: "me" }, { plugin: null }]) { const r = await run({ do: "chat", ...i }); assert.equal(r.structuredContent.needsConfirm, true); assert.match(r.text, /^Site gets what the user writes in Slack now\..*a thread stays with whoever is in it.*Nothing has changed yet/); }
   assert.ok(await c.s.personOf(ONE)); assert.equal((await run({ do: "chat", agent: ONE })).structuredContent.done, true, "nothing changes"); assert.equal(c.who().length, 1);
   assert.equal((await run({ do: "chat", agent: "me", confirm: true })).structuredContent.done, true); await until("said again", () => c.who().length === 2);
   assert.equal((await run({ do: "chat", plugin: null, confirm: true })).structuredContent.done, true); await until("and again", () => c.who().length === 3);
-  assert.deepEqual(c.who().slice(1).map(x => x.slice(0, 40)), ["From now on Shop gets your messages.", "From now on nobody gets your messages. I"]);
+  assert.deepEqual(c.who().slice(1), ["From now on Shop gets your new messages. A thread stays with whoever is in it.", "From now on nobody gets your new messages. A thread stays with whoever is in it. I keep the others until somebody is chosen in Paseo, Settings, Slack."]);
   assert.equal((await run({ do: "chat", agent: "me" })).structuredContent.done, true, "nobody was chosen: nothing to ask");
 });
 test("the answer came while the next turn had begun already, and while this plugin was away", async t => {
@@ -406,4 +406,67 @@ test("the rules stand in the session's instructions, or once more in each messag
   await c.s.agentChat.opened(ONE, true); c.slack.say("two"); await c.sent(2); assert.match(last(), /^two\n\n\[From Slack: \S+\]$/);
   await c.restart(); c.slack.fail("chat.getPermalink", { error: "internal_error", status: 500 }, 1e6); const ts = c.slack.say("three"); await c.sent(3); assert.equal(last(), `three\n\n[From Slack, message ${ts}]`);
   await c.s.agentChat.opened(ONE, false); c.slack.say("four"); await c.sent(4); assert.ok(last().includes(RULES));
+});
+
+// A thread stays with whoever is in it (server/threads.ts).
+const words = (x: { text: string }) => readPrompt(x.text)!.map(m => m.words).join();
+test("a reply goes to the agent that is in the thread, also after another one was chosen; a new message goes to the chosen one", async t => {
+  const c = await chosen(t), root = c.slack.say("for Site"); await c.sent(1);
+  await c.s.act({ do: "chat", plugin: null, agent: TWO });
+  c.slack.say("more for Site", { thread_ts: root }); await c.sent(2); const other = c.slack.say("for Shop"); await c.sent(3); await c.restart();
+  c.slack.say("still Site", { thread_ts: root }); await c.sent(4); c.slack.say("still Shop", { thread_ts: other }); await c.sent(5);
+  assert.deepEqual(c.agents.sent.map(s => [s.agent, words(s)]), [[ONE, "for Site"], [ONE, "more for Site"], [TWO, "for Shop"], [ONE, "still Site"], [TWO, "still Shop"]]);
+  await c.ends(c.agents.turn(ONE, [c.agents.sent[3]!.id], "Site's answer")); await until("answered", () => c.posts().length === 1);
+  assert.deepEqual([c.posts()[0]!.text, c.posts()[0]!.thread_ts], ["Site's answer", root]);
+  await until("said", () => c.who().length === 2); assert.equal(c.who()[1], "From now on Shop gets your new messages. A thread stays with whoever is in it.");
+});
+test("an agent that isn't chosen any more writes only in its own threads", async t => {
+  const c = await chosen(t), root = c.slack.say("for Site"); await c.sent(1); await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], "ok")); await until("answered", () => c.posts().length === 1);
+  await c.s.act({ do: "chat", plugin: null, agent: TWO }); const other = c.slack.say("for Shop"); await c.sent(2);
+  await until("Shop has it", async () => (await c.s.writer(TWO)) !== null && (await c.s.threads.of(ID, other)) !== null);
+  const send = async (thread?: string) => { const r = await c.send.execute({ text: "news", ...thread ? { thread } : {} }, c.ctx(ONE)); return [r.structuredContent.sent, r.text] as const; };
+  assert.equal((await send())[0], true); assert.equal((await send(root))[0], true); assert.deepEqual(c.posts().slice(1).map(p => p.thread_ts), [root, root]);
+  for (const t of ["new", other, "1700000001.000100"]) { const [sent, text] = await send(t); assert.equal(sent, false, t); assert.match(text, /only write in the threads you are in/); }
+  assert.equal((await c.ask.execute({ question: "?", options: [{ label: "a" }, { label: "b" }], thread: "new" }, c.ctx(ONE))).structuredContent.sent, false);
+  assert.equal((await c.ask.execute({ question: "?", options: [{ label: "a" }, { label: "b" }] }, c.ctx(ONE))).structuredContent.sent, true);
+  assert.equal(c.posts().length, 4);
+});
+test("what an agent started stays its own: a reply under its news or its question goes to it", async t => {
+  const c = await chosen(t);
+  await c.send.execute({ text: "news", thread: "new" }, c.ctx(ONE)); const news = c.slack.dm.at(-1)!.ts;
+  await c.ask.execute({ question: "Which?", options: [{ label: "a" }, { label: "b" }], thread: "new" }, c.ctx(ONE)); const question = c.slack.dm.at(-1)!.ts;
+  await c.s.act({ do: "chat", plugin: null, agent: TWO });
+  c.slack.say("about the news", { thread_ts: news }); await c.sent(1); c.slack.say("neither", { thread_ts: question }); await c.sent(2);
+  assert.deepEqual(c.agents.sent.map(s => [s.agent, words(s)]), [[ONE, "about the news"], [ONE, "neither"]]);
+});
+test("the agent of a thread is archived: the chosen one takes it over, said once in the thread", async t => {
+  const c = await chosen(t), root = c.slack.say("for Site"); await c.sent(1); await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], "ok")); await until("answered", () => c.posts().length === 1);
+  await c.s.act({ do: "chat", plugin: null, agent: TWO }); c.agents.all.get(ONE)!.archived = true;
+  c.slack.say("anybody?", { thread_ts: root }); await c.sent(2); await until("said", () => c.posts().length === 2);
+  assert.deepEqual([c.posts()[1]!.text, c.posts()[1]!.thread_ts], ["Site isn't there any more. Shop answers in this thread from now on.", root]);
+  c.slack.say("and now?", { thread_ts: root }); await c.sent(3); assert.deepEqual(c.agents.sent.map(s => s.agent), [ONE, TWO, TWO]); assert.equal(c.posts().length, 2);
+});
+test("nobody is chosen: a thread still reaches its agent, and new messages wait", async t => {
+  const c = await chosen(t, { tellMs: 30 }), root = c.slack.say("for Site"); await c.sent(1); await c.s.act({ do: "chat", plugin: null });
+  const other = c.slack.say("for whom?"); c.slack.say("for Site too", { thread_ts: root }); await c.sent(2);
+  assert.deepEqual([c.agents.sent[1]!.agent, words(c.agents.sent[1]!)], [ONE, "for Site too"]);
+  await until("told", () => c.posts().length === 1); assert.match(c.posts()[0]!.text, /nobody is chosen/); assert.equal(c.posts()[0]!.thread_ts, other); assert.equal((await c.s.setup()).waiting.count, 1);
+});
+test("replies that are being collected while another agent is chosen stay with the thread's agent", async t => {
+  const c = await chosen(t, { collect: { quiet: 250, most: 400 } }), root = c.slack.say("for Site"); await c.sent(1);
+  c.slack.say("a reply", { thread_ts: root }); await until("collected", () => c.kept("a reply")); await c.s.act({ do: "chat", plugin: null, agent: TWO }); await c.sent(2);
+  assert.deepEqual(c.agents.sent.map(s => [s.agent, words(s)]), [[ONE, "for Site"], [ONE, "a reply"]]);
+});
+test("a plugin's thread: its replies wait for it without holding up anybody else, and move on when it is gone or doesn't want them", async t => {
+  let mode: "ok" | "away" | "no" = "ok"; const got: string[] = [];
+  const call = async (p: string, _r: string, d: any) => { if (p !== "acme" || mode === "away") return { status: "absent", reason: "not-installed" } as PluginCallResult; if (mode === "no") return { status: "unknown", reason: "error", message: "not for me" } as PluginCallResult; got.push(d.text); return { status: "ok", value: { saved: true } } as PluginCallResult; };
+  const c = await chosen(t, { call, goneMs: 700, tellMs: 30 });
+  await c.s.take("acme", { label: "Acme", chat: "acme.in", menu: null }); await c.s.act({ do: "chat", plugin: "acme" });
+  const started = (await c.s.send({ key: "start", text: "good morning", thread: null })).ts!, root = c.slack.say("for Acme"); await until("taken", () => got.length === 1);
+  await c.s.act({ do: "chat", plugin: null, agent: ONE });
+  c.slack.say("to Acme's own", { thread_ts: started }); await until("Acme has it", () => got.length === 2); assert.deepEqual(got, ["for Acme", "to Acme's own"]);
+  mode = "away"; c.slack.say("Acme, there?", { thread_ts: root }); await until("told", () => c.posts().some(p => /but Acme isn't taking messages right now/.test(p.text) && p.thread_ts === root));
+  c.slack.say("for Site"); await c.sent(1); assert.equal(words(c.agents.sent[0]!), "for Site"); assert.equal((await c.s.setup()).waiting.count, 1);
+  await c.sent(2); assert.equal(words(c.agents.sent[1]!), "Acme, there?"); await until("said", () => c.posts().some(p => p.text === "Acme isn't there any more. Site answers in this thread from now on."));
+  mode = "no"; c.slack.say("once more", { thread_ts: started }); await c.sent(3); await until("said too", () => c.posts().some(p => p.text === "Acme doesn't take messages from this thread any more. Site answers here from now on." && p.thread_ts === started));
 });

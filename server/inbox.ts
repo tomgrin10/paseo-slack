@@ -15,13 +15,15 @@ import type { ChatDelivery, Handled } from "../shared/contract.ts";
  *   and only then `mark` moves on. New messages wait for that (at most `HOLD_MS`), so the order stays.
  * - **Older than `mark` but unknown** is the one case where it can't tell from its own notes. There an answer of the app
  *   after it in the thread means it was handled, and it stays out.
- * - **Two ways not to be taken.** The taker is away or doesn't answer: everything waits, in order. It is there and refuses
+ * - **Two ways not to be taken.** The taker is away or doesn't answer: everything for it waits, in order (`lane`), and what is
+ *   for somebody else goes on. It is there and refuses
  *   this one (`Refused`): after `REFUSALS` tries the ones behind it go on, and this one is tried again ever more rarely,
  *   until it is taken or the person lets it go.
  */
 export class Refused extends Error {}
 export type Entry = { id: string; person: string; delivery: ChatDelivery; at: number; tries: number; error?: string; /** The person was told it is waiting. */ told?: true;
-  /** Times the taker refused it. From `REFUSALS` on it is set aside: tried again at `again`, and nothing waits for it. */ refusals?: number; again?: number };
+  /** Times the taker refused it. From `REFUSALS` on it is set aside: tried again at `again`, and nothing waits for it. */ refusals?: number; again?: number;
+  /** It was set aside, and then another one was chosen: it goes to that one, whoever is in its thread. */ anew?: true; /** Whom the person was told it waits for. */ lane?: string };
 type PersonInbox = { dm: string | null; mark: string | null; seen: string[]; threads: { root: string; at: string }[] };
 type State = { version: 1; app: string; people: Record<string, PersonInbox>; entries: Entry[]; presses: string[] };
 
@@ -30,6 +32,8 @@ export type InboxOptions = {
   now?: () => number;
   /** The taker saved it. A throw: tried again. */
   deliver: (entry: Entry) => Promise<void>;
+  /** Whom it is for: only what is for the same one waits behind it. */
+  lane?: (entry: Entry) => Promise<string>;
   /** The Web API with the bot token, or null when there is none. */
   api: () => Promise<SlackApi | null>;
   /** A message read back, as a delivery; null when it isn't one of the person's (the app's own, an edit, a code). */
@@ -67,34 +71,35 @@ export class Inbox {
   private again = false;
   private stopped = true;
   private wake: (() => void) | null = null;
-  private failures = 0;
+  /** Who is away, by lane: how often it was tried, and when to try again. */
+  private readonly away = new Map<string, { failures: number; until: number }>();
   /** A gap in the connection not read back yet. A fresh process doesn't know what it missed. */
   private gap = true;
   private round = 0;
   private held: Promise<void> | null = null;
   private free: (() => void) | null = null;
-  private tellTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly tellTimers = new Map<string, ReturnType<typeof setTimeout>>();
   constructor(o: InboxOptions) { this.o = o; this.now = o.now ?? Date.now; this.backoff = o.backoff ?? { min: 1_000, max: 60_000 }; }
 
   start(): void { this.stopped = false; this.kick(); }
   async stop(): Promise<void> {
     this.stopped = true; this.round++;
-    if (this.tellTimer) clearTimeout(this.tellTimer);
-    this.tellTimer = null;
+    for (const timer of this.tellTimers.values()) clearTimeout(timer);
+    this.tellTimers.clear();
     this.wake?.();
     await Promise.race([this.draining, sleep(2_000)]);
     await this.lock.catch(() => undefined);
   }
 
-  async waitingCount(): Promise<{ count: number; oldest: number | null; error: string | null; refused: number }> {
+  async waitingCount(): Promise<{ count: number; oldest: number | null; error: string | null; refused: number; /** The first that waits, and the first that was refused. */ first: Entry | null; firstRefused: Entry | null }> {
     const { entries } = await this.load(), waiting = entries.filter(e => !aside(e));
-    return { count: waiting.length, oldest: waiting[0]?.at ?? null, error: waiting[0]?.error ?? null, refused: entries.length - waiting.length };
+    return { count: waiting.length, oldest: waiting[0]?.at ?? null, error: waiting[0]?.error ?? null, refused: entries.length - waiting.length, first: waiting[0] ?? null, firstRefused: entries.find(aside) ?? null };
   }
   /** The taker started again, or it is another one now (`other`): what was set aside is tried at once. */
   async retry(other = false): Promise<void> {
     await this.locked(async s => {
       if (!s.entries.some(e => e.refusals)) return;
-      for (const e of s.entries) { if (other) delete e.refusals; delete e.again; }
+      for (const e of s.entries) { if (other) { if (aside(e)) e.anew = true; delete e.refusals; } delete e.again; }
       await this.save();
     });
     this.kick();
@@ -261,30 +266,38 @@ export class Inbox {
 
   private async drain(): Promise<void> {
     while (!this.stopped) {
+      if (this.again) for (const a of this.away.values()) a.until = 0;
       this.again = false;
       if (this.held !== null) { await Promise.race([this.held, this.pause(60_000)]); continue; }
-      const { entries } = await this.load(), entry = entries.find(e => (e.again ?? 0) <= this.now());
+      const { entries } = await this.load();
+      let entry: Entry | null = null, lane = "", next = Infinity;
+      for (const e of [...entries]) {
+        const own = await this.lane(e), at = Math.max(e.again ?? 0, this.away.get(own)?.until ?? 0);
+        if (at <= this.now()) { entry = e; lane = own; break; }
+        next = Math.min(next, at);
+      }
       if (!entry) {
         if (this.again) continue;
         if (!entries.length) return;
-        await this.pause(Math.max(5, Math.min(...entries.map(e => e.again ?? 0)) - this.now()));
+        await this.pause(Math.max(5, next - this.now()));
         continue;
       }
       try {
         await this.o.deliver(entry);
         this.o.at?.("delivered");
         await this.locked(async s => { s.entries = s.entries.filter(e => e.id !== entry.id); await this.save(); });
-        this.failures = 0;
+        this.away.delete(lane);
       } catch (error) {
         entry.tries++; entry.error = String((error as Error)?.message ?? error).slice(0, 200);
         if (error instanceof Refused) {
-          if (await this.refuse(entry.id)) { this.failures = 0; continue; }
-        } else this.tell(entry);
-        if (this.stopped) return;
-        await this.pause(backoffMs(++this.failures, this.backoff));
+          if (await this.refuse(entry.id)) { this.away.delete(lane); continue; }
+        } else this.tell(entry, lane);
+        const failures = (this.away.get(lane)?.failures ?? 0) + 1;
+        this.away.set(lane, { failures, until: this.now() + backoffMs(failures, this.backoff) });
       }
     }
   }
+  private async lane(e: Entry): Promise<string> { return await this.o.lane?.(e) ?? ""; }
   /** One refusal more. True once it is set aside. */
   private async refuse(id: string): Promise<boolean> {
     const entry = await this.locked(async s => {
@@ -312,18 +325,20 @@ export class Inbox {
     });
   }
   /** One line in the DM about the first message that has waited too long; the ones behind it wait for the same reason. */
-  private tell(entry: Entry): void {
-    if (!this.o.waiting || this.tellTimer || this.state?.entries.some(e => e.told && !aside(e))) return;
-    this.tellTimer = setTimeout(() => {
-      this.tellTimer = null;
+  private tell(entry: Entry, lane: string): void {
+    const said = (s: State | null) => !!s?.entries.some(e => e.told && !aside(e) && (e.lane ?? lane) === lane);
+    if (!this.o.waiting || this.tellTimers.has(lane) || said(this.state)) return;
+    const timer = setTimeout(() => {
+      this.tellTimers.delete(lane);
       void this.locked(async s => {
         const still = s.entries.find(e => e.id === entry.id);
         // Another try may have started this a second time before the first was written down.
-        if (!still || aside(still) || this.stopped || s.entries.some(e => e.told && !aside(e))) return null;
-        still.told = true; await this.save(); return still;
+        if (!still || aside(still) || this.stopped || said(s)) return null;
+        still.told = true; still.lane = lane; await this.save(); return still;
       }).then(still => still && this.o.waiting!(still)).catch(error => { this.o.log?.(`couldn't say that a message is waiting: ${String((error as Error)?.message ?? error).slice(0, 200)}`); });
     }, Math.max(0, entry.at + (this.o.tellMs ?? TELL_MS) - this.now()));
-    this.tellTimer.unref?.();
+    this.tellTimers.set(lane, timer);
+    timer.unref?.();
   }
 
   private locked<T>(fn: (s: State) => Promise<T>): Promise<T> {

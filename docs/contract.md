@@ -14,7 +14,8 @@ Call these through Paseo's plugin RPC. The types are in `shared/contract.ts`. Ev
 A refusal is an answer, not an error: `refused.words` says why, `refused.retry` whether trying again can help.
 
 **Your `chat` RPC** gets one `ChatMessage` or `ChatPress`. Save it, then answer `{ saved: true }` within 25 s. No
-answer holds everything until you are back. An error, or another answer, means you refuse this one: after five tries the
+answer holds everything for you until you are back. Replies in a thread you are in still come after somebody else was chosen:
+take them as before. If you refuse one then, the thread goes to the chosen one. An error, or another answer, means you refuse this one: after five tries the
 ones behind it go on. So don't answer with an error while you only start up or are busy. Both are tried again, so drop a message whose `dm` and `ts` you know, and a press whose `id` you know. `late: true` says it
 was read back after a gap. `source` is `slack`, and `link` the address of that very message in Slack (null when Slack
 didn't say it): keep it with the message, so a person can open what was written.

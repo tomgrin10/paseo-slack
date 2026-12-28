@@ -25,7 +25,8 @@ export const setupView = z.object({
   offers: z.array(z.object({ plugin: z.string(), label: z.string(), chat: z.boolean(), menu: z.boolean() })),
   /** The menu needs one more permission that this app doesn't have yet. */
   menuNeeds: z.boolean(),
-  waiting: z.object({ count: z.number(), oldest: z.number().nullable(), /** Set aside: whoever gets the messages is there and refuses them. */ refused: z.number() }),
+  waiting: z.object({ count: z.number(), oldest: z.number().nullable(), /** Set aside: whoever gets the messages is there and refuses them. */ refused: z.number(),
+    /** Who the oldest waits for, and who refused the first, when that is whoever is in its thread and not the chosen one. */ who: z.string().nullable(), refuser: z.string().nullable() }),
   move: moveView,
 });
 export type SetupView = z.infer<typeof setupView>;

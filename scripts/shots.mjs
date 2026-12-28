@@ -224,7 +224,7 @@ try {
   await call("slack.agents").then(r => check("no agent yet: an empty list", r.agents.length === 0));
   await shot("no-agents", "slack-chat", ["slack-agents"], pickAgent);
   const run = async title => { const r = JSON.parse(await cli("run", "--provider", "echo", "--title", title, "--cwd", dir, "hello")); return r.agentId ?? r.id; };
-  const one = await run("Site helper for the shop, the blog and everything around them"); for (const title of ["Release notes", "Fix the login page"]) await run(title);
+  const one = await run("Site helper for the shop, the blog and everything around them"); const [two, three] = [await run("Release notes"), await run("Fix the login page")];
   await until("the list", async () => (await call("slack.agents")).agents.length === 3);
   await shot("agents", "slack-chat", ["slack-chat", "slack-agents"], pickAgent);
   await shot("agents-find", "slack-chat", ["slack-agents"], async (page, id) => { await pickAgent(page, id); await id("slack-agent-find").fill("login"); await id(`slack-agent-${one}`).waitFor({ state: "hidden" }); });
@@ -263,6 +263,16 @@ try {
   slack.say("ask me"); const asked = await answered("Which one?\nStaging / Live"), button = slack.posts().at(-1).body.blocks.at(-1).elements[1];
   await sleep(1_500); slack.push("interactive", pressPayload(button.value, { ts: asked.ts })); await answered("Echo: you chose Live");
   check("a pressed button reaches the agent, and its answer comes back", slack.posts().some(p => p.method === "chat.update" && /You chose: Live/.test(p.body.text)));
+  // Somebody else is chosen: a thread stays with whoever is in it.
+  const got = async (agent, w) => (await client.fetchAgentTimeline(agent, { direction: "tail", limit: 200 })).entries.some(r => r.item.type === "user_message" && r.item.text.startsWith(w));
+  await act({ do: "chat", plugin: null, agent: three }); const third = slack.say("for the third"); await answered("Echo: for the third");
+  await act({ do: "chat", plugin: null, agent: two }); await shot("threads-stay", "slack-chat", ["slack-chat"]);
+  slack.say("still the first", { thread_ts: q }); const still = await answered("Echo: still the first"); slack.say("for the second"); await answered("Echo: for the second");
+  check("a reply reaches the agent in the thread, a new message the chosen one", still.thread_ts === q && await got(one, "still the first") && !await got(two, "still the first") && await got(two, "for the second") && !await got(one, "for the second"));
+  slack.say("use the tool", { thread_ts: q }); await until("the tool in the old thread", () => answers().some(m => m.text === "From the tool" && m.thread_ts === q)); check("an agent that isn't chosen any more writes in its own thread", true);
+  await client.archiveAgent(three); slack.say("are you there", { thread_ts: third }); await answered("Echo: are you there"); await until("the line", () => answers().some(m => m.text === "Fix the login page isn't there any more. Release notes answers in this thread from now on." && m.thread_ts === third));
+  check("the thread of an archived agent goes to the chosen one, and the thread says so", await got(two, "are you there"));
+  await act({ do: "chat", plugin: null, agent: one });
   slack.say("please wait"); await until("it runs again", async () => (await client.fetchAgent(one)).agent.status === "running");
   await cli("plugin", "reload", "slack"); await fs.writeFile(join(root, "go"), "");
   await until("the answer after a reload", () => answers().filter(m => m.text === "Echo: please wait").length === 2, 40_000);

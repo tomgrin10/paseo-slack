@@ -269,7 +269,7 @@ test("one message that is refused doesn't hold up the ones behind it: said once,
   assert.equal(said()[0]!.body.thread_ts, poison); assert.equal(said().length, 1);
   assert.deepEqual([(await s.setup()).waiting.count, (await s.setup()).waiting.refused], [0, 1]);
   well = true; await until("taken in the end", () => got.length === 4);
-  assert.equal((await s.setup()).waiting.refused, 0);
+  await until("nothing left", async () => (await s.setup()).waiting.refused === 0);
   well = false; slack.say("poison"); await until("set aside", async () => (await s.setup()).waiting.refused === 1);
   await s.act({ do: "let-go" }); assert.equal((await s.setup()).waiting.refused, 0);
 });

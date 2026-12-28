@@ -156,3 +156,11 @@ test("a button press comes once, however often Slack sends it", async t => {
   await until("there", () => got.length === 1);
   assert.equal(text(got[0]!), "yes"); assert.equal(got[0]!.person.id, ID);
 });
+test("one that is away holds up only its own, in order, and each is told about once", async t => {
+  let away = true; const got: string[] = [], told: string[] = [], lane = (e: { delivery: ChatDelivery }) => text(e.delivery)[0]!;
+  const { inbox, live } = await setup(t, { lane: async e => lane(e), tellMs: 10, waiting: async e => { told.push(text(e.delivery)); }, deliver: async e => { if (away && lane(e) !== "c") throw new Error("away"); got.push(text(e.delivery)); } }), at = Math.floor(Date.now() / 1000);
+  inbox.start(); await inbox.catchUp();
+  for (const [n, w] of ["a1", "b1", "c1", "a2", "c2", "b2"].entries()) await inbox.take(live(w, `${at}.000${100 + n}`));
+  await until("the others", () => got.length === 2); await until("told", () => told.length === 2); assert.deepEqual([got, [...told].sort()], [["c1", "c2"], ["a1", "b1"]]);
+  away = false; await until("all", () => got.length === 6); assert.deepEqual(got.filter(x => x[0] === "a"), ["a1", "a2"]); assert.deepEqual(got.filter(x => x[0] === "b"), ["b1", "b2"]); assert.equal(told.length, 2);
+});

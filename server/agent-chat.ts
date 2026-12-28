@@ -51,6 +51,8 @@ export type AgentChatOptions = {
   link: (dm: string, ts: string) => Promise<string | null>;
   /** A row in the agent's chat; the same `id` replaces it. */
   show?: (agent: string, id: string, row: PostedRow) => Promise<void>;
+  /** The agent began a thread of its own: this message. */
+  began?: (agent: string, person: string, ts: string) => Promise<void>;
   edit: (i: { person: string; ts: string; text: string; blocks: SlackBlock[] }) => Promise<unknown>;
   /** The agent is gone: these go back to wait for whoever is chosen next. */
   back: (deliveries: ChatDelivery[]) => Promise<void>;
@@ -204,7 +206,7 @@ export class AgentChat {
     return true;
   }
 
-  /** Somebody else is chosen: what no agent has yet is handed back. */
+  /** Somebody else is chosen: what no agent has yet is handed back, and goes to whoever it is for now. */
   async release(keep: string | null): Promise<void> {
     await this.handBack(b => !b.sent && !b.answer && !b.chose && b.agent !== keep && !this.busy.has(b.id));
   }
@@ -234,6 +236,7 @@ export class AgentChat {
       const r = await this.post(`${key}:${n}`, person, to, pieces[n]!), less = smaller(r, pieces[n]!);
       if (less) { pieces.splice(n--, 1, ...less); continue; }
       if (!r.sent) return first ? { ...r, ts: first.ts } : r;
+      if (to === null && r.ts) await this.began(agent, person, r.ts);
       if (!first) { first = r; await this.spoke(agent, to); }
     }
     if (first) void this.show(agent, `slack-${key}`, { state: "posted", did: "wrote", words: startOf(text), link: await this.linkOf(first) });
@@ -248,11 +251,14 @@ export class AgentChat {
       { type: "actions", elements: options.map((o, n) => ({ type: "button", action_id: `ask-${n}`, value: `ask:${id}:${n}`, text: { type: "plain_text", text: o.label } })) }];
     const r = await this.o.send({ key: `ask:${id}`, person, thread: to, text: `${question}\n${options.map(o => o.label).join(" / ")}`, blocks });
     await this.locked(async s => { if (r.sent) { const a = s.asks.find(a => a.id === id); if (a) a.ts = r.ts; } else s.asks = s.asks.filter(a => a.id !== id); await this.save(); });
+    if (r.sent && to === null && r.ts) await this.began(agent, person, r.ts);
     if (r.sent) { await this.spoke(agent, to); void this.show(agent, `slack-ask-${id}`, { state: "posted", did: "asked", words: startOf(question), link: await this.linkOf(r) }); }
     return r;
   }
+  /** It is in Slack already: a note that can't be written doesn't make it unsent. */
+  private async began(agent: string, person: string, ts: string): Promise<void> { await this.o.began?.(agent, person, ts).catch(error => this.log("whose thread it is", error)); }
   private async spoke(agent: string, thread: string | null): Promise<void> { await this.locked(async s => { s.spoke = { ...s.spoke, [agent]: [...s.spoke[agent] ?? [], { at: this.now(), thread }].slice(-SPOKE) }; await this.save(); }); }
-  private async lastThread(agent: string, person: string): Promise<string | null> {
+  async lastThread(agent: string, person: string): Promise<string | null> {
     // What was sent later still waits behind the turn that runs now.
     const s = await this.load(), last = s.where[agent];
     return s.batches.find(b => b.agent === agent && b.person === person && b.text !== undefined && !b.answer)?.thread ?? (last?.person === person ? last.thread : null);
