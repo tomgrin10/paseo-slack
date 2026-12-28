@@ -53,7 +53,8 @@ export type ServiceOptions = {
 };
 type Offer = { label: string; chat: string | null; menu: string | null };
 const FILE_MAX = 50 * 1024 * 1024, NO_AGENTS = async (): Promise<never> => { throw new Error("Paseo can't be asked."); };
-const GONE_MS = 10 * 60_000;
+/** Tries come once a minute at least: a longer pause between two means nobody was looking. */
+const GONE_MS = 10 * 60_000, TRIED_MS = 3 * 60_000;
 const SCOPES_MS = 10_000, OFFER_MS = 1_000, OFFERS_MS = 60_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3, LINK_MS = 3_000;
 
 export class SlackService {
@@ -223,7 +224,7 @@ export class SlackService {
     let taker = who, over: ((now: string) => string) | null = null;
     // Whoever is in the thread and isn't chosen can lose it to the chosen one. The chosen one is only waited for.
     if (same(who, chosen)) await this.hand(entry.delivery, who); else {
-      over = await this.lost(entry.delivery, who, whole.at);
+      over = await this.lost(entry.delivery, who);
       if (over) { if (!chosen) throw new Error("Nobody is chosen to get the messages."); taker = chosen; await this.hand(entry.delivery, chosen); }
     }
     if (over && d.kind === "message") void this.out.send({ key: `over-to:${root}:${laneOf(taker)}:${d.ts}`, person, thread: root, text: over(await this.chatOf(taker) ?? "") }).catch(() => undefined);
@@ -236,7 +237,7 @@ export class SlackService {
     return { who: anew || d.kind === "message" && !d.thread ? chosen : await this.threads.of(person, rootOf(d)) ?? chosen, chosen };
   }
   /** Hands it to whoever is in its thread. Returns what is said there when they aren't any more. */
-  private async lost(d: ChatDelivery, who: Target, since: number): Promise<((now: string) => string) | null> {
+  private async lost(d: ChatDelivery, who: Target): Promise<((now: string) => string) | null> {
     const label = await this.chatOf(who), gone = (now: string) => `${label} isn't there any more. ${now} answers in this thread from now on.`;
     if (who.kind === "agent") {
       const a = await this.agents.get(who.agent);
@@ -247,15 +248,26 @@ export class SlackService {
     try { await this.hand(d, who); return null; } catch (error) {
       if (error instanceof Refused) return now => `${label} doesn't take messages from this thread any more. ${now} answers here from now on.`;
       // A plugin that is updated is away for a moment too.
-      if (error instanceof Away && (this.o.now ?? Date.now)() - since > (this.o.goneMs ?? GONE_MS)) return gone;
+      if (error instanceof Away && this.awayFor(who.plugin) > (this.o.goneMs ?? GONE_MS)) { this.away.delete(who.plugin); return gone; }
       throw error;
     }
   }
+  /**
+   * How long this run has found a plugin away at every try. Never from when the message was written: after a start, or after
+   * the computer slept, a plugin that isn't loaded yet has been away for a moment only.
+   */
+  private awayFor(plugin: string): number {
+    const now = (this.o.now ?? Date.now)(), was = this.away.get(plugin), since = was && now - was.last < TRIED_MS ? was.since : now;
+    this.away.set(plugin, { since, last: now });
+    return now - since;
+  }
+  private readonly away = new Map<string, { since: number; last: number }>();
   private async hand(d: ChatDelivery, to: Target): Promise<void> {
     if (to.kind === "agent") return this.toAgent(d, to.agent, to.label);
     const offer = (await this.readOffers())[to.plugin];
     if (!offer?.chat) throw new Away(`${to.plugin} doesn't take messages.`);
     const r = await this.o.call(to.plugin, offer.chat, await this.files.hide(d), 25_000);
+    if (r.status !== "absent") this.away.delete(to.plugin);
     if (r.status === "absent") throw new Away(`${offer.label} isn't running.`);
     // It answered, with an error of its own or with something else than "saved": it is there, and it refuses this one.
     if (r.status === "unknown" && r.reason === "error") throw new Refused(`${offer.label} refused it: ${r.message}`);
@@ -305,6 +317,7 @@ export class SlackService {
   // What other plugins ask (shared/contract.ts).
   async take(plugin: string, offer: Offer): Promise<{ chat: boolean; menu: boolean }> {
     await this.offer(plugin, offer);
+    this.away.delete(plugin);
     const p = await this.line.person();
     const chat = p?.chat?.kind === "plugin" && p.chat.plugin === plugin;
     if (await isSetUp(this.directory)) { if (chat || await this.threads.has(plugin)) await this.inbox.retry(); else this.inbox.kick(); }

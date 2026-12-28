@@ -114,7 +114,7 @@ Choosing somebody else is about new messages. A reply in a thread goes to the ag
   sent with `slack.send`: Paseo doesn't say which plugin called.
 - A thread nobody is known for, like one from before this was kept, goes to the chosen one, who is in it from then on.
 - The chosen one takes a thread over when its agent is archived, or its plugin refuses the message or has been away for ten
-  minutes (an update takes seconds). The thread says so once.
+  minutes, counted from when this run found it away (an update takes seconds, and so does a start). The thread says so once.
 - Somebody who is away holds up only what is for them. Everything else goes on, each in its order.
 - A message that was refused and set aside goes to the next one that is chosen, whoever is in its thread.
 

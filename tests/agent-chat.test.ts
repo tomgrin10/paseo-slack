@@ -470,3 +470,17 @@ test("a plugin's thread: its replies wait for it without holding up anybody else
   await c.sent(2); assert.equal(words(c.agents.sent[1]!), "Acme, there?"); await until("said", () => c.posts().some(p => p.text === "Acme isn't there any more. Site answers in this thread from now on."));
   mode = "no"; c.slack.say("once more", { thread_ts: started }); await c.sent(3); await until("said too", () => c.posts().some(p => p.text === "Acme doesn't take messages from this thread any more. Site answers here from now on." && p.thread_ts === started));
 });
+test("away is counted from when this run found the plugin away: neither an old message nor a computer that slept gives its thread away", async t => {
+  let away = false, slept = 0; const got: string[] = [];
+  const call = async (p: string, _r: string, d: any) => { if (p !== "acme" || away) return { status: "absent", reason: "not-installed" } as PluginCallResult; got.push(d.text); return { status: "ok", value: { saved: true } } as PluginCallResult; };
+  const c = await chosen(t, { call, now: () => Date.now() + slept }), file = join(c.home, "plugin-data/slack/inbox.json");
+  await c.s.take("acme", { label: "Acme", chat: "acme.in", menu: null }); await c.s.act({ do: "chat", plugin: "acme" });
+  const root = c.slack.say("for Acme"); await until("taken", () => got.length === 1); await c.s.act({ do: "chat", plugin: null, agent: ONE });
+  away = true; c.slack.say("an hour old", { thread_ts: root }); await until("kept", async () => (await c.s.setup()).waiting.count === 1);
+  await c.s.stop(); const kept = JSON.parse(await readFile(file, "utf8")); kept.entries[0].at -= 3_600_000; await writeFile(file, JSON.stringify(kept));
+  await c.restart(); await new Promise(r => setTimeout(r, 2_000)); assert.equal(c.agents.sent.length, 0);
+  away = false; await until("Acme has it", () => got.length === 2); assert.deepEqual(got, ["for Acme", "an hour old"]);
+  away = true; c.slack.say("before the sleep", { thread_ts: root }); await until("kept", async () => (await c.s.setup()).waiting.count === 1); await new Promise(r => setTimeout(r, 100));
+  slept = 3_600_000; await new Promise(r => setTimeout(r, 300)); away = false; await until("Acme has that too", () => got.length === 3);
+  assert.equal(c.agents.sent.length, 0); assert.equal(c.posts().some(p => /isn't there any more/.test(p.text)), false);
+});
