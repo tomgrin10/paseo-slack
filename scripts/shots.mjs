@@ -1,5 +1,6 @@
 // Every state of the Settings page, and a move, in a real Paseo of its own against the fake Slack (tests/support).
 //   node --experimental-strip-types scripts/shots.mjs --out <dir> [--only name,name] [--password]
+// With --guide it ends once the first setup and the app's picture are through.
 // With --password this Paseo asks for one (daemon.auth.password). The plugin isn't told it, and no pictures are taken.
 // With --chat it takes pictures of messages in a chat instead (scripts/shots-chat.mjs), with the plugins in --with <folder,folder> beside this one.
 // Needs PLAYWRIGHT_CORE (a playwright-core folder), CHROMIUM (a browser binary) and the Paseo CLI (0.21 or newer) on PATH.
@@ -19,7 +20,7 @@ import { FAKE_APP, FAKE_DEVELOPER, FAKE_DM, FAKE_TEAM, dmEvent, fakeSlack, press
 const exec = promisify(execFile), sleep = ms => new Promise(r => setTimeout(r, ms));
 const arg = name => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
 const out = resolve(arg("--out") ?? "shots"), secret = process.argv.includes("--password") ? "an-invented-password" : null, only = secret ? [] : arg("--only")?.split(",") ?? null;
-const chat = process.argv.includes("--chat"), beside = arg("--with")?.split(",").map(d => resolve(d)) ?? [];
+const chat = process.argv.includes("--chat"), guide = process.argv.includes("--guide"), beside = arg("--with")?.split(",").map(d => resolve(d)) ?? [];
 const repo = resolve(import.meta.dirname, "..");
 await fs.mkdir(out, { recursive: true });
 const root = await fs.mkdtemp(join(tmpdir(), "paseo-slack-shots-")), home = join(root, "paseo"), user = join(root, "user");
@@ -100,7 +101,7 @@ try {
   await fs.writeFile(fonts, `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><selectfont><rejectfont><pattern><patelt name="family"><string>WenQuanYi Zen Hei</string></patelt></pattern></rejectfont></selectfont></fontconfig>`);
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--no-sandbox"], env: { ...process.env, FONTCONFIG_FILE: fonts } });
   const pages = [];
-  for (const [name, viewport, colorScheme, scale] of [["1440-light", { width: 1440, height: 1000 }, "light", 1], ["1440-dark", { width: 1440, height: 1000 }, "dark", 1], ["phone-dark", { width: 390, height: 844 }, "dark", 2], ...chat ? [["2560-light", { width: 2560, height: 1300 }, "light", 1], ["2560-dark", { width: 2560, height: 1300 }, "dark", 1], ["phone-light", { width: 390, height: 844 }, "light", 2]] : []]) {
+  for (const [name, viewport, colorScheme, scale] of [["1440-light", { width: 1440, height: 1000 }, "light", 1], ["1440-dark", { width: 1440, height: 1000 }, "dark", 1], ["phone-dark", { width: 390, height: 844 }, "dark", 2], ["2560-light", { width: 2560, height: 1300 }, "light", 1], ["2560-dark", { width: 2560, height: 1300 }, "dark", 1], ["phone-light", { width: 390, height: 844 }, "light", 2]]) {
     const context = await browser.newContext({ viewport, colorScheme, deviceScaleFactor: scale, reducedMotion: "reduce" });
     // Never a page outside this computer.
     await context.route(u => !["127.0.0.1", "localhost"].includes(u.hostname), r => r.abort());
@@ -109,10 +110,10 @@ try {
   }
   const url = `http://127.0.0.1:${port}/settings/hosts/srv_slackshots/plugins/slack/settings`;
   const keys = [slack.appToken, slack.botToken];
-  /** One state in every size at once. `marks`: what to look at. `before`: what a person does on the page first. */
-  const shot = async (name, wait, marks, before) => {
+  /** One state in several sizes at once, the setup's own in all six. `marks`: what to look at. `before`: what a person does on the page first. */
+  const shot = async (name, wait, marks, before, all = false) => {
     if (only && !only.includes(name)) return;
-    await Promise.all(pages.map(async ({ name: size, page, scale }) => {
+    await Promise.all(pages.slice(0, all ? 6 : 3).map(async ({ name: size, page, scale }) => {
       const id = i => page.getByTestId(i).filter({ visible: true }).first();
       try {
         await page.goto(url); await id(wait).waitFor({ timeout: 30_000 });
@@ -136,28 +137,37 @@ try {
   states: {
   if (chat) { await chatShots({ slack, call, act, setup, until, sleep, check, results, pages, client, cli, root, home, port, out, exec }); break states; }
   // A new app.
+  { const p = await pages[0].page.context().newPage(); await p.setContent('<body style="margin:0;width:900px;height:640px;background:linear-gradient(120deg,#f4b860,#c83e4d)"><div style="position:absolute;left:290px;top:160px;width:320px;height:320px;border-radius:50%;background:#fff"></div></body>'); await fs.writeFile(join(root, "mine.png"), await p.screenshot({ clip: { x: 0, y: 0, width: 900, height: 640 } })); await p.close(); }
   check("nothing set up: no call to Slack, no connection, no files", slack.calls.length === 0 && !(await fs.readdir(join(home, "plugin-data", "slack")).catch(() => [])).some(f => /token|lock|inbox/.test(f)));
-  await shot("new", "slack-steps", ["slack-create", "slack-box-app", "slack-box-bot"]);
+  const nameIt = async (page, id, name) => { await page.getByLabel("Name on the app").filter({ visible: true }).first().fill(name); await until("saved", async () => (await setup()).name === name); await page.waitForTimeout(500); };
+  await shot("step-1", "slack-steps", ["slack-step-1"], undefined, true);
+  // Pressing Create opens Slack and the next step at once.
+  await shot("step-2", "slack-steps", ["slack-step-2"], async (page, id) => {
+    await nameIt(page, id, "Dana"); const [opened] = await Promise.all([page.waitForEvent("popup"), id("slack-create").click()]); await opened.close(); await id("slack-box-app").waitFor();
+    await id("slack-step-back").click(); await id("slack-made").click(); await id("slack-box-app").waitFor();
+  }, true);
   await shot("new-text", "slack-steps", ["slack-manifest"], (_p, id) => id("slack-manifest-fold").click());
   // Without a name Slack takes, the button asks first; a name in other letters says what it becomes.
-  const nameIt = async (page, id, name) => { await page.getByLabel("Name on the app").filter({ visible: true }).first().fill(name); await until("saved", async () => (await setup()).name === name); await page.waitForTimeout(500); };
   await shot("no-name", "slack-steps", ["slack-no-name"], async (page, id) => {
     await nameIt(page, id, ""); await id("slack-create").click(); await id("slack-no-name").waitFor();
     await id("slack-add-name").click(); await id("slack-no-name").waitFor({ state: "hidden" });
     if (await page.evaluate(() => document.activeElement?.getAttribute("aria-label")) !== "Name on the app") throw new Error("the name field isn't focused");
     await id("slack-create").click(); const [opened] = await Promise.all([page.waitForEvent("popup"), id("slack-create-nameless").click()]); await opened.close();
-    await id("slack-create").click(); await id("slack-no-name").waitFor();
+    await id("slack-step-back").click(); await id("slack-create").click(); await id("slack-no-name").waitFor();
   });
   await shot("name-in-other-letters", "slack-steps", ["slack-name-note"], (page, id) => nameIt(page, id, "\u05e0\u05d5\u05e2\u05d4"));
   await shot("name-with-an-accent", "slack-steps", ["slack-name-note", "slack-create"], (page, id) => nameIt(page, id, "Jos\u00e9"));
   await act({ do: "name", name: "Dana" });
-  await shot("wrong-token", "slack-steps", ["slack-box-bot"], async (page, id) => { await page.getByLabel("Bot token").filter({ visible: true }).first().fill(`xoxp-1111111111-${"b".repeat(24)}`); await id("slack-box-bot").getByText("user token").waitFor(); });
+  await shot("wrong-token", "slack-steps", ["slack-box-app"], async (page, id) => { await id("slack-made").click(); await page.getByLabel("App-level token").filter({ visible: true }).first().fill(`xoxp-1111111111-${"b".repeat(24)}`); await id("slack-box-app").getByText("user token").waitFor(); });
   await call("slack.paste", { box: "app", text: slack.appToken });
-  await shot("one-token", "slack-steps", ["slack-change-app", "slack-box-bot"]);
+  await shot("step-3", "slack-steps", ["slack-step-3"], async (page, id) => {
+    const [opened] = await Promise.all([page.waitForEvent("popup"), id("slack-open-install").click()]); await opened.close();
+  }, true);
+  check("the button in step 3 opens this very app's Install App page", (await setup()).pages.install === `https://api.slack.com/apps/${FAKE_APP}/install-on-team`);
   await call("slack.paste", { box: "bot", text: slack.botToken });
   const open = async () => (await until("a code", async () => { const s = await setup(); return s.state === "connected" && s.code?.code && s; })).code.code;
   let code = await open();
-  await shot("code", "slack-code", ["slack-code", "slack-code-open"]);
+  await shot("step-4", "slack-code", ["slack-step-4"], undefined, true);
   slack.push("events_api", dmEvent(code === "AAAAAA" ? "BBBBBB" : "AAAAAA", { user: "U0STRANGER9" }));
   await until("the wrong code counted", async () => (await setup()).code.left === 4);
   await shot("wrong-code", "slack-code", ["slack-code-wrong"]);
@@ -169,6 +179,20 @@ try {
   await until("paired", async () => (await setup()).person?.user === FAKE_DEVELOPER);
   await until("the first answer", () => slack.posts().length === 1);
   await shot("nobody-takes", "slack-chat", ["slack-status", "slack-chat"]);
+  // The app's picture: a ready-made one, their own, and one press that saves it and opens the app's page.
+  const folded = async (_page, id) => { await id("slack-picture-fold").click(); await id("slack-picture-save").waitFor(); };
+  await shot("picture-fold", "slack-chat", ["slack-picture-fold"], undefined, true);
+  await shot("picture", "slack-chat", ["slack-picture"], folded, true);
+  await shot("picture-own", "slack-chat", ["slack-picture"], async (page, id) => {
+    await folded(page, id);
+    const choose = async (name, mimeType, buffer) => { const [asked] = await Promise.all([page.waitForEvent("filechooser"), id("slack-picture-pick").click()]); await asked.setFiles({ name, mimeType, buffer }); };
+    await choose("notes.png", "image/png", Buffer.from("no picture")); await page.getByText("couldn't be read as a picture").waitFor();
+    await choose("mine.png", "image/png", await fs.readFile(join(root, "mine.png"))); await id("slack-picture-own").waitFor();
+    const [file, opened] = await Promise.all([page.waitForEvent("download"), page.waitForEvent("popup"), id("slack-picture-save").click()]); await opened.close();
+    const png = await fs.readFile(await file.path()), size = [png.readUInt32BE(16), png.readUInt32BE(20)];
+    if (size.join() !== "1024,1024" || file.suggestedFilename() !== "paseo-slack-picture.png") throw new Error(`saved ${file.suggestedFilename()}, ${size}`);
+  }, true);
+  if (guide) break states;
   await call("slack.take", { v: 1, plugin: "follow-up", label: "Follow-up's Assistant", chat: "follow.slack-in" });
   const kept = slack.say("Is the deploy done?");
   await until("it waits", async () => (await setup()).waiting.count === 1);

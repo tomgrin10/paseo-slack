@@ -17,15 +17,23 @@ export const open = (url: string) => void openExternalUrl(url).catch(() => undef
 export function Card({ kit: { theme, compact }, children, testID }: { kit: Kit; children: ReactNode; testID?: string }) {
   return <View testID={testID} style={{ ...raised(theme.colors), borderRadius: 10, backgroundColor: theme.colors.surface0, paddingHorizontal: compact ? 14 : 16, paddingVertical: 14, gap: 12 }}>{children}</View>;
 }
-/** One setup step: its number (a tick once done), its title and what to do. A later step is only its two lines. */
-export function Step({ kit: { theme, t }, n, title, hint, state, first = false, children, testID }: { kit: Kit; n: number; title: string; hint?: string; state: "done" | "now" | "later"; first?: boolean; children?: ReactNode; testID?: string }) {
+/** A number that stands both beside a line and at its place in a drawing. */
+export function Dot({ kit: { theme: { colors: c } }, n }: { kit: Kit; n: number }) {
+  return <View style={{ width: 16, height: 16, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: c.foreground }}><Text style={{ color: c.surface0, fontSize: 10, lineHeight: 14, fontWeight: "700" }}>{n}</Text></View>;
+}
+/** What to do, a line at a time. */
+export function Lines({ kit, lines }: { kit: Kit; lines: readonly string[] }) {
+  return <View style={{ gap: 7 }}>{lines.map((line, n) => <View key={line} style={{ flexDirection: "row", gap: 8 }}><View style={{ paddingTop: 1 }}><Dot kit={kit} n={n + 1} /></View><Text style={[kit.t.body, { flex: 1, minWidth: 0, lineHeight: 18 }]}>{line}</Text></View>)}</View>;
+}
+/** One setup step: its number (a tick once done) and title, and only while it is `now` what to do. `past`: behind the person, though nothing proves it yet. */
+export function Step({ kit: { theme, t, compact }, n, title, hint, state, first = false, right, children, testID }: { kit: Kit; n: number; title: string; hint?: string; state: "done" | "past" | "now" | "later"; first?: boolean; right?: ReactNode; children?: ReactNode; testID?: string }) {
   const c = theme.colors;
   return <View testID={testID} style={{ flexDirection: "row", gap: 12, paddingTop: first ? 0 : 14, borderTopWidth: first ? 0 : 1, borderTopColor: c.border, opacity: state === "later" ? 0.6 : 1 }}>
     <View style={{ width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: c.surface2 }}>
       {state === "done" ? <Icon name="Check" size={13} color={c.statusSuccess} /> : <Text style={[t.meta, { color: c.foreground, fontWeight: "600" }]}>{n}</Text>}
     </View>
     <View style={{ flex: 1, minWidth: 0, gap: 10 }}>
-      <View style={{ gap: 2, minHeight: 22, justifyContent: "center" }}><Text style={t.label}>{title}</Text>{hint ? <Text style={t.meta}>{hint}</Text> : null}</View>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><View style={{ flex: 1, minWidth: 0, gap: 2, minHeight: 22, justifyContent: "center" }}><Text style={t.label}>{title}</Text>{hint ? <Text style={t.meta}>{hint}</Text> : null}</View>{right ? <View style={{ marginVertical: compact ? -11 : -3 }}>{right}</View> : null}</View>
       {children}
     </View>
   </View>;

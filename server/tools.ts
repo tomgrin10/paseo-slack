@@ -47,6 +47,7 @@ export function describe(v: SetupView): string {
     v.menuNeeds ? `The message menu needs one more permission (${MENU_SCOPE}). The person adds it in Slack (steps in Settings, Slack), and a workspace admin may have to approve it. Everything else keeps working meanwhile.` : null,
     v.waiting.count ? `${v.waiting.count} waiting to be passed on, the oldest from ${at(v.waiting.oldest!)}.` : null,
     v.waiting.refused ? `${v.waiting.refused} ${v.chat?.label ?? "nobody"} refuses. They are kept and tried again now and then. do: chat with another choice passes them on, do: let-go drops them.` : null,
+    v.person ? `A picture for the app: the person makes and saves one in ${WHERE}, Give it a picture, and adds it on the app's page, ${v.pages.appLevelTokens}, under Display Information.` : null,
     v.connected && `Can be chosen: ${[...v.offers.map(o => `${o.plugin} (${[o.chat && "chat", o.menu && "menu"].filter(Boolean).join(", ")})`), "any agent (chat)"].join("; ")}.`,
     m.state === "none" ? null : m.state === "moved" ? `This app came from ${m.name} and can go back there with do: move-back.${m.why ? ` ${m.why}` : ""}`
       : m.state === "moving" ? `Moving here from ${m.name}.` : m.state === "returning" ? `Going back to ${m.name}.` : m.state === "failed" ? `The move from ${m.name} didn't work. ${m.why ?? ""}`.trim() : null,
