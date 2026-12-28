@@ -19,7 +19,9 @@ const HOW = "[How to answer: ";
 export type Seen = { words: string; link: string | null; ts: string;
   forwards: { by: string | null; where: string | null; at: string | null; link: string | null; text: string; cut: number; pictures: SeenPicture[] }[];
   pictures: SeenPicture[]; clip: { length: string | null; theirs: boolean; said: string | null; why: string | null } | null;
-  missing: string | null; /** The question, when `words` is the button that was pressed. */ question: string | null; late: boolean };
+  missing: string | null; /** The question, when `words` is the button that was pressed. */ question: string | null; /** The agent that asked it for this one. */ asker: string | null; /** What an agent wrote for this one, when `words` is the reply to it. */ about: About | null; late: boolean };
+/** What the agent `by` wrote in Slack for the agent `for`. `cut`: characters left out. */
+export type About = { by: string; for: string; text: string; cut: number };
 /** `file`: its id for `slack.picture`. */
 export type SeenPicture = { name: string; file: string | null; why: string | null };
 
@@ -36,7 +38,8 @@ export const parts = {
     `${c.theirs ? "Somebody else's voice message" : "Voice message"}${c.ms ? ` (${lengthOf(c.ms)})` : ""}${"said" in f ? `, as text: ${line(f.said)}` : "why" in f ? `, couldn't be loaded: ${line(f.why)}` : f.silent ? `, nothing is said in it: ${f.path}` : `, not turned into text: ${f.path}`}`,
   missing: (what: string[]): string => `Not passed on: ${what.map(line).join("; ")}.`,
   late: (at: number): string => `(Written ${new Date(at).toISOString()}, passed on late.)`,
-  pressed: (question: string): string => `(My answer to your question "${line(question)}")`,
+  pressed: (question: string, asker?: string): string => asker ? `(My answer to the question "${line(question)}", which the agent "${line(asker)}" asked me for you)` : `(My answer to your question "${line(question)}")`,
+  about: (a: About): string => `My reply to what the agent "${line(a.by)}" wrote to me in Slack for the agent "${line(a.for)}":\n${quoted(a.text)}${a.cut ? `\n(${a.cut} more characters left out.)` : ""}`,
   from: (link: string | null, ts: string): string => link ? `[From Slack: ${link}]` : `[From Slack, message ${ts}]`,
 };
 /** `rules`: the agent's session doesn't have them. Words never start a prompt as a command. */
@@ -75,7 +78,8 @@ export const tsOfLink = (link: string): string | null => { const m = /\/p(\d{6,1
 /** The thread a link stands in: the one it names, or the message itself. */
 export const threadOfLink = (link: string): string | null => /[?&]thread_ts=(\d{1,12}\.\d{6})(?:&|$)/.exec(link)?.[1] ?? tsOfLink(link);
 
-const blank = (link: string | null, ts: string): Seen => ({ words: "", link, ts, forwards: [], pictures: [], clip: null, missing: null, question: null, late: false });
+const blank = (link: string | null, ts: string): Seen => ({ words: "", link, ts, forwards: [], pictures: [], clip: null, missing: null, question: null, asker: null, about: null, late: false });
+const ABOUT = /^My reply to what the agent "(.*)" wrote to me in Slack for the agent "(.*)":$/, LEFT = /^\((\d+) more characters left out\.\)$/;
 const FORWARD = /^Forwarded message(?: from (.+?))?(?: in (#\S+?|a direct message))?(?:, (\d{4}-\d\d-\d\dT[\d:.]+Z))?(?:, (https?:\/\/\S+?))?:$/;
 const PICTURE = /^(Forwarded picture|Picture) "(.*)": (.+)$/, CLIP = /^(Somebody else's voice|Voice) message(?: \((\d+:\d\d)\))?, (as text|couldn't be loaded|nothing is said in it|not turned into text): (.*)$/;
 /** What this plugin added stands at the end, block by block: the first block from there that is none of it, and all before it, is theirs. */
@@ -86,6 +90,8 @@ function readOne(text: string, link: string | null, ts: string): Seen {
     const [first = "", ...rest] = b.split("\n"), one = rest.length ? "" : first;
     let m: RegExpExecArray | null;
     if ((m = /^\(My answer to your question "(.*)"\)$/.exec(one))) s.question = m[1]!;
+    else if ((m = /^\(My answer to the question "(.*)", which the agent "(.*)" asked me for you\)$/.exec(one))) { s.question = m[1]!; s.asker = m[2]!; }
+    else if ((m = ABOUT.exec(first)) && rest.length && rest.every((l, n) => l.startsWith(">") || n === rest.length - 1 && LEFT.test(l))) s.about = { by: m[1]!, for: m[2]!, text: rest.filter(l => l.startsWith(">")).map(l => l.replace(/^> ?/, "")).join("\n"), cut: Number(LEFT.exec(rest.at(-1)!)?.[1] ?? 0) };
     else if (/^\(Written \S+Z, passed on late\.\)$/.test(one)) s.late = true;
     else if ((m = /^Not passed on: (.*)\.$/.exec(one))) s.missing = m[1]!;
     else if ((m = CLIP.exec(one))) s.clip = { theirs: m[1] !== "Voice", length: m[2] ?? null, said: m[3] === "as text" ? m[4]! : null, why: m[3] === "as text" ? null : m[3] === "couldn't be loaded" ? `It couldn't be loaded. ${m[4]}` : m[3] === "nothing is said in it" ? "Nothing is said in it." : "It wasn't turned into text." };

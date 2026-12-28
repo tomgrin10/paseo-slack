@@ -2,7 +2,7 @@
 //   node --experimental-strip-types scripts/shots.mjs --out <dir> [--only name,name] [--password]
 // With --guide it ends once the first setup and the app's picture are through.
 // With --password this Paseo asks for one (daemon.auth.password). The plugin isn't told it, and no pictures are taken.
-// With --chat it takes pictures of messages in a chat instead (scripts/shots-chat.mjs), with the plugins in --with <folder,folder> beside this one.
+// With --chat it takes pictures of messages in a chat instead (scripts/shots-chat.mjs), with the plugins in --with <folder,folder> beside this one; with --for only what one agent writes for another.
 // Needs PLAYWRIGHT_CORE (a playwright-core folder), CHROMIUM (a browser binary) and the Paseo CLI (0.21 or newer) on PATH.
 // Its Paseo has a temporary home, a port of its own and one agent provider, which only repeats (tests/support/echo-agent.mjs). Follow-up is a stand-in built here from
 // tests/support/fake-follow-up.ts: the real one has no handover yet. All names, ids and keys are invented.
@@ -135,7 +135,7 @@ try {
   const check = (what, ok) => { results.push({ check: what, ok: !!ok }); console.log(ok ? "ok  " : "FAIL", what); };
 
   states: {
-  if (chat) { await chatShots({ slack, call, act, setup, until, sleep, check, results, pages, client, cli, root, home, port, out, exec }); break states; }
+  if (chat) { await chatShots({ slack, call, act, setup, until, sleep, check, results, pages, client, cli, root, home, port, out, exec, justFor: process.argv.includes("--for") }); break states; }
   // A new app.
   { const p = await pages[0].page.context().newPage(); await p.setContent('<body style="margin:0;width:900px;height:640px;background:linear-gradient(120deg,#f4b860,#c83e4d)"><div style="position:absolute;left:290px;top:160px;width:320px;height:320px;border-radius:50%;background:#fff"></div></body>'); await fs.writeFile(join(root, "mine.png"), await p.screenshot({ clip: { x: 0, y: 0, width: 900, height: 640 } })); await p.close(); }
   check("nothing set up: no call to Slack, no connection, no files", slack.calls.length === 0 && !(await fs.readdir(join(home, "plugin-data", "slack")).catch(() => [])).some(f => /token|lock|inbox/.test(f)));

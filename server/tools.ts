@@ -1,5 +1,6 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
+import type { For } from "./agent-chat.ts";
 import type { SlackService } from "./service.ts";
 import { MENU_SCOPE, PRODUCT } from "../shared/slack.ts";
 import { noNameAsk, slackName } from "../shared/slack-setup/index.mjs";
@@ -118,11 +119,20 @@ export function slackTools(service: SlackService) {
 }
 
 const thread = z.string().refine(t => t === "new" || !!threadIn(t), "The link of a message from Slack, or \"new\".").optional().describe("Under which message: its link, as the message from Slack ends with it. Leave it out for the one you are answering, or answered last; \"new\" for a new message.");
+const other = z.string().max(200).optional().describe("Another agent's id: you write this for it, like news of its work or something it needs to know. The user sees its name on it, and their replies go straight to that agent, not to you. Always a message of its own. Only for the one who gets new messages.");
 const threadIn = (t: string): string | null => /^\d{1,12}\.\d{6}$/.test(t) ? t : threadOfLink(t);
 /** For the agent that gets the messages, and one that is in a thread, there: checked again at every call, as an old session keeps its tools. */
 export function agentTools(service: SlackService) {
   const at = (t: string | undefined) => t === "new" ? null : t === undefined ? t : threadIn(t);
-  const run = async (agent: string, to: string | null | undefined, what: (person: string) => Promise<{ sent: boolean; refused?: { words: string } }>, done: string) => {
+  const run = async (agent: string, to: string | null | undefined, forWhom: string | undefined, what: (person: string, other?: For) => Promise<{ sent: boolean; refused?: { words: string } }>, done: string) => {
+    if (forWhom) {
+      const may = await service.forOther(agent, forWhom, to);
+      if ("why" in may) return { text: `Not sent. ${may.why}`, structuredContent: { sent: false }, isError: true };
+      const had = !!await service.writer(may.to.agent), r = await what(may.person, may.to);
+      if (!r.sent) return { text: `Not sent. ${r.refused?.words ?? ""}`.trim(), structuredContent: { sent: false }, isError: true };
+      await service.equip(may.to.agent, had);
+      return { text: `Sent. The user's replies go to ${may.to.title}, with what you wrote. This isn't your own answer: that is posted as always.`, structuredContent: { sent: true } };
+    }
     const may = await service.mayWrite(agent, to), r = "why" in may ? { sent: false, refused: { words: may.why } } : await what(may.person);
     return { text: r.sent ? done : `Not sent. ${r.refused?.words ?? ""}`.trim(), structuredContent: { sent: r.sent }, ...(r.sent ? {} : { isError: true }) };
   };
@@ -130,14 +140,14 @@ export function agentTools(service: SlackService) {
     defineAgentTool({
       name: "slack_send", title: "Write in Slack",
       description: "Write to the user in Slack, in markdown. You don't need it to answer: what you say after your last work in a turn that a message from Slack started is posted there by itself. Use it for news while you work, or when something else started the turn. Once you used it in a turn, nothing of that turn is posted by itself, so send the answer with it too.",
-      input: z.object({ text: z.string().min(1).max(100_000), thread }),
-      execute: (i, { agent }) => run(agent.id, at(i.thread), p => service.agentChat.say(agent.id, p, i.text, at(i.thread)), "Sent. From now on nothing you write in this turn is posted in Slack by itself, not even its end. If this wasn't the answer yet, send that with slack_send too."),
+      input: z.object({ text: z.string().min(1).max(100_000), thread, agent: other }),
+      execute: (i, { agent }) => run(agent.id, at(i.thread), i.agent, (p, o) => service.agentChat.say(agent.id, p, i.text, at(i.thread), o), "Sent. From now on nothing you write in this turn is posted in Slack by itself, not even its end. If this wasn't the answer yet, send that with slack_send too."),
     }),
     defineAgentTool({
       name: "slack_ask", title: "Ask in Slack",
       description: "Ask the user in Slack with buttons to press. The answer comes as a message of its own, so end your turn if you can't go on without it. They can also answer in words.",
-      input: z.object({ question: z.string().min(1).max(2_900), options: z.array(z.object({ label: z.string().min(1).max(75), description: z.string().max(300).optional() })).min(2).max(5), thread }),
-      execute: (i, { agent }) => run(agent.id, at(i.thread), p => service.agentChat.ask(agent.id, p, i.question, i.options, at(i.thread)), "Asked. The answer comes as a message of its own. Nothing else you write in this turn is posted in Slack by itself: use slack_send for it."),
+      input: z.object({ question: z.string().min(1).max(2_900), options: z.array(z.object({ label: z.string().min(1).max(75), description: z.string().max(300).optional() })).min(2).max(5), thread, agent: other }),
+      execute: (i, { agent }) => run(agent.id, at(i.thread), i.agent, (p, o) => service.agentChat.ask(agent.id, p, i.question, i.options, at(i.thread), o), "Asked. The answer comes as a message of its own. Nothing else you write in this turn is posted in Slack by itself: use slack_send for it."),
     }),
   ];
 }

@@ -5,7 +5,7 @@ import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
 import { compareTs } from "./ts.ts";
 import type { SlackBlock } from "./slack-api.ts";
 import type { SendInput } from "./out.ts";
-import { parts, promptOf } from "../shared/message.ts";
+import { parts, promptOf, type About } from "../shared/message.ts";
 import type { PostedRow } from "../shared/chat.ts";
 import type { ChatDelivery, ChatMessage, ChatPress, FileSource, Refusal } from "../shared/contract.ts";
 
@@ -51,8 +51,8 @@ export type AgentChatOptions = {
   link: (dm: string, ts: string) => Promise<string | null>;
   /** A row in the agent's chat; the same `id` replaces it. */
   show?: (agent: string, id: string, row: PostedRow) => Promise<void>;
-  /** The agent began a thread of its own: this message. */
-  began?: (agent: string, person: string, ts: string) => Promise<void>;
+  /** A thread of this agent's began with this message. `about`: another agent wrote it for this one. */
+  began?: (agent: string, person: string, ts: string, about?: About) => Promise<void>;
   edit: (i: { person: string; ts: string; text: string; blocks: SlackBlock[] }) => Promise<unknown>;
   /** The agent is gone: these go back to wait for whoever is chosen next. */
   back: (deliveries: ChatDelivery[]) => Promise<void>;
@@ -70,14 +70,16 @@ type Batch = {
   id: string; agent: string; person: string; app: string;
   /** Where the answer goes. `top`: written outside a thread, so it goes under the newest of them. */
   thread: string; top: boolean;
-  parts: ChatMessage[]; /** For a pressed button: what was asked and chosen. */ chose?: { question: string; label: string; ts: string; link: string | null };
+  parts: ChatMessage[]; /** For a pressed button: what was asked and chosen. */ chose?: { question: string; label: string; asker?: string; ts: string; link: string | null };
   first: number; last: number; now?: true;
   /** From here on nothing is added to it. */
   closed?: true; text?: string; sent?: number; tries: number; next?: number;
   /** `line`: one of ours, not the agent's. */
   answer?: { texts: string[]; done: number; line?: Line; /** The agent wrote more after it. */ more?: true; /** Where its first piece is. */ link?: string | null; /** Slack's code for why it refused it. */ why?: string };
 };
-type Ask = { id: string; agent: string; person: string; question: string; options: string[]; ts: string | null; thread: string | null; chosen?: number; at: number };
+type Ask = { id: string; agent: string; person: string; question: string; options: string[]; ts: string | null; thread: string | null; chosen?: number; at: number; /** Another agent asked it for this one. */ asked?: { by: string; for: string } };
+/** Another agent that is written for, and the writer's name. */
+export type For = { agent: string; title: string; by: string };
 type State = { version: 1; batches: Batch[]; asks: Ask[]; /** When and in which threads each agent wrote to Slack with a tool, the newest last. */ spoke: Record<string, { at: number; thread: string | null }[]>; /** The thread each agent got something from last. */ where: Record<string, { person: string; thread: string }>; /** Agents whose session has the rules in its instructions. */ told: string[]; seen: string[] };
 const empty = (): State => ({ version: 1, batches: [], asks: [], spoke: {}, where: {}, told: [], seen: [] });
 
@@ -116,7 +118,8 @@ const TOO_LONG = /too_long|too_many_characters/, SHORTEST = 500;
 /** Smaller pieces of one that Slack found too long, or null when its length can't be why. */
 const smaller = (r: Sent, text: string): string[] | null => TOO_LONG.test(r.refused?.code ?? "") && text.length > SHORTEST ? split(text, Math.ceil(text.length / 2) + 100) : null;
 const START = 160;
-const startOf = (text: string): string => { const t = text.replace(/\s+/g, " ").trim(); return t.length > START ? `${t.slice(0, START - 1).trimEnd()}\u2026` : t; };
+/** Its first words, for one line: markdown's marks would stand there as they are. */
+const startOf = (text: string): string => { const t = text.replace(/\*\*|~~|`+|^#{1,6} /gm, "").replace(/\s+/g, " ").trim(); return t.length > START ? `${t.slice(0, START - 1).trimEnd()}\u2026` : t; };
 const LOST_MS = 30_000, SURE_MS = 2_000, UNREADABLE = 5, SPOKE = 20;
 /** Tries before what was written later goes on without this one. */
 const HOLDS = 5;
@@ -194,7 +197,7 @@ export class AgentChat {
       if (a.chosen === undefined) {
         a.chosen = n; a.ts ??= d.ts;
         const now = this.now(), id = `slack-ask-${a.id}`;
-        s.batches.push({ id, agent: a.agent, person: a.person, app: d.app, thread: a.thread ?? d.ts, top: false, parts: [], chose: { question: a.question, label: a.options[n]!, ts: d.ts, link: d.link ?? null }, first: now, last: now, now: true, tries: 0 });
+        s.batches.push({ id, agent: a.agent, person: a.person, app: d.app, thread: a.thread ?? d.ts, top: false, parts: [], chose: { question: a.question, ...a.asked ? { asker: a.asked.by } : {}, label: a.options[n]!, ts: d.ts, link: d.link ?? null }, first: now, last: now, now: true, tries: 0 });
         await this.save();
       }
       return { ...a };
@@ -202,7 +205,7 @@ export class AgentChat {
     if (!ask) { await this.o.send({ key: `over:${d.id}`, person: d.person.id, thread: d.ts, text: "This question is too old to answer with a button. Write your answer here instead." }); return true; }
     this.sending.kick();
     const label = ask.options[ask.chosen!]!;
-    await Promise.resolve(this.o.edit({ person: ask.person, ts: ask.ts ?? d.ts, text: `${ask.question}\nYou chose: ${label}`, blocks: [words(ask.question), { type: "context", elements: [{ type: "plain_text", text: `You chose: ${label}`.slice(0, 2_000) }] }] })).catch(error => this.log("showing the choice", error));
+    await Promise.resolve(this.o.edit({ person: ask.person, ts: ask.ts ?? d.ts, text: `${ask.question}\nYou chose: ${label}`, blocks: [...ask.asked ? [small(headOf(ask.asked.for, ask.asked.by))] : [], words(ask.question), { type: "context", elements: [{ type: "plain_text", text: `You chose: ${label}`.slice(0, 2_000) }] }] })).catch(error => this.log("showing the choice", error));
     return true;
   }
 
@@ -228,35 +231,38 @@ export class AgentChat {
 
   // What the agent does itself.
   /** `thread`: undefined is the one it is answering, else the last one it got something from. Null: a new message. */
-  async say(agent: string, person: string, text: string, thread: string | null | undefined): Promise<Sent> {
-    const to = thread === undefined ? await this.lastThread(agent, person) : thread, key = `tool:${randomUUID()}`;
+  async say(agent: string, person: string, text: string, thread: string | null | undefined, other?: For): Promise<Sent> {
+    let to = other ? null : thread === undefined ? await this.lastThread(agent, person) : thread;
+    const key = `tool:${randomUUID()}`;
     let first: Sent | null = null;
     const pieces = split(text);
     for (let n = 0; n < pieces.length; n++) {
-      const r = await this.post(`${key}:${n}`, person, to, pieces[n]!), less = smaller(r, pieces[n]!);
+      const r = await this.post(`${key}:${n}`, person, to, pieces[n]!, first ? undefined : other), less = smaller(r, pieces[n]!);
       if (less) { pieces.splice(n--, 1, ...less); continue; }
       if (!r.sent) return first ? { ...r, ts: first.ts } : r;
-      if (to === null && r.ts) await this.began(agent, person, r.ts);
-      if (!first) { first = r; await this.spoke(agent, to); }
+      if (to === null && r.ts) await (other ? this.began(other.agent, person, r.ts, aboutOf(other, text)) : this.began(agent, person, r.ts));
+      // The rest of a long one stands under its beginning, or each would be a thread that begins in the middle.
+      if (other) to ??= r.ts;
+      if (!first) { first = r; if (!other) await this.spoke(agent, to); }
     }
-    if (first) void this.show(agent, `slack-${key}`, { state: "posted", did: "wrote", words: startOf(text), link: await this.linkOf(first) });
+    if (first) void this.showWritten(agent, `slack-${key}`, { state: "posted", did: "wrote", words: startOf(text), link: await this.linkOf(first) }, other);
     return first ?? { sent: false, ts: null, refused: { code: "empty", words: "There is no text.", retry: false } };
   }
-  async ask(agent: string, person: string, question: string, options: { label: string; description?: string }[], thread: string | null | undefined): Promise<Sent> {
-    const to = thread === undefined ? await this.lastThread(agent, person) : thread, id = randomBytes(8).toString("hex");
+  async ask(agent: string, person: string, question: string, options: { label: string; description?: string }[], thread: string | null | undefined, other?: For): Promise<Sent> {
+    const to = other ? null : thread === undefined ? await this.lastThread(agent, person) : thread, id = randomBytes(8).toString("hex");
     // Known before it is sent: the button can be pressed before Slack's answer is here.
-    await this.locked(async s => { s.asks = [...s.asks, { id, agent, person, question, options: options.map(o => o.label), ts: null, thread: to, at: this.now() }].slice(-ASKS); await this.save(); });
+    await this.locked(async s => { s.asks = [...s.asks, { id, agent: other?.agent ?? agent, ...other ? { asked: { by: other.by, for: other.title } } : {}, person, question, options: options.map(o => o.label), ts: null, thread: to, at: this.now() }].slice(-ASKS); await this.save(); });
     const about = options.filter(o => o.description).map(o => `${o.label}: ${o.description}`).join("\n");
-    const blocks: SlackBlock[] = [words(question), ...(about ? [words(about)] : []),
-      { type: "actions", elements: options.map((o, n) => ({ type: "button", action_id: `ask-${n}`, value: `ask:${id}:${n}`, text: { type: "plain_text", text: o.label } })) }];
-    const r = await this.o.send({ key: `ask:${id}`, person, thread: to, text: `${question}\n${options.map(o => o.label).join(" / ")}`, blocks });
+    const blocks: SlackBlock[] = [...other ? [small(headOf(other.title, other.by))] : [], words(question), ...(about ? [words(about)] : []),
+      { type: "actions", elements: options.map((o, n) => ({ type: "button", action_id: `ask-${n}`, value: `ask:${id}:${n}`, text: { type: "plain_text", text: o.label } })) }, ...(other ? [small(straightTo(other.title))] : [])];
+    const r = await this.o.send({ key: `ask:${id}`, person, thread: to, text: `${other ? `${headLine(other)}\n` : ""}${question}\n${options.map(o => o.label).join(" / ")}`, blocks });
     await this.locked(async s => { if (r.sent) { const a = s.asks.find(a => a.id === id); if (a) a.ts = r.ts; } else s.asks = s.asks.filter(a => a.id !== id); await this.save(); });
-    if (r.sent && to === null && r.ts) await this.began(agent, person, r.ts);
-    if (r.sent) { await this.spoke(agent, to); void this.show(agent, `slack-ask-${id}`, { state: "posted", did: "asked", words: startOf(question), link: await this.linkOf(r) }); }
+    if (r.sent && to === null && r.ts) await (other ? this.began(other.agent, person, r.ts, aboutOf(other, `${question}\n${options.map(o => `- ${o.label}`).join("\n")}`)) : this.began(agent, person, r.ts));
+    if (r.sent) { if (!other) await this.spoke(agent, to); void this.showWritten(agent, `slack-ask-${id}`, { state: "posted", did: "asked", words: startOf(question), link: await this.linkOf(r) }, other); }
     return r;
   }
   /** It is in Slack already: a note that can't be written doesn't make it unsent. */
-  private async began(agent: string, person: string, ts: string): Promise<void> { await this.o.began?.(agent, person, ts).catch(error => this.log("whose thread it is", error)); }
+  private async began(agent: string, person: string, ts: string, about?: About): Promise<void> { await this.o.began?.(agent, person, ts, about).catch(error => this.log("whose thread it is", error)); }
   private async spoke(agent: string, thread: string | null): Promise<void> { await this.locked(async s => { s.spoke = { ...s.spoke, [agent]: [...s.spoke[agent] ?? [], { at: this.now(), thread }].slice(-SPOKE) }; await this.save(); }); }
   async lastThread(agent: string, person: string): Promise<string | null> {
     // What was sent later still waits behind the turn that runs now.
@@ -265,8 +271,9 @@ export class AgentChat {
   }
 
   // Tools: an open session got none when it was opened, as it wasn't chosen then.
-  async giveTools(agent: string): Promise<void> {
-    this.toolless.clear(); this.toolless.add(agent);
+  async giveTools(agent: string, alone = true): Promise<void> {
+    if (alone) this.toolless.clear();
+    this.toolless.add(agent);
     await this.locked(async s => { if (s.told.includes(agent)) { s.told = s.told.filter(a => a !== agent); await this.save(); } });
     await this.reopen(agent).catch(error => this.log("opening the agent again", error)); }
   /** Its session opens now, with the tools; `told`: and with the rules in its instructions. */
@@ -475,6 +482,10 @@ export class AgentChat {
     if (about === null) return;
     await this.show(b.agent, `slack-answer-${b.id}`, line ? { state: "not", did: "answered", words: `${about}${why === undefined ? "" : reasonOf(why)}.`, link } : { state: "posted", did: "answered", words: more ? startOf(texts[0]!) : null, link });
   }
+  /** In the writer's chat, and in the chat of the agent it was written for. */
+  private async showWritten(agent: string, id: string, row: PostedRow, other?: For): Promise<void> {
+    await Promise.all(other ? [this.show(agent, id, { ...row, by: null, for: other.title }), this.show(other.agent, `${id}-for`, { ...row, by: other.by, for: null })] : [this.show(agent, id, row)]);
+  }
   /** Never in the way of what goes to Slack. */
   private async show(agent: string, id: string, row: PostedRow): Promise<void> { await this.o.show?.(agent, id, row).catch(error => this.log("a row in the chat", error)); }
   private async linkOf(r: Sent): Promise<string | null> { return r.dm && r.ts ? this.o.link(r.dm, r.ts).catch(() => null) : null; }
@@ -489,8 +500,9 @@ export class AgentChat {
   }
 
   /** As markdown, which agents write. A Slack that doesn't know that block gets the same words as they are. */
-  private async post(key: string, person: string, thread: string | null, text: string): Promise<Sent> {
-    const r = await this.o.send({ key, person, thread, text, blocks: [{ type: "markdown", text }] });
+  private async post(key: string, person: string, thread: string | null, body: string, other?: For): Promise<Sent> {
+    const text = other ? `${headLine(other)}\n${body}` : body, own: SlackBlock = { type: "markdown", text: body };
+    const r = await this.o.send({ key, person, thread, text, blocks: other ? [small(headOf(other.title, other.by)), own, small(straightTo(other.title))] : [own] });
     return r.sent || !/^invalid_blocks/.test(r.refused?.code ?? "") ? r : this.o.send({ key, person, thread, text });
   }
 
@@ -498,7 +510,7 @@ export class AgentChat {
   private async compose(b: Batch): Promise<string> {
     const rules = !(await this.load()).told.includes(b.agent);
     // A press kept from before an update has neither its message nor its link.
-    if (b.chose) return promptOf([[b.chose.label, parts.pressed(b.chose.question), parts.from(b.chose.link ?? null, b.chose.ts ?? b.thread)].join("\n\n")], rules);
+    if (b.chose) return promptOf([[b.chose.label, parts.pressed(b.chose.question, b.chose.asker), parts.from(b.chose.link ?? null, b.chose.ts ?? b.thread)].join("\n\n")], rules);
     const messages: string[] = [];
     for (const d of b.parts) messages.push([...await this.describe(d), parts.from(d.link ?? null, d.ts)].join("\n\n"));
     return promptOf(messages, rules);
@@ -506,6 +518,7 @@ export class AgentChat {
   private async describe(d: ChatMessage): Promise<string[]> {
     const out: string[] = [];
     if (d.text) out.push(readable(d.text).trim());
+    if (d.about) out.push(parts.about(d.about));
     for (const [n, f] of d.forwards.entries()) {
       out.push(parts.forward({ ...f, text: readable(f.text) }));
       for (const p of d.pictures.filter(p => p.forward === n)) out.push(parts.picture(p.name, await this.first(p.sources, p.name, p.type), true));
@@ -569,6 +582,12 @@ class Loop {
 
 /** With the agent, and not over. */
 const open = (b: Batch): boolean => b.text !== undefined && !b.answer;
+/** Both names: the words are the writer's, and the thread is the other one's. */
+const headOf = (title: string, by: string): string => `${title} \u00b7 written by ${by}`, straightTo = (title: string): string => `Your reply in this thread goes straight to ${title}.`, ABOUT_MAX = 4_000;
+const small = (text: string): SlackBlock => ({ type: "context", elements: [{ type: "plain_text", text: text.slice(0, 2_000) }] });
+/** Where Slack shows no blocks, like in a notification. A title may hold Slack's signs. */
+const headLine = (o: For): string => `${headOf(o.title, o.by).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}:`;
+const aboutOf = (o: For, text: string): About => ({ by: o.by, for: o.title, text: text.slice(0, ABOUT_MAX), cut: Math.max(0, text.length - ABOUT_MAX) });
 const words = (text: string): SlackBlock => ({ type: "section", text: { type: "plain_text", text: text.slice(0, 3_000) } });
 /** Slack's own writing as an agent reads it: links as markdown, names for what Slack names, and no `&lt;`. */
 export const readable = (text: string): string => text

@@ -24,7 +24,8 @@ export type PersonRef = { id: string; user: string; team: string };
 type Common = { v: 1; source?: "slack"; link?: string | null; id: string; app: string; person: PersonRef; dm: string; ts: string; at: number };
 /** One message as the person sent it. The same `dm` and `ts` can come twice: drop the second. */
 export type ChatMessage = Common & { kind: "message"; thread: string | null; text: string; forwards: Forward[]; undelivered: string[]; cut: number; pictures: Picture[]; clip: Clip | null;
-  /** Read back after a gap in the connection, so it may be older than what came before it. */ late?: true };
+  /** Read back after a gap in the connection, so it may be older than what came before it. */ late?: true;
+  /** The first reply under something that one agent wrote in Slack for another. */ about?: { by: string; for: string; text: string; cut: number } };
 /** A button under one of the app's messages (`ts`: that message, `thread`: the one it is in). The same `id` can come twice. */
 export type ChatPress = Common & { kind: "press"; thread?: string | null; value: string; action: string };
 export type ChatDelivery = ChatMessage | ChatPress;

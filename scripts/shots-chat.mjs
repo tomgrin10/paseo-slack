@@ -22,7 +22,14 @@ const SCRIPT = Object.fromEntries(Object.entries({
   "Tell me when the backup is through": [{ tool: "slack_send", args: { text: "The backup is through: 42 files, no errors." } }, "Sent."],
   "Is the site up?": ["The site is up."],
   "Staging": ["Then staging it is. It is up in a minute."],
+  "On a list of their own, please.": ["Done. The two orders are on a list of their own, and the May export has the other 1,202."],
+  "June": ["June it is. I start tonight and write here when it is through."],
 }).map(([k, v]) => [k, v.includes(SYNC) ? v : [...v, SYNC, ASK]]));
+/** The Assistant writes for the agent `id`. */
+const writesFor = id => Object.fromEntries(Object.entries({
+  "Is anything stuck?": [{ tool: "slack_send", args: { agent: id, text: "The **May export** is ready: 1,204 orders, two of them without an address.\n\nShould I leave those two out, or put them on a list of their own?" } }, "One thing: the May export needs a word from you. I wrote it in a message of its own, so you can answer there."],
+  "And what is next?": [{ tool: "slack_ask", args: { agent: id, question: "Which month should I export next?", options: [{ label: "June" }, { label: "April" }] } }, "The next export. I asked you which month."],
+}).map(([k, v]) => [k, [...v, SYNC, ASK]]));
 
 /** Dictation's engine, as far as a clip needs it: it always heard the same. */
 async function engine(home) {
@@ -37,7 +44,7 @@ async function chart(page) {
   return page.locator("body").screenshot({ type: "png" });
 }
 
-export async function chatShots({ slack, call, act, setup, until, sleep, check, results, pages, client, cli, root, home, port, out, exec }) {
+export async function chatShots({ slack, call, act, setup, until, sleep, check, results, pages, client, cli, root, home, port, out, exec, justFor }) {
   const dictation = await engine(home);
   try {
     await fs.writeFile(join(root, "script.json"), JSON.stringify(SCRIPT));
@@ -52,6 +59,8 @@ export async function chatShots({ slack, call, act, setup, until, sleep, check, 
     const chosen = async title => { const id = await run(title); await act({ do: "chat", plugin: null, agent: id }); await sleep(2_500); return id; };
     const idle = async id => { await until("idle", async () => { const a = (await client.fetchAgent(id)).agent; return a.status === "idle" && !a.nextTurnPending; }); await sleep(1_200); };
 
+    async function rows(id) { return (await client.fetchAgentTimeline(id, { direction: "tail", limit: 200 })).entries; }
+    const others = async () => {
     const one = await chosen("Shop site");
     slack.say("hi!"); await answered(HI); await idle(one);
     check("only the answer is posted, not what the agent wrote after the reminder", !answers().includes("Hi! I'm here and ready when you are.") && answers().filter(t => t === HI).length === 1);
@@ -71,10 +80,28 @@ export async function chatShots({ slack, call, act, setup, until, sleep, check, 
     slack.say("Tell me when the backup is through"); await answered("The backup is through: 42 files, no errors."); await idle(three);
     slack.fail("chat.postMessage", { error: "restricted_action" }, 1); slack.say("Is the site up?"); await answered("This is done, but Slack didn't take the answer. It is in Paseo."); await idle(three);
 
-    async function rows(id) { return (await client.fetchAgentTimeline(id, { direction: "tail", limit: 200 })).entries; }
-    for (const [name, id] of [["words", one], ["parts", two], ["several", four], ["turns", three]]) await fs.writeFile(join(out, `${name}.json`), JSON.stringify((await rows(id)).map(r => r.item), null, 1));
-    const posted = (await rows(one)).filter(r => r.item.type === "plugin" && r.item.pluginId === "slack");
-    check(`a row under each of the three answers (${posted.length})`, posted.length === 3 && posted.every(r => r.item.data.state === "posted" && r.item.data.link));
+    return [["words", one], ["parts", two], ["several", four], ["turns", three]];
+    };
+    /** The Assistant writes for another agent, and the replies go straight to that one. */
+    const writing = async () => {
+      const five = await run("Shop exports"), six = await chosen("Assistant"), from = slack.dm.length;
+      await fs.writeFile(join(root, "script.json"), JSON.stringify({ ...SCRIPT, ...writesFor(five) }));
+      const of = words => until(words, () => slack.dm.find(m => m.bot_id && m.text.includes(words)), 25_000);
+      const q = slack.say("Is anything stuck?"), news = await of("Should I leave those two out"), own = await of("One thing: the May export"); await idle(six);
+      check("a message of its own that names the agent; the Assistant's own answer is still posted", !news.thread_ts && news.text.startsWith("Shop exports \u00b7 written by Assistant:") && own.thread_ts === q);
+      slack.say("On a list of their own, please.", { thread_ts: news.ts }); const back = await of("Done. The two orders"); await idle(five);
+      check("the reply went straight to that agent, which answered there", back.thread_ts === news.ts && !(await rows(six)).some(r => r.item.type === "user_message" && /list of their own, please/.test(r.item.text)));
+      slack.say("And what is next?"); const asked = await of("Which month should I export next?"); await of("The next export."); await idle(six);
+      slack.push("interactive", pressPayload(slack.posts().findLast(p => p.body.blocks?.some(b => b.type === "actions")).body.blocks.find(b => b.type === "actions").elements[0].value, { ts: asked.ts })); const june = await of("June it is."); await idle(five);
+      check("a pressed button goes to that agent too", june.thread_ts === asked.ts);
+      const blocks = new Map(slack.posts().filter(p => p.method === "chat.postMessage").map(p => [p.body.text, p.body.blocks])), after = slack.posts().filter(p => p.method === "chat.update").at(-1).body;
+      await fs.writeFile(join(out, "slack.json"), JSON.stringify(slack.dm.slice(from).map(m => ({ ts: m.ts, thread: m.thread_ts ?? null, app: !!m.bot_id, text: m.text, blocks: m.ts === after.ts ? after.blocks : blocks.get(m.text) ?? null, asked: m.ts === after.ts ? blocks.get(m.text) : undefined })), null, 1));
+      return [["for", five], ["writer", six]];
+    };
+    const scenes = [...justFor ? [] : await others(), ...await writing()];
+    for (const [name, id] of scenes) await fs.writeFile(join(out, `${name}.json`), JSON.stringify((await rows(id)).map(r => r.item), null, 1));
+    const posted = justFor ? [] : (await rows(scenes[0][1])).filter(r => r.item.type === "plugin" && r.item.pluginId === "slack");
+    if (!justFor) check(`a row under each of the three answers (${posted.length})`, posted.length === 3 && posted.every(r => r.item.data.state === "posted" && r.item.data.link));
 
     // Every card in the chat, from the top: a picture of each part of it, as high as the window.
     const shoot = async (name, id) => Promise.all(pages.map(async ({ name: size, page, scale }) => {
@@ -82,7 +109,7 @@ export async function chatShots({ slack, call, act, setup, until, sleep, check, 
       try {
         if (!page.url().startsWith("http")) { await page.goto(`http://127.0.0.1:${port}/`); await page.waitForTimeout(2_500); }
         // Follow-up greets once, in the first page that asks.
-        if (name === "words") { const skip = page.getByText("Skip setup").filter({ visible: true }).first(); if (await skip.waitFor({ timeout: 25_000 }).then(() => true, () => false)) { await skip.click(); await skip.waitFor({ state: "hidden" }); } }
+        if (name === scenes[0][0]) { const skip = page.getByText("Skip setup").filter({ visible: true }).first(); if (await skip.waitFor({ timeout: 25_000 }).then(() => true, () => false)) { await skip.click(); await skip.waitFor({ state: "hidden" }); } }
         await page.goto(`http://127.0.0.1:${port}/h/srv_slackshots/workspace/${ws}?open=agent:${id}`);
         const cards = page.getByTestId("slack-message").filter({ visible: true }); await cards.first().waitFor({ timeout: 40_000 }); await page.waitForTimeout(2_000);
         for (let i = 0; i < await cards.count(); i++) {
@@ -110,7 +137,7 @@ export async function chatShots({ slack, call, act, setup, until, sleep, check, 
         }
       } catch (error) { await page.screenshot({ path: join(out, `${name}-${size}-FAILED.png`) }).catch(() => undefined); results.push({ shot: `${name}-${size}`, ok: false, why: String(error).slice(0, 300), boxes: [] }); }
     }));
-    for (const [name, id] of [["words", one], ["parts", two], ["several", four], ["turns", three]]) await shoot(name, id);
+    for (const [name, id] of scenes) await shoot(name, id);
     for (const r of results.filter(r => !r.ok)) console.log("NOT OK", r.shot ?? r.check, r.why ?? "", r.wide ? "wide" : "", r.raw ? "machine text shows" : "");
   } catch (error) {
     // What each agent and the fake Slack had by then.

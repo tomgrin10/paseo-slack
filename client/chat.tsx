@@ -15,7 +15,7 @@ import { mono, tabular, withAlpha, type Colors, type Theme } from "./theme";
  * from. All of it is read from the message's own text; only its pictures are asked for.
  */
 const seen = z.object({ words: z.string(), link: z.string().nullable(), ts: z.string(), forwards: z.array(z.object({ by: z.string().nullable(), where: z.string().nullable(), at: z.string().nullable(), link: z.string().nullable(), text: z.string(), cut: z.number(), pictures: z.array(z.object({ name: z.string(), file: z.string().nullable(), why: z.string().nullable() })) })),
-  pictures: z.array(z.object({ name: z.string(), file: z.string().nullable(), why: z.string().nullable() })), clip: z.object({ length: z.string().nullable(), theirs: z.boolean(), said: z.string().nullable(), why: z.string().nullable() }).nullable(), missing: z.string().nullable(), question: z.string().nullable(), late: z.boolean() });
+  pictures: z.array(z.object({ name: z.string(), file: z.string().nullable(), why: z.string().nullable() })), clip: z.object({ length: z.string().nullable(), theirs: z.boolean(), said: z.string().nullable(), why: z.string().nullable() }).nullable(), missing: z.string().nullable(), question: z.string().nullable(), asker: z.string().nullable(), about: z.object({ by: z.string(), for: z.string(), text: z.string(), cut: z.number() }).nullable(), late: z.boolean() });
 const cardSchema = z.object({ messages: z.array(seen), text: z.string() });
 type Card = z.infer<typeof cardSchema>;
 
@@ -102,7 +102,13 @@ function Forward({ look, f }: { look: Look; f: Seen["forwards"][number] }) {
 function Message({ look, m, many }: { look: Look; m: Seen; many: boolean }) {
   const { meta, c } = look;
   return <View style={{ gap: 8 }}>
-    {m.question ? <Beside look={look} rtl={isRtl(m.question)}><Words look={look} text={m.question} quiet /></Beside> : null}
+    {m.about ? <Beside look={look} rtl={isRtl(m.about.text)}><View style={{ gap: 4 }}>
+      <Text style={meta}><Text style={{ color: c.foreground, fontWeight: "600" }}>{m.about.by}</Text>{` wrote for ${m.about.for}`}</Text>
+      {/* An agent writes markdown, a person Slack's own marks. */}
+      <Words look={look} text={m.about.text.replace(/\*\*(.+?)\*\*/g, "*$1*").replace(/~~(.+?)~~/g, "~$1~").replace(/^#{1,6} +(.+)$/gm, "*$1*")} quiet />
+      {m.about.cut ? <Text style={meta}>{`${m.about.cut.toLocaleString()} more characters are only in Slack.`}</Text> : null}
+    </View></Beside> : null}
+    {m.question ? <Beside look={look} rtl={isRtl(m.question)}><View style={{ gap: 4 }}>{m.asker ? <Text style={meta}><Text style={{ color: c.foreground, fontWeight: "600" }}>{m.asker}</Text> asked for this agent</Text> : null}<Words look={look} text={m.question} quiet /></View></Beside> : null}
     {m.question ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><Icon name="Check" size={14} color={c.foregroundMuted} /><Text selectable style={[look.body, { flexShrink: 1 }]}>You chose <Text style={{ fontWeight: "700" }}>{m.words}</Text></Text></View>
       : m.words ? <Words look={look} text={m.words} /> : null}
     {m.forwards.map((f, n) => <Forward key={n} look={look} f={f} />)}
@@ -163,7 +169,7 @@ function Posted({ item: { data: p }, theme }: PluginTimelineItemProps<PostedRow>
   return <View testID={`slack-${p.state}`} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, marginVertical: 6 }}>
     <View style={{ paddingTop: 3 }}><Icon icon={SLACK_MARK} size={12} color={not ? c.statusDanger : c.foregroundMuted} /></View>
     <View style={{ flexShrink: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 10 }}>
-      <Text style={[meta, { flexShrink: 1 }]}><Text style={not ? { color: c.statusDanger, fontWeight: "600" } : { color: c.foreground, fontWeight: "500" }}>{not ? "Not posted in Slack" : p.state === "trying" ? "Not posted in Slack yet" : DID[p.did]}</Text>
+      <Text style={[meta, { flexShrink: 1 }]}><Text style={not ? { color: c.statusDanger, fontWeight: "600" } : { color: c.foreground, fontWeight: "500" }}>{not ? "Not posted in Slack" : p.state === "trying" ? "Not posted in Slack yet" : p.by ? `${p.by} ${p.did === "asked" ? "asked" : "wrote"} in Slack for this agent` : p.for ? `${DID[p.did]} for ${p.for}` : DID[p.did]}</Text>
         {p.state === "trying" ? " \u00b7 Slack can't be reached. It is tried again." : p.words ? not ? ` \u00b7 ${p.words}` : `: \u201c${p.words}\u201d` : ""}</Text>
       {p.link ? <SlackLink look={look} href={p.link} title="Open" label="Open it in Slack" /> : null}
     </View>

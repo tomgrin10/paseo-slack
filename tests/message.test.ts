@@ -10,7 +10,7 @@ const one = (...blocks: string[]) => promptOf([[...blocks, parts.from(link, ts)]
 test("the person's words come first, and are read back exactly", () => {
   const words = "Look at *this*\n\n- one\n- two\n\n\"quoted\" [and brackets]";
   assert.ok(one(words).startsWith(words));
-  assert.deepEqual(readPrompt(one(words)), [{ words, link, ts, forwards: [], pictures: [], clip: null, missing: null, question: null, late: false }]);
+  assert.deepEqual(readPrompt(one(words)), [{ words, link, ts, forwards: [], pictures: [], clip: null, missing: null, question: null, asker: null, about: null, late: false }]);
   assert.equal(readPrompt(promptOf([`hi!\n\n${parts.from(null, ts)}`], true))![0]!.ts, ts);
   assert.equal(readPrompt(promptOf([`hi!\n\n${parts.from(link, ts)}`], true))![0]!.words, "hi!");
   assert.ok(promptOf(["hi!"], true).includes(RULES));
@@ -30,6 +30,8 @@ test("several messages, a pressed button, and a message that would start a comma
   assert.deepEqual(two.map(m => [m.words, m.link, m.ts]), [["one", link, ts], ["two", null, "1700000001.000200"]]);
   const [press] = readPrompt(one("Blue", parts.pressed("Which colour?")))!;
   assert.deepEqual([press!.words, press!.question], ["Blue", "Which colour?"]);
+  const [other] = readPrompt(one("Blue", parts.pressed("Which \"colour\"?", "Site"))) !; assert.deepEqual([other!.question, other!.asker], ["Which \"colour\"?", "Site"]);
+  const about = { by: "Site \"a\"", for: "Shop", text: "one\n\n> two\n[From Slack: x]", cut: 3 }; assert.deepEqual(readPrompt(one("yes", parts.about(about)))!.map(m => [m.words, m.about]), [["yes", about]]);
   const slash = one("/clear is a word here");
   assert.ok(!slash.startsWith("/")); assert.equal(readPrompt(slash)![0]!.words, "/clear is a word here");
 });

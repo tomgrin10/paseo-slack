@@ -484,3 +484,52 @@ test("away is counted from when this run found the plugin away: neither an old m
   slept = 3_600_000; await new Promise(r => setTimeout(r, 300)); away = false; await until("Acme has that too", () => got.length === 3);
   assert.equal(c.agents.sent.length, 0); assert.equal(c.posts().some(p => /isn't there any more/.test(p.text)), false);
 });
+test("a plugin that is gone for good loses all its waiting threads at once, not one every ten minutes", async t => {
+  let away = false, slept = 0, tries = 0; const call = async (p: string) => { if (p !== "acme") return { status: "absent", reason: "not-installed" } as PluginCallResult; tries++; return (away ? { status: "absent", reason: "not-installed" } : { status: "ok", value: { saved: true } }) as PluginCallResult; };
+  const c = await chosen(t, { call, now: () => Date.now() + slept });
+  await c.s.take("acme", { label: "Acme", chat: "acme.in", menu: null }); await c.s.act({ do: "chat", plugin: "acme" });
+  const roots = ["a", "b", "c"].map(x => c.slack.say(x)); await until("taken", () => tries === 3); await until("noted", async () => !!await c.s.threads.of(ID, roots[2]!));
+  await c.s.act({ do: "chat", plugin: null, agent: ONE }); away = true; for (const r of roots) c.slack.say(`more ${r}`, { thread_ts: r });
+  // Eleven minutes, in steps that are each shorter than the pause that starts the count again.
+  for (let n = 0; n < 6; n++) { const had = tries; await until("tried", () => tries >= had + 2); assert.equal(c.agents.sent.length, 0); slept += 110_000; }
+  await c.sent(3); assert.equal((await c.s.setup()).waiting.count, 0);
+});
+
+// The chosen agent writes for another one, and the reply goes straight to that one.
+test("what the chosen agent writes for another one names it, and the replies go straight to that one", async t => {
+  const c = await chosen(t), q = c.slack.say("how is the shop?"); await c.sent(1);
+  const r = await c.send.execute({ text: "The **export** is ready. Which month?", agent: TWO }, c.ctx(ONE)); assert.equal(r.structuredContent.sent, true, r.text); assert.match(r.text, /replies go to Shop/);
+  const p = c.posts()[0]!, root = c.slack.dm.at(-1)!.ts; assert.equal(p.thread_ts, undefined); assert.match(p.text, /^Shop \u00b7 written by Site:\n/);
+  assert.deepEqual(p.blocks!.map(b => b.type === "context" ? b.elements[0].text : b.text), ["Shop \u00b7 written by Site", "The **export** is ready. Which month?", "Your reply in this thread goes straight to Shop."]);
+  await until("in both chats", () => c.rows().length === 2);
+  assert.deepEqual(c.rows().map(x => [x.agent, x.did, x.by, x.for, x.words]).sort(), [[ONE, "wrote", null, "Shop", "The export is ready. Which month?"], [TWO, "wrote", "Site", null, "The export is ready. Which month?"]]);
+  assert.ok(c.agents.refreshed.includes(TWO), "it gets the tools");
+  // It wasn't its own answer: that is posted as always.
+  await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], "All well.", { began: Date.now() - 1_000 })); await until("answered", () => c.posts().length === 2); assert.deepEqual([c.posts()[1]!.text, c.posts()[1]!.thread_ts], ["All well.", q]);
+  c.slack.say("May", { thread_ts: root }); await c.sent(2);
+  const first = readPrompt(c.agents.sent[1]!.text)![0]!; assert.equal(c.agents.sent[1]!.agent, TWO); assert.equal(first.words, "May"); assert.deepEqual(first.about, { by: "Site", for: "Shop", text: "The **export** is ready. Which month?", cut: 0 });
+  await c.ends(c.agents.turn(TWO, [c.agents.sent[1]!.id], "Here is May."), "completed", TWO); await until("Shop answers", () => c.posts().length === 3); assert.deepEqual([c.posts()[2]!.text, c.posts()[2]!.thread_ts], ["Here is May.", root]);
+  c.slack.say("thanks", { thread_ts: root }); await c.sent(3); assert.equal(c.agents.sent[2]!.agent, TWO); assert.equal(readPrompt(c.agents.sent[2]!.text)![0]!.about, null, "said once");
+  assert.equal((await c.send.execute({ text: "one more", thread: root }, c.ctx(TWO))).structuredContent.sent, true); c.slack.say("new"); await c.sent(4); assert.equal(c.agents.sent[3]!.agent, ONE);
+});
+test("a question asked for another agent: the pressed button goes to that one, and it knows who asked", async t => {
+  const c = await chosen(t);
+  assert.equal((await c.ask.execute({ question: "Which month?", options: [{ label: "May" }, { label: "June" }], agent: TWO }, c.ctx(ONE))).structuredContent.sent, true);
+  const blocks = c.posts()[0]!.blocks!; assert.equal(blocks[0].elements[0].text, "Shop \u00b7 written by Site");
+  c.slack.push("interactive", pressPayload(blocks.find(b => b.type === "actions").elements[1].value, { ts: c.slack.dm.at(-1)!.ts })); await c.sent(1);
+  const m = readPrompt(c.agents.sent[0]!.text)![0]!; assert.deepEqual([c.agents.sent[0]!.agent, m.words, m.question, m.asker], [TWO, "June", "Which month?", "Site"]);
+  await until("shown", () => c.posts().some(p => /You chose: June/.test(p.text))); assert.equal(c.posts().at(-1)!.blocks![0].elements[0].text, "Shop \u00b7 written by Site", "it still says whose it is");
+});
+test("only the chosen agent writes for others, only for one that is there, and always in a message of its own", async t => {
+  const c = await chosen(t), root = c.slack.say("hello"); await c.sent(1); const no = async (who: string, i: object, why: RegExp) => { const r = await c.send.execute({ text: "x", ...i }, c.ctx(who)); assert.equal(r.structuredContent.sent, false); assert.match(r.text, why); };
+  await no(TWO, { agent: ONE }, /don't get the messages/); await no(ONE, { agent: "agent-nine" }, /isn't there/); await no(ONE, { agent: ONE }, /That is you/); await no(ONE, { agent: TWO, thread: root }, /message of its own/);
+  await c.send.execute({ text: "for you", agent: TWO }, c.ctx(ONE)); await no(TWO, { agent: ONE }, /Only the one who gets new messages/); await no(TWO, { thread: "new" }, /only write in the threads you are in/);
+  c.agents.all.get(TWO)!.archived = true; await no(ONE, { agent: TWO }, /isn't there/); assert.equal(c.posts().length, 1);
+});
+test("a long text for another agent is one message with the rest under it; when that agent is gone, the chosen one takes over and knows what was written", async t => {
+  const c = await chosen(t), long = Array.from({ length: 400 }, (_, i) => `Line ${i} ${"x".repeat(50)}`).join("\n\n");
+  await c.send.execute({ text: long, agent: TWO }, c.ctx(ONE)); const root = c.slack.dm.find(m => m.bot_id && /^Shop \u00b7 written by/.test(m.text))!.ts;
+  assert.ok(c.posts().length > 1); assert.deepEqual([...new Set(c.posts().slice(1).map(p => p.thread_ts))], [root]);
+  c.agents.all.get(TWO)!.archived = true; c.slack.say("too long!", { thread_ts: root }); await c.sent(1);
+  const m = readPrompt(c.agents.sent[0]!.text)![0]!; assert.deepEqual([c.agents.sent[0]!.agent, m.words, m.about!.by, m.about!.for], [ONE, "too long!", "Site", "Shop"]); assert.ok(m.about!.cut > 0 && m.about!.text.startsWith("Line 0"));
+});

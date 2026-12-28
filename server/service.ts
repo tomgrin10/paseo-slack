@@ -7,7 +7,7 @@ import { LineOwner } from "./line-owner/index.ts";
 import { WorkerLock } from "./worker-lock.ts";
 import { SlackSocket, type Envelope, type SocketLike } from "./slack-socket.ts";
 import { Line, isSetUp, type Person, type PluginTarget, type Target } from "./line.ts";
-import { AgentChat, agentChatFile, type Agents } from "./agent-chat.ts";
+import { AgentChat, agentChatFile, type Agents, type For } from "./agent-chat.ts";
 import { hear } from "./voice.ts";
 import { Inbox, inboxFile, Refused, type Entry } from "./inbox.ts";
 import { Threads, threadsFile } from "./threads.ts";
@@ -103,7 +103,7 @@ export class SlackService {
       file: agentChatFile(this.directory), agents: this.agents, now: o.now, collect: o.collect, backoff: o.backoff, tellMs: o.tellMs, lostMs: o.lostMs, log: o.log,
       path: (s, name, type) => this.files.named(s.at, FILE_MAX, name, type), hear: o.hear ?? (path => hear(path, { paseoHome: home, log: o.log })),
       send: i => this.out.send(i), edit: i => this.out.edit(i), link: (dm, ts) => this.link(dm, ts), show: o.show,
-      began: async (agent, person, ts) => { await this.threads.set(person, ts, { kind: "agent", agent, label: (await this.agents.get(agent).catch(() => null))?.title ?? "The agent" }); }, back: d => this.inbox.back(d),
+      began: async (agent, person, ts, about) => { await this.threads.set(person, ts, { kind: "agent", agent, label: (await this.agents.get(agent).catch(() => null))?.title ?? "The agent" }, about); }, back: d => this.inbox.back(d),
     });
     this.socket = new SlackSocket({
       token: () => this.line.appToken(), api: t => this.line.api(t), may: () => this.may(), open: o.open, now: o.now, backoff: o.backoff, log: o.log,
@@ -218,6 +218,8 @@ export class SlackService {
   private async deliver(whole: Entry): Promise<void> {
     const { person, delivery: d } = whole;
     const entry = { person, delivery: { ...d, source: "slack" as const, link: await this.link(d.dm, d.ts) } };
+    const about = d.kind === "message" && d.thread ? await this.threads.about(person, d.thread) : null;
+    if (about && entry.delivery.kind === "message") entry.delivery.about = about;
     if (entry.delivery.kind === "press" && await this.agentChat.press(entry.delivery)) return;
     const { who, chosen } = await this.whose(whole), root = rootOf(d);
     if (!who) throw new Error("Nobody is chosen to get the messages.");
@@ -248,7 +250,7 @@ export class SlackService {
     try { await this.hand(d, who); return null; } catch (error) {
       if (error instanceof Refused) return now => `${label} doesn't take messages from this thread any more. ${now} answers here from now on.`;
       // A plugin that is updated is away for a moment too.
-      if (error instanceof Away && this.awayFor(who.plugin) > (this.o.goneMs ?? GONE_MS)) { this.away.delete(who.plugin); return gone; }
+      if (error instanceof Away && this.awayFor(who.plugin) > (this.o.goneMs ?? GONE_MS)) return gone;
       throw error;
     }
   }
@@ -296,6 +298,18 @@ export class SlackService {
     const at = thread === undefined ? await this.agentChat.lastThread(agent, w.person) : thread, who = at && await this.threads.of(w.person, at);
     return who && who.kind === "agent" && who.agent === agent ? w : { why: "New messages from Slack go to somebody else now, so you can only write in the threads you are in. Give the link of a message in one of them." };
   }
+  /** The chosen agent writes for another one: who that is, or why it can't. */
+  async forOther(agent: string, other: string, thread: string | null | undefined): Promise<{ person: string; to: For } | { why: string }> {
+    const w = await this.writer(agent);
+    if (!w?.everywhere) return { why: w ? "Only the one who gets new messages can write for another agent." : "You don't get the messages from Slack any more, so you can't write there." };
+    if (thread) return { why: "What you write for another agent is a message of its own. Leave thread out." };
+    const [it, me] = await Promise.all([this.agents.get(other), this.agents.get(agent)]);
+    if (it && it.id === agent) return { why: "That is you. Leave agent out." };
+    if (!it || it.archived) return { why: "That agent isn't there. Look for its id again." };
+    return { person: w.person, to: { agent: it.id, title: cut(it.title), by: cut(me?.title ?? "Another agent") } };
+  }
+  /** It may have to write there itself. One that was in a thread before has its tools. */
+  async equip(agent: string, had: boolean): Promise<void> { if (!had) await this.agentChat.giveTools(agent, false); }
   /** `slack.send`. A message that begins a thread: its replies are for the plugin that is chosen now. Who called isn't known. */
   async send(i: SendInput) {
     const r = await this.out.send(i), chat = i.thread === null && r.sent && !r.duplicate && r.ts ? (await this.line.person(i.person))?.chat : null;
@@ -474,6 +488,7 @@ export class SlackService {
   }
 }
 
+const cut = (title: string): string => title.length > 80 ? `${title.slice(0, 79).trimEnd()}\u2026` : title;
 /** The taker isn't running, or takes nothing: it may come back. */
 class Away extends Error {}
 const rootOf = (d: ChatDelivery): string => d.thread ?? d.ts;

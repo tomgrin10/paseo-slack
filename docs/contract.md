@@ -18,7 +18,8 @@ answer holds everything for you until you are back. Replies in a thread you are 
 take them as before. If you refuse one then, the thread goes to the chosen one. An error, or another answer, means you refuse this one: after five tries the
 ones behind it go on. So don't answer with an error while you only start up or are busy. Both are tried again, so drop a message whose `dm` and `ts` you know, and a press whose `id` you know. `late: true` says it
 was read back after a gap. `source` is `slack`, and `link` the address of that very message in Slack (null when Slack
-didn't say it): keep it with the message, so a person can open what was written.
+didn't say it): keep it with the message, so a person can open what was written. `about` comes with the first
+reply under something that one agent wrote for another, when that thread is yours now.
 
 A plugin that takes the menu can also be asked to call `slack.take` again (`MENU_TAKERS` in `shared/contract.ts`): it may
 have started before this plugin was installed.

@@ -118,6 +118,16 @@ Choosing somebody else is about new messages. A reply in a thread goes to the ag
 - Somebody who is away holds up only what is for them. Everything else goes on, each in its order.
 - A message that was refused and set aside goes to the next one that is chosen, whoever is in its thread.
 
+## Writing for another agent
+
+Only the chosen one begins threads by itself. It can do so for another agent (`agent` in `slack_send` and `slack_ask`):
+
+- The message is one of its own. It names that agent and the writer on top, and says that a reply goes straight to that agent.
+- That agent is in the thread from the start, so replies and pressed buttons go to it, never through the writer. It gets
+  the two tools, for its own threads.
+- That agent didn't write it, so the first reply comes with what was written and by whom. Its chat says so too, at once.
+- It isn't the writer's own answer: that is posted in its thread as always.
+
 ## The move
 
 Follow-up had a Slack app before this plugin. One press in Settings moves it:
