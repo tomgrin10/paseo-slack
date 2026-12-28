@@ -57,12 +57,28 @@ it with `slack_setup` (`do: chat, agent: me`).
 
 **In.** What is written in one go is one prompt: 3 s after the last message, 30 s after the first at the latest. Each
 thread is a prompt of its own. It waits behind a running turn and never interrupts one. Text and message id are written
-down before sending and stay the same at every try; Paseo takes one id only once. The first line says it is from Slack, so
-a message that starts with "/" is never a command. Forwarded words are marked as somebody else's. Pictures and voice clips
+down before sending and stay the same at every try; Paseo takes one id only once. The text (`shared/message.ts`) is the
+person's words first, then what was with them, then one line with the link to the message: titles, search and other
+plugins see the words by themselves. A message that starts like a command gets a line before it. Forwarded words are
+marked as somebody else's. How answers get posted (`RULES`) stands once in the session's instructions; only a provider
+that takes no instructions gets it with each message. Pictures and voice clips
 are files on this computer; a clip is turned into text by the Dictation plugin and ffmpeg when both are there
 (`server/voice.ts`, two minutes at most).
 
-**Out.** When a turn ends, its last message goes into the thread by itself only if:
+**The card** (`client/chat.tsx`). The chat draws such a prompt as the person's own message: words with Slack's formatting,
+pictures, voice message, forwarded message, pressed button, and one quiet line with the time and Open in Slack. It is read
+back from the text alone, so it needs no call and is there after a restart. Only a picture is asked for (`slack.picture`,
+the smaller copy Slack made). Any other message costs a look at its last characters.
+
+**The answer** is what a turn says first after its last work (`turnsOf` in `server/paseo.ts`). What comes after that was
+written because a hook spoke to the agent, like a reminder of Follow-up's at the end of a turn, and is not for the person.
+Paseo's timeline has no mark for a hook, so calls that only keep a plugin's books are known by name (`BOOKS`), and Claude
+ends a message without a call only when it is done.
+
+**Said in Paseo.** Under the turn a row says "Posted in Slack" with the link, or in red why not. It repeats the words only
+where the chat doesn't show which ones they were. Paseo keeps such rows until its daemon restarts.
+
+**Out.** When a turn ends, its answer goes into the thread by itself only if:
 
 - every prompt in that turn came from Slack and from one person (Paseo's timeline says which prompts a turn had), and
 - the agent didn't write to Slack with a tool in that turn.

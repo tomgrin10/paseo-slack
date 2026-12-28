@@ -12,15 +12,16 @@ export const PLUGIN_ID = "slack";
 export const V = z.literal(1);
 
 /** A forwarded message: `cut` counts characters left out. */
-export type Forward = { by: string | null; where: string | null; at: number | null; text: string; cut?: number };
+export type Forward = { by: string | null; where: string | null; at: number | null; /** Its address in Slack. */ url?: string; text: string; cut?: number };
 /** `at`: a file's address in Slack inside this plugin, a file id (`slack.file`) once delivered. */
 export type FileSource = { at: string; smaller?: true };
 export type Picture = { name: string; words: string; bytes: number; type: string; sources: FileSource[]; forward?: number };
-export type Clip = { name: string; bytes: number; type: string; sources: FileSource[]; theirs?: true };
+export type Clip = { name: string; bytes: number; type: string; /** How long it is. */ ms?: number; sources: FileSource[]; theirs?: true };
 
 /** Who wrote it: `id` is stable for one Slack person in one workspace. */
 export type PersonRef = { id: string; user: string; team: string };
-type Common = { v: 1; id: string; app: string; person: PersonRef; dm: string; ts: string; at: number };
+/** `source`: where it was written. `link`: the address of that very message (for a press, of the one with the button), null when Slack didn't say it. */
+type Common = { v: 1; source?: "slack"; link?: string | null; id: string; app: string; person: PersonRef; dm: string; ts: string; at: number };
 /** One message as the person sent it. The same `dm` and `ts` can come twice: drop the second. */
 export type ChatMessage = Common & { kind: "message"; thread: string | null; text: string; forwards: Forward[]; undelivered: string[]; cut: number; pictures: Picture[]; clip: Clip | null;
   /** Read back after a gap in the connection, so it may be older than what came before it. */ late?: true };

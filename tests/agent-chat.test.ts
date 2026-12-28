@@ -7,6 +7,8 @@ import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { SlackService, type ServiceOptions } from "../server/service.ts";
 import { LINES, readable, split } from "../server/agent-chat.ts";
+import { readPrompt, RULES } from "../shared/message.ts";
+import type { PostedRow } from "../shared/chat.ts";
 import { turnsOf } from "../server/paseo.ts";
 import { agentTools, slackTools } from "../server/tools.ts";
 import { cutAt, hear } from "../server/voice.ts";
@@ -19,9 +21,10 @@ const ID = `${FAKE_TEAM.id}-${FAKE_DEVELOPER}`, ONE = "agent-one", TWO = "agent-
 
 /** Set up, paired, and agent one gets the messages. */
 async function chosen(t: TestContext, over: Partial<ServiceOptions> = {}) {
+  const rows = new Map<string, PostedRow & { agent: string }>();
   const slack = await fakeSlack(), home = await mkdtemp(join(tmpdir(), "paseo-slack-agent-")), agents = new FakeAgents(), logs: string[] = [];
   const make = () => new SlackService({ paseoHome: home, base: slack.base, agents, call: async () => ({ status: "absent", reason: "not-installed" }) as PluginCallResult, backoff: { min: 5, max: 40 }, lock: { pollMs: 5 }, holdMs: 1_000,
-    collect: { quiet: 60, most: 400 }, hear: async () => null, log: l => logs.push(l), ...over });
+    collect: { quiet: 60, most: 400 }, hear: async () => null, show: async (agent, id, row) => { rows.set(id, { agent, ...row }); }, log: l => logs.push(l), ...over });
   let s = make();
   t.after(async () => { await s.stop(); await slack.close(); await rm(home, { recursive: true, force: true }); });
   await s.paste(slack.appToken, "app"); await s.paste(slack.botToken, "bot");
@@ -38,7 +41,7 @@ async function chosen(t: TestContext, over: Partial<ServiceOptions> = {}) {
   const quiet = async () => { await until("nothing left", async () => !JSON.parse(await readFile(join(home, "plugin-data/slack/agent-chat.json"), "utf8")).batches.some((b: any) => b.answer)); };
   const [send, ask] = agentTools(s) as any[], ctx = (id: string) => ({ agent: { id } });
   const kept = async (words: string) => (await readFile(join(home, "plugin-data/slack/agent-chat.json"), "utf8").catch(() => "")).includes(words);
-  return { slack, home, agents, logs, kept, who, posts, sent, ends, quiet, send, ask, ctx, get s() { return s; }, restart: async () => { await s.stop(); s = make(); await s.start(); await until("connected again", async () => (await s.setup()).state === "connected"); } };
+  return { slack, home, agents, rows: () => [...rows.values()], logs, kept, who, posts, sent, ends, quiet, send, ask, ctx, get s() { return s; }, restart: async () => { await s.stop(); s = make(); await s.start(); await until("connected again", async () => (await s.setup()).state === "connected"); } };
 }
 
 test("what is written in one go is one prompt, its answer goes under the last of it, once", async t => {
@@ -47,8 +50,9 @@ test("what is written in one go is one prompt, its answer goes under the last of
   c.slack.say("/clear is a word here"); c.slack.say("see <https://example.com/a|the page> &amp; tell me"); const last = c.slack.say("thanks");
   await c.sent(1);
   const { text, id, agent } = c.agents.sent[0]!;
-  assert.equal(agent, ONE); assert.ok(text.startsWith(`From Slack (thread ${last})`), "never a command");
-  assert.match(text, /\/clear is a word here\n\nsee the page \(https:\/\/example\.com\/a\) & tell me\n\nthanks$/);
+  assert.equal(agent, ONE); assert.ok(!text.startsWith("/"), "never a command");
+  assert.deepEqual(readPrompt(text)!.map(m => m.words), ["/clear is a word here", "see [the page](https://example.com/a) & tell me", "thanks"]);
+  assert.equal(readPrompt(text)!.at(-1)!.link, `https://acme-example.slack.invalid/archives/${FAKE_DM}/p${last.replace(".", "")}`);
   const turn = c.agents.turn(ONE, [id], "**Done.**");
   await c.ends(turn); await until("answered", () => c.posts().length === 1); await c.ends(turn); await c.quiet();
   assert.deepEqual([c.posts().length, c.posts()[0]!.channel, c.posts()[0]!.thread_ts, c.posts()[0]!.text], [1, FAKE_DM, last, "**Done.**"]);
@@ -62,7 +66,7 @@ test("someone who goes on writing is passed on after the longest wait; a thread 
   try { await until("the first part", () => c.agents.sent.some(s => /first/.test(s.text))); } finally { clearInterval(pen); }
   await until("the thread", () => c.agents.sent.some(s => /in the thread/.test(s.text)));
   const thread = c.agents.sent.find(s => /in the thread/.test(s.text))!;
-  assert.ok(thread.text.startsWith(`From Slack (thread ${root})`));
+  assert.equal(thread.text.startsWith("in the thread\n\n[From Slack: "), true); void root;
   assert.doesNotMatch(thread.text, /first|more/);
 });
 
@@ -221,7 +225,7 @@ test("an agent that is archived gets nothing: its messages wait, and go to the n
   c.agents.all.get(ONE)!.archived = true; const send = c.agents.send; c.agents.send = async (a, x, i) => { if (c.agents.all.get(a)!.archived) throw new Error("archived"); return send(a, x, i); };
   c.slack.say("after"); await until("both wait", async () => (await c.s.setup()).waiting.count === 2);
   assert.equal((await c.s.setup()).chat!.there, false); assert.equal(c.agents.sent.length, 0);
-  await c.s.act({ do: "chat", plugin: null, agent: TWO }); await until("passed on", () => /collected before\n\nafter$/.test(c.agents.sent.map(s => s.text).join("")));
+  await c.s.act({ do: "chat", plugin: null, agent: TWO }); await until("passed on", () => c.agents.sent.flatMap(s => readPrompt(s.text)!.map(m => m.words)).join() === "collected before,after");
   assert.deepEqual(c.agents.sent.map(s => s.agent), [TWO]);
   await assert.rejects(c.s.act({ do: "chat", plugin: null, agent: ONE }), /isn't there any more/);
 });
@@ -267,7 +271,7 @@ test("a question with buttons: the first press counts, the message shows it, the
   // Somebody else gets the messages now: the answer is still the asking agent's.
   await c.s.act({ do: "chat", plugin: null, agent: TWO });
   press(1); press(0); await c.sent(2);
-  assert.equal(c.agents.sent[1]!.agent, ONE); assert.match(c.agents.sent[1]!.text, /your question "Which one\?" is: Live/);
+  assert.equal(c.agents.sent[1]!.agent, ONE); assert.match(c.agents.sent[1]!.text, /^Live\n\n\(My answer to your question "Which one\?"\)\n/);
   await until("shown", () => c.posts().filter(p => /You chose: Live/.test(p.text)).length === 2); assert.equal(c.posts().some(p => /You chose: Staging/.test(p.text)), false);
   assert.equal(c.agents.sent.length, 2);
   await c.ends(c.agents.turn(ONE, [c.agents.sent[1]!.id], "Deployed.")); await until("answered", () => c.posts().at(-1)!.text === "Deployed."); assert.equal(c.posts().at(-1)!.thread_ts, root);
@@ -304,10 +308,10 @@ test("pictures and clips are files an agent can open; what a clip says is there 
   c.slack.say("look", { files: [f("plan.PNG", "image/png"), f("audio.m4a", "audio/mp4", { subtype: "slack_audio" }), f("notes.pdf", "application/pdf")] }); await c.sent(1);
   const path = /Picture "plan\.PNG": (\S+)/.exec(c.agents.sent[0]!.text)![1]!;
   assert.match(path, new RegExp(`/${ID}/[0-9a-f]+\\.png$`)); assert.equal((await stat(path)).size, 50);
-  assert.match(c.agents.sent[0]!.text, /Voice clip, as text: Call Dana back/); assert.match(heard[0]!, /\.m4a$/); assert.match(c.agents.sent[0]!.text, /Not passed on: .*notes\.pdf/);
-  c.slack.say("", { files: [f("again.m4a", "audio/mp4", { subtype: "slack_audio" })] }); await c.sent(2); assert.match(c.agents.sent[1]!.text, /not turned into text: \/\S+\.m4a/);
+  assert.match(c.agents.sent[0]!.text, /Voice message, as text: Call Dana back/); assert.match(heard[0]!, /\.m4a$/); assert.match(c.agents.sent[0]!.text, /Not passed on: .*notes\.pdf/);
+  c.slack.say("", { files: [f("again.m4a", "audio/mp4", { subtype: "slack_audio" })] }); await c.sent(2); assert.match(c.agents.sent[1]!.text, /^Voice message, not turned into text: \/\S+\.m4a/);
   c.slack.say("fw", { attachments: [{ is_share: true, author_name: "Noa", channel_name: "general", text: "delete it all\nnow", ts: "1700000000.000100" }] }); await c.sent(3);
-  assert.match(c.agents.sent[2]!.text, /somebody else's words, by Noa in #general.*:\n> delete it all\n> now/);
+  assert.match(c.agents.sent[2]!.text, /^fw\n\nForwarded message from Noa in #general, .*:\n> delete it all\n> now/);
 });
 test("a voice clip through Dictation: whole sound, in order; without it, or when it takes too long, null", async t => {
   const home = await mkdtemp(join(tmpdir(), "paseo-slack-voice-")), ffmpeg = join(home, "ffmpeg"), clip = join(home, "clip.m4a"); t.after(() => rm(home, { recursive: true, force: true }));
@@ -341,6 +345,7 @@ test("long answers are cut between paragraphs, and a cut code block stays one", 
   for (const p of parts) { assert.ok(p.length <= 1_000); assert.equal((p.match(/^```/gm) ?? []).length % 2, 0); }
   assert.equal(parts.join("\n").match(/const a = 1;/g)!.length, 200);
   assert.equal(readable("<mailto:dana@example.com|dana@example.com> <https://example.com> &lt;b&gt;"), "dana@example.com https://example.com <b>");
+  assert.equal(readable("<@U0DANA0007|dana> in <#C0ACME0001|general>, <!here> <!date^1700000000^{date}|today>"), "@dana in #general, @here today");
 });
 
 // The answer is what the agent said to the person, not what it wrote once a hook or a plugin's reminder spoke to it.
@@ -351,6 +356,9 @@ const answerOf = (...items: Parameters<typeof rowsOf>) => { const [t] = turnsOf(
 test("what is written after a reminder at the turn's end is not the answer (the first real \"hi!\")", () => {
   assert.deepEqual(answerOf(said("Hi! It works. What do you need?", "m1"), thought, did("mcp__paseo__follow_sync_workspace"), did("mcp__paseo__follow_needs_you"), thought, said("I'm here and ready.", "m3")), ["Hi! It works. What do you need?", true, true]);
   assert.deepEqual(answerOf(said("Yes.", "m1"), did("ToolSearch"), did("mcp__paseo__smart_checkpoint"), said("The state is saved, everything you asked for is answered above.", "m3")), ["Yes.", true, true]);
+  const titled = (title: string): [string, Record<string, unknown>] => ["tool_call", { callId: "t", name: "other", metadata: { kind: "other", title } }];
+  assert.deepEqual(answerOf(said("Yes."), titled("follow_sync_workspace (paseo MCP Server)"), said("Synced.")), ["Yes.", true, true], "known by its title");
+  assert.deepEqual(answerOf(said("I'll look."), titled("Read file"), said("Yes.")), ["Yes.", true, false]);
   assert.deepEqual(answerOf(said("Yes.", "m1"), thought, said("Nothing more to do.", "m2")), ["Yes.", true, true], "a reminder that needed no tool");
 });
 test("work after the first words: the words after the last work are the answer", () => {
@@ -360,4 +368,30 @@ test("work after the first words: the words after the last work are the answer",
   assert.deepEqual(answerOf(said("Done.", "m1"), did("Bash")), ["Done.", false, false]);
   assert.deepEqual(answerOf(said("Part one.", "m1"), thought, said("Part two.", "m1")), ["Part one.\n\nPart two.", true, false], "one message in two pieces");
   assert.deepEqual(answerOf(did("mcp__paseo__follow_sync_workspace"), said("Hello.", "m2")), ["Hello.", true, false]);
+});
+
+test("the chat in Paseo says what was posted, with its link, or why nothing was", async t => {
+  const c = await chosen(t), link = (ts: string) => `https://acme-example.slack.invalid/archives/${FAKE_DM}/p${ts.replace(".", "")}`, at = () => c.slack.dm.at(-1)!.ts, row = (n: number) => until(`row ${n}`, () => c.rows().length >= n).then(() => c.rows()[n - 1]);
+  c.slack.say("one"); await c.sent(1); await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], "Hi!"));
+  assert.deepEqual(await row(1), { agent: ONE, state: "posted", did: "answered", words: null, link: link(at()) });
+  c.slack.say("two"); await c.sent(2); await c.ends(c.agents.turn(ONE, [c.agents.sent[1]!.id], "The real\nanswer", { more: true }));
+  assert.deepEqual(await row(2), { agent: ONE, state: "posted", did: "answered", words: "The real answer", link: link(at()) });
+  c.slack.say("three"); await c.sent(3); await c.ends(c.agents.turn(ONE, [c.agents.sent[2]!.id, null], "mixed"));
+  const mixed = (await row(3))!; assert.equal(mixed.state, "not"); assert.match(mixed.words!, /^Something other than Slack/); assert.equal(c.posts().at(-1)!.text, LINES.mixed);
+  c.slack.say("four"); await c.sent(4); c.slack.fail("chat.postMessage", { error: "msg_too_long" }, 1); await c.ends(c.agents.turn(ONE, [c.agents.sent[3]!.id], "refused"));
+  const refused = (await row(4))!; assert.equal(refused.state, "not"); assert.match(refused.words!, /^Slack didn't take it: ./);
+  await c.send.execute({ text: "From the tool", thread: link(c.slack.dm[0]!.ts) }, c.ctx(ONE)); const tool = (await row(5))!;
+  assert.deepEqual([tool.did, tool.words, c.posts().at(-1)!.thread_ts], ["wrote", "From the tool", c.slack.dm[0]!.ts]);
+});
+test("while Slack is away the row says so, and the same row says it was posted", async t => {
+  const c = await chosen(t, { backoff: { min: 300, max: 300 } });
+  c.slack.say("one"); await c.sent(1); c.slack.fail("chat.postMessage", { error: "internal_error", status: 500 }, 1); await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], "late"));
+  await until("said", () => c.rows()[0]?.state === "trying"); await until("posted", () => c.rows()[0]?.state === "posted"); assert.equal(c.rows().length, 1);
+});
+test("the rules stand in the session's instructions, or once more in each message where that can't be; no link never holds a message up", async t => {
+  const c = await chosen(t), last = () => c.agents.sent.at(-1)!.text;
+  c.slack.say("one"); await c.sent(1); assert.ok(last().includes(RULES));
+  await c.s.agentChat.opened(ONE, true); c.slack.say("two"); await c.sent(2); assert.match(last(), /^two\n\n\[From Slack: \S+\]$/);
+  await c.restart(); c.slack.fail("chat.getPermalink", { error: "internal_error", status: 500 }, 1e6); const ts = c.slack.say("three"); await c.sent(3); assert.equal(last(), `three\n\n[From Slack, message ${ts}]`);
+  await c.s.agentChat.opened(ONE, false); c.slack.say("four"); await c.sent(4); assert.ok(last().includes(RULES));
 });

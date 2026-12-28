@@ -16,6 +16,7 @@ import { Move } from "./move.ts";
 import { menu, MENU_MS } from "./menu.ts";
 import { readEnvelope, readHistory } from "./events.ts";
 import type { PluginCallResult } from "./call-plugin/index.ts";
+import type { PostedRow } from "../shared/chat.ts";
 import { MENU_TAKERS, menuAnswerSchema, PLUGIN_ID, type ChatDelivery, savedSchema, type MenuCall } from "../shared/contract.ts";
 import type { ActInput, PasteAnswer, SetupView } from "../shared/setup.ts";
 import { createLink, dmUrl, manifestText, MENU_SCOPE } from "../shared/slack.ts";
@@ -29,6 +30,8 @@ export type ServiceOptions = {
   paseoHome?: string;
   call: (plugin: string, rpc: string, input: unknown, timeoutMs: number) => Promise<PluginCallResult>;
   agents?: Agents;
+  /** A row in an agent's chat. */
+  show?: (agent: string, id: string, row: PostedRow) => Promise<void>;
   /** How long an agent's messages are collected, and how a clip becomes text (tests). */
   lostMs?: number;
   collect?: { quiet: number; most: number }; hear?: (path: string) => Promise<string | null>;
@@ -46,7 +49,7 @@ export type ServiceOptions = {
 };
 type Offer = { label: string; chat: string | null; menu: string | null };
 const FILE_MAX = 50 * 1024 * 1024, NO_AGENTS = async (): Promise<never> => { throw new Error("Paseo can't be asked."); };
-const SCOPES_MS = 10_000, OFFER_MS = 1_000, OFFERS_MS = 60_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3;
+const SCOPES_MS = 10_000, OFFER_MS = 1_000, OFFERS_MS = 60_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3, LINK_MS = 3_000;
 
 export class SlackService {
   private readonly o: ServiceOptions;
@@ -91,7 +94,7 @@ export class SlackService {
     this.agentChat = new AgentChat({
       file: agentChatFile(this.directory), agents: this.agents, now: o.now, collect: o.collect, backoff: o.backoff, tellMs: o.tellMs, lostMs: o.lostMs, log: o.log,
       path: (s, name, type) => this.files.named(s.at, FILE_MAX, name, type), hear: o.hear ?? (path => hear(path, { paseoHome: home, log: o.log })),
-      send: i => this.out.send(i), edit: i => this.out.edit(i), back: d => this.inbox.back(d),
+      send: i => this.out.send(i), edit: i => this.out.edit(i), link: (dm, ts) => this.link(dm, ts), show: o.show, back: d => this.inbox.back(d),
     });
     this.socket = new SlackSocket({
       token: () => this.line.appToken(), api: t => this.line.api(t), may: () => this.may(), open: o.open, now: o.now, backoff: o.backoff, log: o.log,
@@ -203,7 +206,8 @@ export class SlackService {
   }
 
   private async chatOf(t: Target | null): Promise<string | null> { return t?.kind === "agent" ? t.label : t ? (await this.readOffers())[t.plugin]?.label ?? t.plugin : null; }
-  private async deliver(entry: Entry): Promise<void> {
+  private async deliver({ person, delivery: d }: Entry): Promise<void> {
+    const entry = { person, delivery: { ...d, source: "slack" as const, link: await this.link(d.dm, d.ts) } };
     if (entry.delivery.kind === "press" && await this.agentChat.press(entry.delivery)) return;
     const p = await this.line.person(entry.person);
     if (p?.chat?.kind === "agent") return this.toAgent(entry.delivery, p.chat.agent, p.chat.label);
@@ -254,6 +258,12 @@ export class SlackService {
       });
       return done ? { ok: true, permalink: done.permalink } : { ok: false, refused: { code: "off", words: "Slack isn't connected.", retry: false } };
     } catch (error) { return { ok: false, refused: refusalOf(error) }; }
+  }
+  /** Where a message is, while Slack answers soon: nothing waits for a link. */
+  private link(channel: string, ts: string): Promise<string | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>(r => { timer = setTimeout(() => r(null), LINK_MS); });
+    return Promise.race([this.line.withApi(api => api.permalink({ channel, message_ts: ts })).catch(() => null), late]).finally(() => clearTimeout(timer));
   }
   async status() {
     const [i, p, on] = [await this.line.info(), await this.line.person(), await this.line.connected()];

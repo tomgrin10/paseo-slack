@@ -22,7 +22,7 @@ function elementText(e: Raw): string {
   switch (e.type) {
     case "text": return str(e.text);
     case "link": return str(e.text) && e.text !== e.url ? `${e.text} (${str(e.url)})` : str(e.url);
-    case "emoji": return `:${str(e.name)}:`;
+    case "emoji": return sign(e) ?? `:${str(e.name)}:`;
     case "user": return `<@${str(e.user_id)}>`;
     case "usergroup": return `<!subteam^${str(e.usergroup_id)}>`;
     case "channel": return "<#" + str(e.channel_id) + ">";
@@ -32,6 +32,14 @@ function elementText(e: Raw): string {
     default: return list(e.elements).map(elementText).join("");
   }
 }
+/** `:wave:` as the sign itself, where Slack says which one it is (it does beside the text, in the blocks). A workspace's own stay names. */
+function emoji(text: string, blocks: unknown): string {
+  if (!/:[^:\s]+:/.test(text)) return text;
+  const signs = new Map<string, string>(), look = (v: unknown): void => { for (const e of list(v)) { const s = sign(e); if (e.type === "emoji" && s) signs.set(str(e.name), s); look(e.elements); } };
+  look(blocks);
+  return signs.size ? text.replace(/:([\w+'-]+):/g, (all, name: string) => signs.get(name) ?? all) : text;
+}
+function sign(e: Raw): string | null { const codes = str(e.unicode).split("-").map(x => parseInt(x, 16)); try { return codes.length && codes.every(c => c > 0) ? String.fromCodePoint(...codes) : null; } catch { return null; } }
 /** Blocks as plain text: rich text, sections, headers and context lines. */
 export function blocksText(blocks: unknown): string {
   return list(blocks).map(b => b.type === "rich_text" ? list(b.elements).map(elementText).join("\n")
@@ -86,14 +94,15 @@ function forwardOf(a: Raw, images: boolean): Forward | null {
   if (!text && !list(a.files).length && !/no preview available/i.test(str(a.fallback))) text = str(a.fallback).trim();
   if (!text && !images) return null;
   const at = Math.round(Number(a.ts) * 1000);
-  return { by: str(a.author_name) || str(a.author_subname) || null, where: placeOf(a), at: Number.isFinite(at) && at > 0 ? at : null, text };
+  const url = str(a.from_url);
+  return { by: str(a.author_name) || str(a.author_subname) || null, where: placeOf(a), at: Number.isFinite(at) && at > 0 ? at : null, ...(/^https:\/\/[\w.-]+\/\S+$/.test(url) ? { url } : {}), text };
 }
 
 export type SlackContent = { text: string; forwards: Forward[]; /** What can't be delivered, by name. */ undelivered: string[]; /** Its images, to fetch. */ pictures: Picture[]; /** Characters of forwarded text left out. */ cut: number };
 
 /** The parts of a DM event. A picture from another site (an image block, `image_url`) is named, never fetched. A voice clip of the developer's own is not listed: it goes as a file (`clipOf`). */
 export function slackContent(e: Raw): SlackContent {
-  const typed = str(e.text).trim(), blocks = typed ? "" : blocksText(e.blocks);
+  const typed = emoji(str(e.text).trim(), e.blocks), blocks = typed ? "" : blocksText(e.blocks);
   const forwards: Forward[] = [], undelivered: string[] = [], pictures: Picture[] = [];
   let left = FORWARD_MAX, cut = 0, beside = false;
   const add = (forward: Forward) => {
@@ -126,7 +135,7 @@ export function slackContent(e: Raw): SlackContent {
 }
 
 /** The voice clip of a message: its first audio file (Slack's recorder marks its clips slack_audio). `theirs`: someone else recorded it. */
-export function clipOf(e: Raw): { name: string; bytes: number; type: string; sources: { at: string }[]; theirs?: true } | null {
+export function clipOf(e: Raw): { name: string; bytes: number; type: string; ms?: number; sources: { at: string }[]; theirs?: true } | null {
   const f = list(e.files).find(isClip), at = f && (str(f.url_private_download) || str(f.url_private));
-  return f && at ? { name: short(str(f.name) || str(f.title)) || "clip", bytes: Number(f.size) || 0, type: str(f.mimetype), sources: [{ at }], ...(f.user === e.user ? {} : { theirs: true as const }) } : null;
+  return f && at ? { name: short(str(f.name) || str(f.title)) || "clip", bytes: Number(f.size) || 0, type: str(f.mimetype), ...(Number(f.duration_ms) > 0 ? { ms: Math.round(Number(f.duration_ms)) } : {}), sources: [{ at }], ...(f.user === e.user ? {} : { theirs: true as const }) } : null;
 }

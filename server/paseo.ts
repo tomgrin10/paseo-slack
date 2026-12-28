@@ -24,7 +24,7 @@ type Client = {
 };
 type Project = { projectName?: string } | null;
 type Snapshot = { id: string; title: string | null; status: string; archivedAt?: string | null; nextTurnPending?: boolean; pendingPermissions?: { id: string }[]; labels?: Record<string, string> };
-export type Row = { provider?: string; turnId?: string | null; timestamp: string; item: { type: string; text?: string; callId?: string; name?: string; clientMessageId?: string; messageId?: string } };
+export type Row = { provider?: string; turnId?: string | null; timestamp: string; item: { type: string; text?: string; callId?: string; name?: string; metadata?: { title?: unknown } | null; clientMessageId?: string; messageId?: string } };
 /** What Paseo shows as a line of its own, though it asked the agent something: another agent, a schedule, a pull request. */
 const ASKED = /^paseo-(agent-message|system|change-request):/;
 const TURN_ROWS = 30;
@@ -105,6 +105,8 @@ const infoOf = (a: Snapshot, project: Project): AgentInfo => ({ id: a.id, title:
  * person may ask for themselves, like changing a task, isn't here.
  */
 const BOOKS = /(?:^|__|[./:])(?:follow_(?:sync_workspace|needs_you|workspace_status|declare_done|acknowledge_batch)|smart_(?:checkpoint|request_compaction|defer_compaction|context_status)|ToolSearch)$/;
+/** Agents of some providers have the tool's name only in its title, "follow_sync_workspace (paseo MCP Server)". */
+const isBooks = (item: Row["item"]): boolean => [item.name, item.metadata?.title].some(n => typeof n === "string" && BOOKS.test(n.trim().split(/[\s(]/)[0]!));
 /**
  * The answer of a turn is what it says first after its last work. Whatever comes after that, with nothing done in between
  * but book-keeping, was written because a hook spoke to the agent: `more`, never posted.
@@ -113,12 +115,12 @@ const BOOKS = /(?:^|__|[./:])(?:follow_(?:sync_workspace|needs_you|workspace_sta
 export function turnsOf(rows: Row[]): Turn[] {
   const turns = new Map<string, Turn & { said?: string; /** Since the answer: work, or only book-keeping. */ since?: "work" | "books" }>();
   for (const { provider, turnId, timestamp, item } of rows) {
-    if (!turnId) continue;
+    if (!turnId || item.type === "plugin") continue;
     let t = turns.get(turnId);
     if (!t) turns.set(turnId, t = { id: turnId, began: Date.parse(timestamp), prompts: [], answer: null, ended: false, more: false });
     const asked = item.type === "user_message" || item.type === "tool_call" && ASKED.test(item.callId ?? "");
     if (asked) t.prompts.push(item.type === "user_message" ? item.clientMessageId ?? item.messageId ?? null : null);
-    if (asked || item.type === "tool_call" && !BOOKS.test(item.name ?? "")) t.since = "work";
+    if (asked || item.type === "tool_call" && !isBooks(item)) t.since = "work";
     else if (item.type === "tool_call") t.since ??= "books";
     if (item.type === "assistant_message") {
       const text = item.text ?? "", same = !t.since && !!item.messageId && item.messageId === t.said;
