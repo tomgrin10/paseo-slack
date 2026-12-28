@@ -1,7 +1,8 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import type { SlackService } from "./service.ts";
-import { MENU_SCOPE } from "../shared/slack.ts";
+import { MENU_SCOPE, PRODUCT } from "../shared/slack.ts";
+import { noNameAsk, slackName } from "../shared/slack-setup/index.mjs";
 import type { SetupView } from "../shared/setup.ts";
 
 /** The same things a person sees and does in Settings, for agents. There from the start, so an agent can set Slack up. */
@@ -15,12 +16,13 @@ const WHERE = "Settings, Slack";
 /** What is left to do, for an agent that walks somebody through it. */
 function notYet(v: SetupView): string {
   const own = [
+    slackName(v.name) ? null : `0. The app has no name of its own yet. Ask the user for one, in English letters, and set it with do: name. If they want none, go on. Why it helps: ${noNameAsk(PRODUCT).why}`,
     `1. The user opens this link, picks the workspace and presses Next and Create: ${v.createLink}`,
     "2. In the app's Basic Information they make an app-level token with connections:write (xapp-...), and under Install App they install it and copy the bot token (xoxb-...).",
     "3. They attach both as secrets, or paste them in Settings, Slack. Never into the chat. Then do: keys with the two files.",
     `4. ${WHERE} then shows them a one-time code, which they send to the app in Slack.`,
     "5. do: chat, to choose who gets the messages.",
-  ].join("\n");
+  ].filter(Boolean).join("\n");
   const m = v.move;
   if (m.state === "found" || m.state === "failed") return `Slack isn't set up here, but ${m.name} has a Slack app. Move it here with do: move, instead of making a new one.`;
   if (m.state === "old") return `Slack isn't set up here. ${m.name} has a Slack app that can move here once ${m.name} is updated.`;

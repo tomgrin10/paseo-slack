@@ -39,7 +39,7 @@ test("nothing set up: starting it makes no file, no call and no connection", asy
 test("setting it up: two boxes, a code, one person", async t => {
   const { s, slack, folder } = await computer(t);
   const first = await s.setup();
-  assert.equal(first.name, "Dana"); assert.match(decodeURIComponent(first.createLink), /Paseo · Dana/); assert.doesNotMatch(first.manifest, /commands/);
+  assert.equal(first.name, "Dana"); assert.match(decodeURIComponent(first.createLink), /Paseo \(Dana\)/); assert.doesNotMatch(first.manifest, /commands/);
   const wrong = (await s.paste(`xoxp-1111111111-${"b".repeat(24)}`, "bot"))!;
   assert.equal(wrong.ok, false); assert.match(wrong.problem!, /user token/);
   const swapped = (await s.paste(slack.botToken, "app"))!;
@@ -48,7 +48,7 @@ test("setting it up: two boxes, a code, one person", async t => {
   await s.paste(slack.appToken, "app");
   await until("connected", async () => (await s.setup()).state === "connected");
   for (const f of ["app-token", "bot-token"]) assert.equal((await stat(join(folder, f))).mode & 0o777, 0o600);
-  assert.match((await s.setup()).manifest, /Paseo · Dana/, "the app keeps the name it was made with");
+  assert.match((await s.setup()).manifest, /Paseo \(Dana\)/, "the app keeps the name it was made with");
   const { code } = (await s.setup()).code!;
   slack.say(` ${code!.toLowerCase().slice(0, 3)}-${code!.slice(3)} `);
   await until("paired", async () => (await s.setup()).person?.user === FAKE_DEVELOPER);
@@ -225,6 +225,12 @@ test("an agent can set Slack up from nothing: the link, the keys, the code, who 
   const first = await run({});
   assert.match(first.text, /https:\/\/api\.slack\.com\/apps\?new_app/); assert.equal(first.structuredContent.done, undefined);
   assert.equal(slack.calls.length, 0, "looking alone does nothing");
+  assert.doesNotMatch(first.text, /no name of its own/);
+  for (const name of ["", "\u05e0\u05d5\u05e2\u05d4"]) {
+    assert.match((await run({ do: "name", name })).text, /Ask the user for one, .*two apps called just "Paseo" look the same/, "a name Slack can't take is none");
+    const m = JSON.parse((await s.setup()).manifest); assert.deepEqual([m.display_information.name, m.features.bot_user.display_name], ["Paseo", "Paseo"]);
+  }
+  await run({ do: "name", name: "Dana" });
   await mkdir(secrets); await writeFile(join(secrets, "a"), slack.appToken); await writeFile(join(secrets, "b"), slack.botToken);
   assert.equal((await run({ do: "keys", appKeyFile: join(secrets, "a"), botKeyFile: join(secrets, "b") })).structuredContent.done, true);
   await until("connected", async () => (await s.setup()).state === "connected");

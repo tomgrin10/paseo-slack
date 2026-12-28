@@ -16,11 +16,13 @@ export const MENU_SCOPE = "commands";
 /** Send to Paseo's own id for its entry in the message menu, so its pop-up works the same in this app. */
 export const MENU_CALLBACK = "send_to_paseo";
 
-const PRODUCT = "Paseo";
+export const PRODUCT = "Paseo";
+/** What the app is called in Slack. */
+export const appName = (name: string | null): string => ownedName(PRODUCT, name, SLACK_LIMITS.appName);
 /** The manifest Slack makes the app from, or changes it to. It names nobody but the name the person gave. */
 export function slackManifest(name: string | null, menu: boolean) {
   return {
-    display_information: { name: ownedName(PRODUCT, name, SLACK_LIMITS.appName), description: "Write to Paseo from Slack." },
+    display_information: { name: appName(name), description: "Write to Paseo from Slack." },
     features: {
       app_home: { home_tab_enabled: false, messages_tab_enabled: true, messages_tab_read_only_enabled: false },
       bot_user: { display_name: ownedName(PRODUCT, name, SLACK_LIMITS.botDisplayName), always_online: true },

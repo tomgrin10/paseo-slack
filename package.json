@@ -1,6 +1,6 @@
 {
   "name": "paseo-slack",
-  "version": "0.1.0-beta.0",
+  "version": "0.1.0-beta.1",
   "private": true,
   "description": "One Slack app for Paseo: your messages reach your Assistant or any agent, and answers come back in the thread.",
   "type": "module",
