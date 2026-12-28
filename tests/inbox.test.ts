@@ -16,11 +16,11 @@ const text = (d: ChatDelivery) => d.kind === "message" ? d.text : d.value;
 
 async function setup(t: TestContext, over: Partial<InboxOptions> = {}) {
   const slack = await fakeSlack(), directory = await mkdtemp(join(tmpdir(), "paseo-slack-inbox-")), got: ChatDelivery[] = [];
-  const make = (more: Partial<InboxOptions> = {}) => new Inbox({ file: inboxFile(directory), backoff: { min: 5, max: 20 }, holdMs: 2_000, api: async () => slackApi({ token: slack.botToken, base: slack.base }),
-    read: (m, id, dm) => readHistory(m, dm, { id, user: FAKE_DEVELOPER }, known), deliver: async e => { got.push(e.delivery); }, ...over, ...more });
+  const made: Inbox[] = [], make = (more: Partial<InboxOptions> = {}) => { const i = new Inbox({ file: inboxFile(directory), backoff: { min: 5, max: 20 }, holdMs: 2_000, api: async () => slackApi({ token: slack.botToken, base: slack.base }),
+    read: (m, id, dm) => readHistory(m, dm, { id, user: FAKE_DEVELOPER }, known), deliver: async e => { got.push(e.delivery); }, ...over, ...more }); made.push(i); return i; };
   const inbox = make();
   await inbox.use(FAKE_APP);
-  t.after(async () => { await inbox.stop(); await slack.close(); await rm(directory, { recursive: true, force: true }); });
+  t.after(async () => { await Promise.all(made.map(i => i.stop())); await slack.close(); await rm(directory, { recursive: true, force: true }); });
   /** A message in the DM's history `ago` seconds old. */
   const old = (ago: number, words: string, more: Partial<Stored> = {}): string => {
     const ts = `${Math.floor(Date.now() / 1000) - ago}.000100`;
@@ -131,7 +131,7 @@ test("kept until the taker says it saved it, over a restart, in order; told once
   await until("told", () => told.length === 1);
   assert.equal((await inbox.waitingCount()).count, 2);
   await inbox.stop();
-  const again = make(); t.after(() => again.stop());
+  const again = make();
   ok = true; again.start();
   await until("passed on", () => got.length === 2);
   assert.deepEqual(got, ["one", "two"]); assert.deepEqual(told, ["one"]);

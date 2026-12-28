@@ -5,3 +5,5 @@ export function backoffMs(failures: number, { min = 1_000, max = 60_000, random 
 }
 
 export const sleep = (ms: number): Promise<void> => new Promise(resolve => { const t = setTimeout(resolve, ms); (t as { unref?: () => void }).unref?.(); });
+/** What is under way, waited for before the next worker may start; one that never ends keeps nobody. */
+export const settled = async (all: Iterable<Promise<unknown>>, ms = 2_000): Promise<void> => { await Promise.race([Promise.allSettled([...all]), sleep(ms)]); };

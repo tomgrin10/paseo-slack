@@ -47,3 +47,19 @@ test("two presses are taken in the order they came, though the check before the 
   free(); await until("both presses", () => got.length === 3); assert.deepEqual(got, ["menu", "first", "second"]);
   freeMessage(); await until("all", () => got.length === 4);
 });
+
+test("it stops only when the message and the press it was taking are saved", async t => {
+  const slack = await fakeSlack(), saved: string[] = [];
+  let free!: () => void, taking = 0, stopped = false;
+  const slow = new Promise<void>(r => { free = r; });
+  const s = new SlackSocket({
+    token: async () => slack.appToken, api: token => slackApi({ token, base: slack.base }), may: async () => ({ may: true, again: null }),
+    onEnvelope: async e => { taking++; await slow; saved.push(e.type); },
+  });
+  t.after(async () => { free(); await s.stop(); await slack.close(); });
+  s.start(); await until("connected", () => s.status().state === "connected");
+  slack.push("events_api", dmEvent("one")); slack.push("interactive", pressPayload("first")); await until("both are being taken", () => taking === 2);
+  const stopping = s.stop().then(() => { stopped = true; });
+  await new Promise(r => setTimeout(r, 60)); assert.equal(stopped, false);
+  free(); await stopping; assert.deepEqual(saved.sort(), ["events_api", "interactive"]);
+});

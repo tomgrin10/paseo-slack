@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
-import { backoffMs, sleep } from "./backoff.ts";
+import { backoffMs, settled, sleep } from "./backoff.ts";
 import { LineOwner } from "./line-owner/index.ts";
 import { WorkerLock } from "./worker-lock.ts";
 import { SlackSocket, type Envelope, type SocketLike } from "./slack-socket.ts";
@@ -73,6 +73,7 @@ export class SlackService {
   private readonly socket: SlackSocket;
   private locking: Promise<boolean> | null = null;
   private stopped = false;
+  private readonly under = new Set<Promise<unknown>>();
   private caughtUp = false;
   private others = 0;
   private asked = 0;
@@ -143,9 +144,12 @@ export class SlackService {
     await this.socket.stop();
     await this.inbox.stop();
     await this.agentChat.stop();
+    // Written down later, it would go over what the next worker wrote, or be posted twice.
+    await settled([...this.under, ...this.out.posting()]);
     await this.lock.release();
   }
 
+  private during<T>(p: Promise<T>): Promise<T> { const run = p.finally(() => { this.under.delete(run); }); this.under.add(run); return run; }
   private takeLock(): Promise<boolean> { if (this.stopped) return Promise.resolve(false); return this.locking ??= this.lock.take().then(ok => { if (!ok) this.locking = null; return ok; }); }
   private async may(): Promise<{ may: boolean; again: number | null }> {
     if (!await this.lock.held()) return { may: false, again: (this.o.now ?? Date.now)() + 5_000 };
@@ -170,13 +174,13 @@ export class SlackService {
     // Somebody else is connected to this app, or an old connection isn't gone yet. Only the next hello tells, and what the
     // other one swallowed is read back then.
     if (this.others && this.others <= OTHERS_TRIES) { this.othersTimer = setTimeout(() => this.socket.wake(), this.o.othersMs ?? OTHERS_MS); this.othersTimer.unref?.(); }
-    void (async () => {
+    void this.during((async () => {
       await this.line.heardApp(h.app);
       const known = await this.line.known();
       this.reading = known && { known, users: new Map([...known.people].map(([user, id]) => [id, user])) };
       if (await this.inbox.catchUp()) this.caughtUp = true;
       if (!this.stopped) await this.line.refreshScopes().catch(() => undefined);
-    })().catch(error => this.o.log?.(`after connecting: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
+    })()).catch(error => this.o.log?.(`after connecting: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
   }
 
   private async envelope(e: Envelope): Promise<Record<string, unknown> | void> {
@@ -297,7 +301,8 @@ export class SlackService {
     return who && who.kind === "agent" && who.agent === agent ? w : { why: "New messages from Slack go to somebody else now, so you can only write in the threads you are in. Give the link of a message in one of them." };
   }
   /** `slack.send`. A message that begins a thread: its replies are for the plugin that is chosen now. Who called isn't known. */
-  async send(i: SendInput) {
+  send(i: SendInput) { return this.during(this.sendIt(i)); }
+  private async sendIt(i: SendInput) {
     const r = await this.out.send(i), chat = i.thread === null && r.sent && !r.duplicate && r.ts ? (await this.line.person(i.person))?.chat : null;
     if (chat?.kind === "plugin") await this.threads.set((await this.line.person(i.person))!.id, r.ts!, chat).catch(error => this.o.log?.(`whose thread it is: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
     return r;
@@ -348,7 +353,7 @@ export class SlackService {
   // What Settings and the tools do (shared/setup.ts).
   async setup(fresh = false): Promise<SetupView> {
     // The missing permission shows up in Slack's own answer, never in an event: asked again while somebody looks.
-    if ((await this.line.person())?.menu && !(await this.line.info()).scopes.includes(MENU_SCOPE) && Date.now() - this.asked > SCOPES_MS) { this.asked = Date.now(); void this.line.refreshScopes().catch(() => undefined); }
+    if ((await this.line.person())?.menu && !(await this.line.info()).scopes.includes(MENU_SCOPE) && Date.now() - this.asked > SCOPES_MS) { this.asked = Date.now(); void this.during(this.line.refreshScopes()).catch(() => undefined); }
     const i = await this.line.info(), on = await this.line.connected(), t = this.socket.status(), b = this.line.boxes(), p = await this.line.person();
     const running = await this.o.running?.().catch(() => null) ?? null;
     if (on) await this.askOffers(running);
