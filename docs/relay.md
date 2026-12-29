@@ -213,6 +213,18 @@ script, and a test fails while it is old. `tests/cloudflare.test.ts` runs them i
 - change pictures, files and voice clips: Slack signs only their name and size. They arrive marked as not checked, and so do
   the words of a voice clip
 
+## The Home tab
+
+Each computer hands the relay what its person's Home tab should say (`home`): the name of whoever answers, and a link that opens
+it. The relay knows whose computer asks, and writes that person's Home and nobody else's; a name beside it doesn't count. It
+keeps nothing of it. When the owner puts somebody out, the relay itself says so in that person's Home.
+
+The link gives away an id of the computer, one of the agent, and the agent's name: to Slack, to the relay and so to its owner.
+No access comes with them. What a person sees after the press comes from their own Paseo, if it is connected to that computer.
+The page in between (`pages/open`) has the ids only in the browser, behind the `#`.
+
+A press in the Home tab opens the link by itself. Slack tells the app about it all the same, and the relay drops that.
+
 ## Missed messages
 
 Slack's "Delayed Events" (every hour, for a day; a switch on the app's page, not in its manifest) brings what the relay missed, signed. The history is not read back.

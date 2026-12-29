@@ -41,6 +41,7 @@ export function slackWith(bot: string): Slack {
       const f = (a.file && typeof a.file === "object" ? a.file : {}) as Record<string, unknown>, id = word(f.id);
       return id ? { id, user: word(f.user), ims: Array.isArray(f.ims) ? f.ims.filter(i => typeof i === "string") : [], url: word(f.url_private_download) ?? word(f.url_private) } : null;
     },
+    home: async a => { await call("views.publish", a); },
     file: async function* (url) {
       if (!fileHost(url)) throw new SlackRefused(200, "file_not_found");
       const { signal, over } = within(FILE_MS);

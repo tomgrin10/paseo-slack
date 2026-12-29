@@ -37,6 +37,8 @@ Then choose who gets your messages. An agent can walk you through it as well, wi
   Dictation plugin and ffmpeg are there. Without them the agent gets the recording.
 - **Buttons.** The agent can ask you something in Slack, and you answer with a press.
 - **A thread stays with whoever is in it.** Choose another agent for new messages, and the old threads go on as they were.
+- **The Home tab says who answers.** At the top of the chat in Slack: the agent's name, and "Open in Paseo". An app that you
+  made before has it switched off, and Settings says what to switch on.
 - **Shown in the chat.** A message from Slack looks like one of yours, with a link to it, and a line says what was posted.
 - **Nothing is lost** while Paseo restarts or your computer sleeps. What you wrote in the last day is read when it is back.
   A button pressed in that time has to be pressed again.
@@ -55,6 +57,9 @@ already, it can move here with one press, and back, once your Follow-up can hand
 - It connects out to Slack. Nothing on your computer is opened to the internet, and nothing goes to any other service.
 - The two tokens are files that only your user can read, in Paseo's folder (`plugin-data/slack`). They are never shown
   again, logged or given to an agent. Messages that wait, and files for a day, are kept there too.
+- "Open in Paseo" goes through a small page of ours that opens the app. Your computer's and the agent's id are behind the `#` of
+  that link, so the page's server never gets them. Slack has the link and the agent's name. Nobody can open anything with it
+  whose Paseo isn't connected to your computer.
 - What you write goes to the agent you chose, and so to the provider it runs on, like anything you type in Paseo.
 - **Disconnect** in Settings deletes the tokens. The app itself you delete on Slack's page.
 

@@ -85,6 +85,8 @@ export type SlackApi = {
   replies(args: { channel: string; ts: string; oldest: string; pages?: number }, signal?: AbortSignal): Promise<SlackMessage[]>;
   openView(args: { trigger_id: string; view: Record<string, unknown> }, signal?: AbortSignal): Promise<void>;
   updateView(args: { view_id: string; view: Record<string, unknown>; hash?: string }, signal?: AbortSignal): Promise<void>;
+  /** The app's Home tab, as this one person sees it. Needs no permission. */
+  publishHome(args: { user_id: string; view: Record<string, unknown> }, signal?: AbortSignal): Promise<void>;
   permalink(args: { channel: string; message_ts: string }, signal?: AbortSignal): Promise<string | null>;
 };
 const PAGES = 50;
@@ -137,6 +139,7 @@ export function slackApi({ token, base = SLACK_API, fetch = globalThis.fetch, ti
     replies: ({ channel, ts, oldest, pages: most = PAGES }, signal) => pages("conversations.replies", { channel, ts, oldest }, most, signal),
     openView: async (args, signal) => { await call("views.open", args, signal); },
     updateView: async (args, signal) => { await call("views.update", args, signal); },
+    publishHome: async (args, signal) => { await call("views.publish", args, signal); },
     permalink: async (args, signal) => (await call<{ permalink?: string }>("chat.getPermalink", args, signal, undefined, true)).permalink ?? null,
     authTest: async signal => {
       let scopes: string[] | null = null;

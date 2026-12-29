@@ -47,7 +47,7 @@ export const shareView = z.object({
 export type ShareView = z.infer<typeof shareView>;
 export const setupView = z.object({
   connected: z.boolean(), state: z.enum(["off", "held", "connected", "backoff", "unauthorized"]), reason: z.string().nullable(), lastError: z.string().nullable(), others: z.boolean(),
-  team: z.string().nullable(), app: z.string().nullable(), dmUrl: z.string().nullable(), pages: z.object({ app: z.string(), appLevelTokens: z.string(), oauth: z.string(), install: z.string() }),
+  team: z.string().nullable(), app: z.string().nullable(), dmUrl: z.string().nullable(), pages: z.object({ app: z.string(), appLevelTokens: z.string(), oauth: z.string(), install: z.string(), appHome: z.string() }),
   name: z.string(), manifest: z.string(), createLink: z.string(),
   boxes: z.object({ app: box, bot: box, why: words.nullable() }),
   code: z.object({ state: z.enum(["open", "expired"]), code: z.string().nullable(), expiresAt: z.number(), left: z.number().nullable() }).nullable(),
@@ -58,6 +58,7 @@ export const setupView = z.object({
   offers: z.array(z.object({ plugin: z.string(), label: z.string(), chat: z.boolean(), menu: z.boolean() })),
   /** The menu needs one more permission that this app doesn't have yet. */
   menuNeeds: z.boolean(),
+  /** The app is from before the Home tab, and it is switched off there. */ homeOff: z.boolean(),
   waiting: z.object({ count: z.number(), oldest: z.number().nullable(), /** Set aside: whoever gets the messages is there and refuses them. */ refused: z.number(),
     /** Who the oldest waits for, and who refused the first, when that is whoever is in its thread and not the chosen one. */ who: z.string().nullable(), refuser: z.string().nullable() }),
   move: moveView,

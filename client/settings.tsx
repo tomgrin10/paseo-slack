@@ -179,6 +179,10 @@ function Connected(p: Page) {
     </View></SettingsSection>}
     {r?.owner && r.state === "connected" && <People {...p} />}
     {v.menuNeeds && <MenuNeeds {...p} />}
+    {v.homeOff && <SettingsSection title="Home tab in Slack"><Card kit={kit} testID="slack-home-off">
+      <Text style={kit.t.body}>Your app can show who answers, with a way to open it in Paseo. Switch on Home Tab on the app's page.</Text>
+      <View style={row}><Link kit={kit} title="Open the app's page" url={v.pages.appHome} testID="slack-home-link" /></View>
+    </Card></SettingsSection>}
 
     <View style={{ gap: 12, marginBottom: 20 }}>
       {v.person && !refused && !member && <><View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={picture ? "ChevronDown" : "ChevronRight"} title="Give it a picture" onPress={() => setPicture(!picture)} testID="slack-picture-fold" /></View>

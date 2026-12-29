@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-HtM5Hcn/SfFVIznLuHVUmKXN2dPX+tyGNN4OKPAiW7U='; script-src 'sha256-NL/DFG6X2uZ3gCqr8hXcMlvtiLcO0/dz1wvZUsL0KOI='; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>Open in Paseo</title>
+<style>:root{color-scheme:light dark;--bg:#fff;--fg:#1b1d1c;--dim:#5c625f;--ac:#0f6b46;--on:#fff}@media(prefers-color-scheme:dark){:root{--bg:#101211;--fg:#eef1ef;--dim:#a2aaa6;--ac:#2d9a69;--on:#06150e}}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,sans-serif}main{padding:24px;max-width:340px;text-align:center}.b{display:block;padding:14px 20px;border-radius:12px;background:var(--ac);color:var(--on);font-weight:600;text-decoration:none;margin:0 0 14px}p{color:var(--dim);margin:0}a{color:inherit}a:focus-visible{outline:3px solid var(--fg);outline-offset:3px}</style></head>
+<body><main><p>This link isn't complete.</p></main><script>
+// #h/<computer>/agent/<agent>, and nothing else. It stays in the browser: what is after # is never sent to a server.
+const main = document.querySelector("main"), to = location.hash.slice(1);
+const link = (href, words, name) => Object.assign(document.createElement("a"), { href, textContent: words, className: name });
+if (/^h\/[A-Za-z0-9_-]{1,80}\/agent\/[A-Za-z0-9_-]{1,80}$/.test(to)) {
+  const other = document.createElement("p");
+  other.append(link("https://app.paseo.sh/" + to, "Open in the browser instead", ""));
+  main.replaceChildren(link("paseo://" + to, "Open in the Paseo app", "b"), other);
+  location.href = "paseo://" + to;
+}
+addEventListener("hashchange", () => location.reload());
+</script></body></html>

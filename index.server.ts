@@ -34,24 +34,28 @@ export default function contribute(server: PluginServerContext) {
   server.handle(pictureRpc, ({ file }) => service.files.picture(file));
   server.handle(agentsRpc, async () => ({ agents: await service.listAgents() }));
 
+  // The app's Home tab names the agent. Paseo says nothing when one gets another name, so it is looked at after each turn.
+  const home = (id: string) => void service.agentChanged(id).catch(error => log(`the Home tab: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
   const tools = slackTools(service), chosen = agentTools(service);
   server.addHook("agent.open.before", async ({ request }, context) => {
     api = context.paseo;
     if (request.purpose === "history") return;
     const { tools: may, appendSystemPrompt: told } = request.capabilities, gets = await service.writer(request.agentId).catch(() => null);
+    if (gets) home(request.agentId);
     if (gets) await service.agentChat.opened(request.agentId, told).catch(error => log(`opening an agent: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
     return { ...request, tools: [...request.tools, ...may ? tools : [], ...may && gets ? chosen : []], ...(gets && told ? { appendSystemPrompt: [...request.appendSystemPrompt ?? [], RULES] } : {}) };
   });
   // Every agent's turns come by here. It asks Paseo nothing unless a message from Slack is with that agent.
   server.addHook("agent.turn.after", async ({ agent, turnId, outcome }, context) => {
     api = context.paseo;
+    home(agent.id);
     void service.agentChat.turnEnded(agent.id, turnId, outcome.kind).catch(error => log(`after a turn: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
   });
 
   // An agent that waits for an OK, or is gone: said in Slack, if a message from there is with it.
   const changed = (id: string) => void service.agentChat.changed(id).catch(error => log(`after a change: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
   server.addHook("agent.permission.before", async ({ agent }) => changed(agent.id));
-  server.addHook("agent.archive.after", async ({ agent }) => changed(agent.id));
+  server.addHook("agent.archive.after", async ({ agent }) => { changed(agent.id); home(agent.id); });
 
   return async () => {
     // First stop, so a start that waits for the worker before this one gives up.
