@@ -20,7 +20,7 @@ import { relayApi, throughRelay } from "./relay/api.ts";
 import { Share } from "./relay/share.ts";
 import { CLOUDFLARE_TOKEN, CloudflareError, relayOpener, TOKEN_LINK } from "./relay/cloudflare-api.ts";
 import { menu, MENU_MS } from "./menu.ts";
-import { readEnvelope, readHistory } from "./events.ts";
+import { readEnvelope, readHistory, type Known } from "./events.ts";
 import { addressOf, homeOf, SlackError } from "./slack-api.ts";
 import type { PluginCallResult } from "./call-plugin/index.ts";
 import type { PostedRow } from "../shared/chat.ts";
@@ -107,6 +107,7 @@ export class SlackService {
     this.link = new RelayLink({
       directory: this.directory, name: o.computer ?? hostname().split(".")[0]!, open: o.open, now: o.now, backoff: o.backoff, log: o.log,
       onEnvelope: (e, { late }) => this.fromRelay(e, late), onJoined: () => { void this.during(this.joined()).catch(error => o.log?.(`after joining: ${String((error as Error)?.message ?? error).slice(0, 200)}`)); },
+      onLive: e => this.menuFromRelay(e),
       onReady: () => { void this.during(this.tellNewer()).catch(error => o.log?.(`a newer relay wasn't said: ${(error as Error)?.name}`)); },
     });
     this.share = new Share({ directory: this.directory, base: o.cloudflare, open: o.open, now: o.now, at: o.at });
@@ -235,6 +236,12 @@ export class SlackService {
     const read = readEnvelope(e, known, true);
     if (read.is === "delivery") await this.inbox.take(throughRelay(read.delivery, late));
   }
+  /** The same, for the message menu. */
+  private async menuFromRelay(e: Envelope): Promise<Record<string, unknown> | void> {
+    const known = await this.lock.held() ? await this.line.known() : null, read = known && readEnvelope(e, known, true);
+    if (read?.is !== "menu") throw new Error("no menu");
+    return this.fromMenu(known!, read);
+  }
   private async joined(): Promise<void> {
     await this.sync();
     if (this.link.status().owner) await this.share.done();
@@ -310,12 +317,8 @@ export class SlackService {
     return { state: s.state, host: new URL(t.url).host, owner: s.owner, code: s.code, account: s.account, accountUrl: s.account && accountUrl(t.home, t.team, s.account), thrownAway: s.thrownAway, why: s.lastWhy, lastError: s.lastError, team: this.asking.team };
   }
 
-  private async envelope(e: Envelope): Promise<Record<string, unknown> | void> {
-    const known = await this.line.known();
-    if (!known) throw new Error("not set up");
-    const read = readEnvelope(e, known);
-    if (read.is === "delivery") return this.inbox.take(read.delivery);
-    if (read.is === "menu") return menu({
+  private fromMenu(known: Known, read: { user: string | null; payload: Record<string, unknown> }): Promise<Record<string, unknown> | undefined> {
+    return menu({
       mine: async user => !!user && !!known.people.get(user), chosen: async () => !!(await this.line.person())?.menu, api: fn => this.line.withApi(fn), log: this.o.log,
       ask: async (user, payload) => {
         const p = (await this.line.people()).find(p => p.user === user), offer = p?.menu ? (await this.readOffers())[p.menu.plugin] : null;
@@ -325,6 +328,13 @@ export class SlackService {
         return answer?.success ? answer.data : null;
       },
     }, read.user, read.payload);
+  }
+  private async envelope(e: Envelope): Promise<Record<string, unknown> | void> {
+    const known = await this.line.known();
+    if (!known) throw new Error("not set up");
+    const read = readEnvelope(e, known);
+    if (read.is === "delivery") return this.inbox.take(read.delivery);
+    if (read.is === "menu") return this.fromMenu(known, read);
     if (read.is !== "stranger") return;
     if (read.code && read.user) {
       const only = Object.entries(await this.readOffers()).filter(([, f]) => f.chat);
@@ -459,6 +469,7 @@ export class SlackService {
       const done = await this.line.withApi<{ permalink: string | null }>(async api => {
         if (input.do === "open") { await api.openView({ trigger_id: input.trigger, view: input.view }); return { permalink: null }; }
         if (input.do === "update") { await api.updateView({ view_id: input.id, view: input.view, ...(input.hash ? { hash: input.hash } : {}) }); return { permalink: null }; }
+        const { relay, home } = await this.line.info(); if (relay) return { permalink: addressOf(home, input.channel, input.ts, null) };
         return { permalink: await api.permalink({ channel: input.channel, message_ts: input.ts }) };
       });
       return done ? { ok: true, permalink: done.permalink } : { ok: false, refused: { code: "off", words: "Slack isn't connected.", retry: false } };
@@ -494,7 +505,7 @@ export class SlackService {
     // Couldn't be asked: nothing is said about whether it is there.
     const chat = c?.kind === "agent" ? { plugin: null, agent: c.agent, label: a?.title ?? c.label, there: a === undefined || !!a && !a.archived, free: !!a?.free } : c && { ...there(c)!, agent: null, free: false };
     const name = i.name ?? (on ? "" : await (this.suggested ??= this.o.suggestName?.() ?? Promise.resolve(null)) ?? "");
-    const list = Object.entries(offers).filter(([id]) => !running || running.has(id)).map(([plugin, f]) => ({ plugin, label: f.label, chat: !!f.chat, menu: !!f.menu && !i.relay })).filter(f => !i.relay || f.chat);
+    const list = Object.entries(offers).filter(([id]) => !running || running.has(id)).map(([plugin, f]) => ({ plugin, label: f.label, chat: !!f.chat, menu: !!f.menu }));
     const wantsMenu = !!p?.menu || list.some(f => f.menu), appRefused = on && !i.relay && t.state === "unauthorized";
     const pages = appPages(b.appId ?? i.app), sh = await this.share.view();
     return {
@@ -505,7 +516,7 @@ export class SlackService {
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
         why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
       code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, menu: there(p?.menu ?? null), offers: list,
-      relay, share: { state: sh.state, tokenLink: TOKEN_LINK, host: sh.host, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], createLink: sh.address && createLink(name, false, sh.address), manifest: sh.address && manifestText(name, false, sh.address), update: await this.share.newer(this.asking.version) }, menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
+      relay, share: { state: sh.state, tokenLink: TOKEN_LINK, host: sh.host, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], createLink: sh.address && createLink(name, true, sh.address), manifest: sh.address && manifestText(name, true, sh.address), update: await this.share.newer(this.asking.version) }, menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
     };
   }
   /** Who it waits for, when that is whoever is in its thread and not the chosen one. */
@@ -585,7 +596,6 @@ export class SlackService {
       }
       case "let-go": return this.inbox.letGo();
       case "menu":
-        if ((await this.line.info()).relay) throw new Error("The message menu doesn't work with a team's app yet.");
         return this.line.choose(await person(), { menu: await this.offered(a.plugin, "menu") });
       case "move": return this.move.begin();
       case "move-back": return this.move.back();

@@ -145,7 +145,7 @@ export function slackTools(service: SlackService) {
           case "share": {
             const v = await service.setup();
             if (!i.tokenFile) return no(`Ask the user to open ${v.share.tokenLink} , create the token and attach it as a secret, or to paste it in ${WHERE}.`);
-            if (!i.confirm) return ask("This puts a small program, the relay, on the user's Cloudflare account. It will hold one Slack app for the whole team, and whoever runs it can read what people write to that app.");
+            if (!i.confirm) return ask("This puts a small program, the relay, on the user's Cloudflare account. It will hold one Slack app for the whole team, and whoever runs it can read what people write to that app, and the messages they use its menu on.");
             await service.shareFile(i.tokenFile, i.account);
             const { share } = await service.setup(); return share.trouble ? no(sharing(share)!) : done();
           }

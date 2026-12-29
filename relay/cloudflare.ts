@@ -67,7 +67,7 @@ export class RelayObject {
       if (!body) return new Response(null, { status: 413 });
       const a = await this.relay.intake(word, { timestamp: r.headers.get("x-slack-request-timestamp"), signature: r.headers.get("x-slack-signature") }, body);
       await this.setting;
-      return new Response(a.body, { status: a.status, headers: { "content-type": "text/plain" } });
+      return new Response(a.body, { status: a.status, headers: { "content-type": a.json ? "application/json" : "text/plain" } });
     }
     const { 0: theirs, 1: ours } = new WebSocketPair();
     this.state.acceptWebSocket(ours);

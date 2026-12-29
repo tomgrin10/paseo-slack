@@ -13,13 +13,13 @@ export const OWNER = { user: "U0OWNER001", dm: "D0OWNERDM1" }, DANA = { user: "U
 /** A relay, a stand-in for Slack on both its sides, and computers on lines in memory. */
 export async function team() {
   const clock = { now: 1_800_000_000_000 }, store = new MemoryStore(), key = (await makeKeys()).sign, ownerKeys = await makeKeys(), ownerId = await deviceId(publicKeys(ownerKeys)), wakes: number[] = [], logs: string[] = [], sent: string[] = [], got: FromRelay[] = [];
-  const slack = { posts: [] as { channel: string; text: string; ts: string; thread_ts?: string; blocks?: unknown }[], updates: [] as { channel: string; ts: string; text: string }[], files: new Map<string, Uint8Array>(), fail: null as Error | null };
-  let count = 0;
+  const slack = { posts: [] as { channel: string; text: string; ts: string; thread_ts?: string; blocks?: unknown }[], updates: [] as { channel: string; ts: string; text: string }[], files: new Map<string, Uint8Array>(), fail: null as Error | null, views: [] as { op: string; to: string; view: any }[] };
+  let count = 0, triggers = 0;
   const make = () => new Relay({
     store, key, address: ADDRESS, door: DOOR, now: () => clock.now, log: l => logs.push(l), owner: ownerId, wake: at => { wakes.push(at); },
     slack: bot => ({
       post: async a => { if (slack.fail) throw slack.fail; const ts = `${Math.floor(clock.now / 1000)}.${String(++count).padStart(6, "0")}`; slack.posts.push({ ...a, ts }); return { ts }; },
-      update: async a => { slack.updates.push(a); }, file: async function* (url) { yield slack.files.get(url)!; },
+      update: async a => { slack.updates.push(a); }, open: async a => { slack.views.push({ op: "open", to: a.trigger_id, view: a.view }); }, view: async a => { slack.views.push({ op: "update", to: a.view_id, view: a.view }); }, file: async function* (url) { yield slack.files.get(url)!; },
     }),
   });
   const t = {
@@ -41,10 +41,10 @@ export async function team() {
       });
       return { addEventListener: (type: string, f: (e: { data?: unknown }) => void) => { (on[type] ??= []).push(f); }, close, send: (d: string) => { sent.push(d); if (d === PING) { if (!me?.deaf) say("message", { data: PONG }); return; } void c?.receive(JSON.parse(d)); } };
     },
-    async computer(name: string, onEnvelope: LinkOptions["onEnvelope"] = async () => undefined, folder?: string, pingMs?: number) {
+    async computer(name: string, onEnvelope: LinkOptions["onEnvelope"] = async () => undefined, folder?: string, pingMs?: number, onLive?: LinkOptions["onLive"]) {
       const directory = folder ?? await mkdtemp(join(tmpdir(), "slack-relay-"));
       if (!folder) t.folders.push(directory);
-      const link = new RelayLink({ directory, name, onEnvelope, open: t.open, now: () => clock.now, backoff: { min: 5, max: 20 }, answerMs: 3_000, ...(pingMs ? { pingMs } : {}), log: l => logs.push(l) });
+      const link = new RelayLink({ directory, name, onEnvelope, onLive, open: t.open, now: () => clock.now, backoff: { min: 5, max: 20 }, answerMs: 3_000, ...(pingMs ? { pingMs } : {}), log: l => logs.push(l) });
       t.links.push(link);
       return Object.assign(link, { directory });
     },
@@ -61,8 +61,10 @@ export async function team() {
     ts: (() => { let n = 0; return () => `${Math.floor(clock.now / 1000)}.${String(++n).padStart(6, "0")}`; })(),
     message: (words: string, who = DANA, o: Parameters<typeof dmEvent>[1] = {}) => JSON.stringify(dmEvent(words, { user: who.user, channel: who.dm, ts: t.ts(), ...o })),
     press: (value: string, ts: string, blocks: unknown, who = DANA) => { const p = pressPayload(value, { user: who.user, channel: who.dm, ts }); return `payload=${encodeURIComponent(JSON.stringify({ ...p, message: { ts, blocks }, actions: [{ ...p.actions[0], action_ts: t.ts() }] }))}`; },
-    async join(who = DANA, onEnvelope?: LinkOptions["onEnvelope"]) {
-      const owner = t.links[0] ?? await t.owner(), l = await t.computer("Dana's laptop", onEnvelope);
+    /** The message menu, or a pop-up of it: `view` as Slack sends it back. */
+    menu: (type: string, more: Record<string, unknown> = {}, who = DANA) => `payload=${encodeURIComponent(JSON.stringify({ type, api_app_id: FAKE_APP, user: { id: who.user, team_id: FAKE_TEAM.id }, team: { id: FAKE_TEAM.id }, trigger_id: `trigger.${++triggers}`, ...(type === "message_action" ? { callback_id: "send_to_paseo", action_ts: "1800000000.1", channel: { id: "C0ACME0001" }, message: { ts: "1800000000.000100", text: "The deploy fails since noon" } } : {}), ...more }))}`,
+    async join(who = DANA, onEnvelope?: LinkOptions["onEnvelope"], onLive?: LinkOptions["onLive"]) {
+      const owner = t.links[0] ?? await t.owner(), l = await t.computer("Dana's laptop", onEnvelope, undefined, undefined, onLive);
       await l.join(writeLine(t.line));
       await until("a code", () => l.status().state === "joining");
       await t.post(t.message(l.status().code!, who));

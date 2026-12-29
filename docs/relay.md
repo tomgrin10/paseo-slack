@@ -44,8 +44,22 @@ copy are the ones it sent. The relay can post as the app, so it could put a harm
 
 ## From a Paseo to Slack
 
-A joined computer can ask for six things: its messages, a file of one of its messages, post, change what it posted, "I have
-it", and "I leave". It never names a channel or a person: the relay takes both from its list. Each post has a key, so asking twice posts once.
+A joined computer can ask for its messages, a file of one of its messages, post, change what it posted, open and change a
+pop-up, "I have it", and "I leave". It never names a channel or a person: the relay takes both from its list. Each post has a key, so asking twice posts once.
+
+## The message menu
+
+Slack waits three seconds for an answer here, so nothing of it is kept. The relay seals Slack's request for the person's
+computer, asks it at once and gives its answer back to Slack as it is. The computer does the same checks as for a message, and three more:
+
+- a menu request only comes this way, and a message or a button under one never does
+- Slack signed it in the last five minutes
+- **a pop-up is one this computer sent**: title, buttons, words, and the unseen `callback_id` and `private_metadata`. The
+  relay can open pop-ups as the app, so it could show other words over the same Send button
+
+A computer opens a pop-up only with a trigger the relay just brought it, and changes only one its own person has open. Is the
+computer away, the relay opens a small pop-up that says so, and a pop-up that was sent off stays open with what was typed.
+Without an answer Slack says itself that it didn't work. Whoever runs the relay can read the messages the menu is used on.
 
 ## The connection
 
@@ -79,7 +93,7 @@ An app is either one's own (two keys, Socket Mode) or a team's (`relay.json`). `
 through `server/relay/api.ts`, for Slack's Web API. Everything behind it, the inbox, threads, agents and other plugins, is the
 same. What differs:
 
-- nothing is read back from the history, and the message menu isn't there yet
+- nothing is read back from the history
 - a relay's app has nothing to do with `LineOwner`: that is about two plugins on one Socket Mode app
 - pictures and voice clips are marked `unchecked`, and an agent is told so in the message
 - text on its way out loses the signing secret and any line for a team, as it loses the keys of an own app
@@ -129,7 +143,7 @@ script, and a test fails while it is old. `tests/cloudflare.test.ts` runs them i
 
 ## What a relay that was taken over can still do
 
-- read what is written to the app, and the answers
+- read what is written to the app, the answers, and the messages the menu is used on
 - hold messages back, or bring them up to a day late and in another order. A late one is marked
 - write to people **as the app**. If it asks a made-up question and the person answers "yes" in words, that "yes" is real
   and signed. So words from Slack never approve a command; that is done in Paseo
@@ -142,4 +156,5 @@ Slack's "Delayed Events" (every hour, for a day; a switch on the app's page, not
 
 ## Not in this draft
 
-The message menu and its pop-ups. Later: moving to another address, two computers for one person. Not tried yet: a real Cloudflare account, and Slack's real servers reaching it.
+Later: moving to another address, two computers for one person. Not tried yet: a real Cloudflare account, and Slack's real
+servers: whether they send questions and pop-ups back just as `shown` in `server/relay/check.ts` compares them.

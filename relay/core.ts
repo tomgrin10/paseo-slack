@@ -1,4 +1,5 @@
-import { aboutItem, deviceId, PARTS_AT_ONCE, PARTS_MORE, proof, PROTOCOL, publicKeys, random, sameText, seal, sha256, sign, text, toBase64, verify, type Ask, type Bytes, type FromPaseo, type FromRelay, type Jwk, type PublicKeys, type Refused, type Request, type Sealed } from "../shared/relay/protocol.ts";
+import { aboutItem, aboutLive, deviceId, PARTS_AT_ONCE, PARTS_MORE, proof, PROTOCOL, publicKeys, random, sameText, seal, sha256, sign, text, toBase64, verify, type Ask, type Bytes, type FromPaseo, type FromRelay, type Jwk, type PublicKeys, type Refused, type Request, type Sealed } from "../shared/relay/protocol.ts";
+import { notSent, popup } from "../shared/relay/popup.ts";
 
 /**
  * The relay (docs/relay.md): it holds the Slack app's bot token, knows who is who, keeps a message until it arrived, and
@@ -17,6 +18,8 @@ export interface Store {
 export type Slack = {
   post(a: { channel: string; text: string; mrkdwn?: false; thread_ts?: string; blocks?: Record<string, unknown>[] }): Promise<{ ts: string }>;
   update(a: { channel: string; ts: string; text: string; blocks?: Record<string, unknown>[] }): Promise<void>;
+  open(a: { trigger_id: string; view: Record<string, unknown> }): Promise<void>;
+  view(a: { view_id: string; view: Record<string, unknown>; hash?: string }): Promise<void>;
   /** The bytes of a file, from Slack's file host only. */
   file(url: string): AsyncIterable<Uint8Array>;
 };
@@ -48,11 +51,16 @@ type Known = { url: string; at: number };
 
 export const DAY = 24 * 60 * 60_000, HOUR = 60 * 60_000, JOIN_MS = 10 * 60_000, TELL_MS = 60_000;
 export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_WAITING_BYTES = 16 * 1024 * 1024, MAX_JOINING = 50, MAX_HELLOS = 100, MAX_SEEN = 5, HELLO_MS = 10_000, MAX_FILES = 50;
+/** Slack waits three seconds, and a trigger lives as long. */
+export const LIVE_MS = 2_600, TRIGGER_MS = 10_000, MAX_LIVE = 50;
+const MAX_VIEW = 250_000;
 const PART = 256 * 1024, MAX_FILE = 50 * 1024 * 1024, ROOM_MS = 30_000;
 export const LINES = {
   waiting: "Your computer isn't connected right now. I'll pass this on when it is back.",
   expired: "Your computer wasn't connected for a day, so this wasn't passed on. Send it again when it is.",
   full: "Too many messages are waiting for your computer, so this wasn't passed on.",
+  away: "Your computer isn't connected right now, so nothing was sent. Try again when it is.",
+  stranger: "This app doesn't know you yet. Ask whoever runs it for the line to join, and paste it in Paseo, Settings, Slack.",
 } as const;
 
 const num = (n: number) => String(n).padStart(12, "0");
@@ -79,12 +87,26 @@ export function routeOf(body: string, hash: string): Route | null {
   return { user: p.user.id, dm: typeof p.channel?.id === "string" ? p.channel.id : null, ts: String(p.container.message_ts), thread: typeof p.container.thread_ts === "string" ? p.container.thread_ts : null, id: `b:${hash}`, half: null, files: [] };
 }
 
+/** The message menu and its pop-ups, or null. A button under a message is no such thing: that one waits like a message. */
+const LIVE = new Set(["message_action", "view_submission", "view_closed", "block_suggestion"]);
+export function liveOf(body: string): Raw | null {
+  if (!body.startsWith("payload=")) return null;
+  const p = JSON.parse(new URLSearchParams(body).get("payload") ?? "null") as Raw | null;
+  return p && typeof p.user?.id === "string" && (LIVE.has(p.type) || p.type === "block_actions" && p.container?.type === "view") ? p : null;
+}
+type Said = { status: number; body: string; /** What `body` is. */ json?: true };
+const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const VIEW = /^V[A-Z0-9]{4,30}$/;
+
 export class Relay {
   private readonly o: RelayOptions;
   private readonly now: () => number;
   private readonly live = new Map<string, Connection>();
   private readonly greeting = new Set<Connection>();
   private readonly posting = new Map<string, Promise<unknown>>();
+  /** What Slack waits for now, and the triggers that just came: both are over in seconds. */
+  private readonly questions = new Map<string, { device: string; done: (ack: Record<string, unknown> | null | undefined) => void }>();
+  private readonly triggers = new Map<string, { device: string; until: number }>();
   private queue: Promise<unknown> = Promise.resolve();
   readonly key: string;
   constructor(o: RelayOptions) {
@@ -100,18 +122,21 @@ export class Relay {
   private async slack(): Promise<Slack> { const bot = await this.o.store.get<string>("bot"); if (!bot) throw new No("no_app_yet"); return this.o.slack(bot); }
 
   /** A POST from Slack. 200 only once it is saved; anything that isn't for a computer here is 200 too, so Slack stops. */
-  async intake(path: string, headers: { timestamp: string | null; signature: string | null }, body: Bytes): Promise<{ status: number; body: string }> {
+  async intake(path: string, headers: { timestamp: string | null; signature: string | null }, body: Bytes): Promise<Said> {
     if (!sameText(path, this.o.address)) return { status: 404, body: "" };
     if (body.length > MAX_BODY) return { status: 413, body: "" };
     if (!headers.timestamp || !headers.signature || headers.timestamp.length > 20 || headers.signature.length > 100) return { status: 400, body: "" };
-    let words: string, route: Route | null;
+    let words: string, route: Route | null, menu: Raw | null;
     try {
       words = text(body);
       if (words.startsWith("{")) { const p = JSON.parse(words) as Raw; if (p.type === "url_verification" && typeof p.challenge === "string") return { status: 200, body: p.challenge.slice(0, 200) }; }
-      route = routeOf(words, await sha256(body));
+      menu = liveOf(words);
+      route = menu ? null : routeOf(words, await sha256(body));
     } catch { return { status: 400, body: "" }; }
+    const request: Request = { body: toBase64(body), timestamp: headers.timestamp, signature: headers.signature };
+    if (menu) try { return await this.pass(menu, request); } catch (error) { this.say(`the menu wasn't passed on: ${(error as Error).name}`); return { status: 500, body: "" }; }
     if (!route) return { status: 200, body: "" };
-    const r = route, request: Request = { body: toBase64(body), timestamp: headers.timestamp, signature: headers.signature };
+    const r = route;
     try {
       const said = await this.one(() => this.save(r, request));
       if (said === "full" && r.dm) void this.post(r.dm, r.thread ?? r.ts, LINES.full);
@@ -148,6 +173,31 @@ export class Relay {
     return "saved";
   }
 
+  /** To the person's computer at once, and its answer back to Slack. Nothing of it is kept. */
+  private async pass(p: Raw, request: Request): Promise<Said> {
+    const id = await this.o.store.get<string>(`person:${p.user.id}`), d = id ? await this.device(id) : undefined, c = d && this.live.get(d.id);
+    const say = async (title: string, words: string): Promise<Said> => {
+      if (p.type === "message_action" && typeof p.trigger_id === "string") await (await this.slack()).open({ trigger_id: p.trigger_id, view: popup(title, words) });
+      const ack = p.type === "view_submission" ? notSent(p, words) : null;
+      return ack ? { status: 200, body: JSON.stringify(ack), json: true } : { status: p.type === "view_submission" ? 500 : 200, body: "" };
+    };
+    if (!d) return say("Not joined yet", LINES.stranger);
+    if (!c || this.questions.size >= MAX_LIVE) return say("Not connected", LINES.away);
+    const now = this.now(), n = random(8), view: unknown = p.view?.id;
+    for (const [t, x] of this.triggers) if (x.until < now) this.triggers.delete(t);
+    if (typeof p.trigger_id === "string") this.triggers.set(p.trigger_id, { device: d.id, until: now + TRIGGER_MS });
+    if (typeof view === "string" && VIEW.test(view) && p.type !== "view_closed") { await this.one(() => this.o.store.write({ [`view:${d.id}:${view}`]: { at: now } })); this.soon(DAY); }
+    const sealed = await seal(d.keys.box, aboutLive(d.id, n), JSON.stringify(request));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ack = await new Promise<Record<string, unknown> | null | undefined>(done => { timer = setTimeout(() => done(null), LIVE_MS); this.questions.set(n, { device: d.id, done }); c.send({ t: "live", id: n, sealed }); }).finally(() => { clearTimeout(timer); this.questions.delete(n); });
+    // Null: no answer. Then Slack says itself that it didn't work.
+    return ack === null ? { status: 500, body: "" } : ack ? { status: 200, body: JSON.stringify(ack), json: true } : { status: 200, body: "" };
+  }
+  private said(device: string, m: Extract<FromPaseo, { t: "said" }>): void {
+    const q = this.questions.get(m.id);
+    if (q?.device === device) q.done(m.failed || m.ack !== undefined && (!object(m.ack) || JSON.stringify(m.ack).length > MAX_VIEW) ? null : m.ack);
+  }
+
   private async post(dm: string, thread: string | null, words: string): Promise<void> {
     try { await (await this.slack()).post({ channel: dm, text: words, ...(thread ? { thread_ts: thread } : {}) }); } catch (error) { this.say(`a line wasn't posted: ${(error as Error).name}`); }
   }
@@ -171,6 +221,7 @@ export class Relay {
       await old<Known>("file:", f => f.at + 2 * DAY);
       await old<{ at: number }>("posted:", p => p.at + 30 * DAY);
       await old<{ at: number }>("key:", p => p.at + 3 * DAY);
+      await old<{ at: number }>("view:", p => p.at + DAY);
       for (const j of (await this.o.store.list<Joining>("joining:")).values()) {
         const over = j.claimed ? j.until + DAY : j.until;
         if (now < over) { at(over); continue; }
@@ -187,7 +238,7 @@ export class Relay {
   /** `was`: the computer that proved itself on this connection before the program slept. */
   connect(wire: Wire, was?: string): { receive(m: unknown): Promise<void>; closed(): void } {
     const c = new Connection(wire, {
-      hello: (c, m) => this.hello(c, m), have: (id, n) => this.have(id, n), ask: (c, id, ask) => this.ask(c, id, ask),
+      hello: (c, m) => this.hello(c, m), have: (id, n) => this.have(id, n), ask: (c, id, ask) => this.ask(c, id, ask), said: (id, m) => this.said(id, m),
       sealed: (id, n) => this.o.store.get<Sealed>(`body:${id}:${num(n)}`), greeted: c => { this.greeting.delete(c); },
       closed: c => { this.greeting.delete(c); if (c.device && this.live.get(c.device) === c) this.live.delete(c.device); },
     });
@@ -281,6 +332,16 @@ export class Relay {
         if (typeof a.ts !== "string" || !TS.test(a.ts) || !await store.get(`posted:${me}:${a.ts}`)) throw new No("not_ours");
         await (await this.slack()).update({ channel: d.dm, ts: a.ts, text: String(a.text), ...(a.blocks ? { blocks: a.blocks } : {}) });
         return { ts: a.ts, dm: d.dm };
+      case "open":
+        if (this.triggers.get(String(a.trigger))?.device !== me || this.triggers.get(a.trigger)!.until < this.now()) throw new No("expired_trigger_id");
+        if (!object(a.view) || JSON.stringify(a.view).length > MAX_VIEW) throw new No("invalid_arguments");
+        await (await this.slack()).open({ trigger_id: a.trigger, view: a.view });
+        return {};
+      case "view":
+        if (typeof a.id !== "string" || !VIEW.test(a.id) || !await store.get(`view:${me}:${a.id}`)) throw new No("not_ours");
+        if (!object(a.view) || JSON.stringify(a.view).length > MAX_VIEW || a.hash !== undefined && (typeof a.hash !== "string" || a.hash.length > 200)) throw new No("invalid_arguments");
+        await (await this.slack()).view({ view_id: a.id, view: a.view, ...(a.hash ? { hash: a.hash } : {}) });
+        return {};
       case "file": {
         const f = await store.get<Known>(`file:${me}:${String(a.file)}`);
         if (!f || !fileHost(f.url)) throw new No("file_not_found");
@@ -329,7 +390,7 @@ export class Relay {
   }
   /** All that is kept of one computer. */
   private async traces(id: string): Promise<string[]> {
-    const lists = await Promise.all(["item", "body", "file", "posted", "key"].map(k => this.o.store.list(`${k}:${id}:`)));
+    const lists = await Promise.all(["item", "body", "file", "posted", "key", "view"].map(k => this.o.store.list(`${k}:${id}:`)));
     return [`device:${id}`, `joining:${id}`, `count:${id}`, ...lists.flatMap(l => [...l.keys()])];
   }
 }
@@ -340,7 +401,7 @@ export function fileHost(url: string): boolean { try { const u = new URL(url); r
 const plainName = (n: unknown): string => String(n ?? "").replace(/[\p{C}<>&*_~`@]/gu, "").replace(/\s+/g, " ").trim().slice(0, 60) || "A computer";
 
 type Handlers = {
-  hello(c: Connection, m: Extract<FromPaseo, { t: "hello" }>): Promise<void>; have(device: string, n: number): Promise<void>; ask(c: Connection, id: number, a: Ask): Promise<void>;
+  hello(c: Connection, m: Extract<FromPaseo, { t: "hello" }>): Promise<void>; have(device: string, n: number): Promise<void>; ask(c: Connection, id: number, a: Ask): Promise<void>; said(device: string, m: Extract<FromPaseo, { t: "said" }>): void;
   sealed(device: string, n: number): Promise<Sealed | undefined>; greeted(c: Connection): void; closed(c: Connection): void;
 };
 class Connection {
@@ -393,6 +454,7 @@ class Connection {
     if (f.t === "hello") { if (this.asked) return this.bye("refused"); this.asked = true; return this.h.hello(this, f).catch(() => this.bye("refused")); }
     if (!this.isReady || !this.device) return this.bye("refused");
     if (f.t === "have" && Number.isSafeInteger(f.n)) return this.h.have(this.device, f.n);
+    if (f.t === "said") return this.h.said(this.device, f);
     if (f.t === "more") { const r = this.rooms.get(f.id); if (r) { r.left = Math.min(r.left + PARTS_MORE, PARTS_AT_ONCE); r.more?.(); } return; }
     if (f.t === "ask" && Number.isSafeInteger(f.id) && f.ask && typeof f.ask === "object") return this.h.ask(this, f.id, f.ask).finally(() => { this.rooms.delete(f.id); });
   }

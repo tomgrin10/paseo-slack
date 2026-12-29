@@ -124,3 +124,14 @@ test("on Cloudflare: it wakes itself to say that a message waits, and a day late
   const body = c.message("anybody there?"), { ts } = JSON.parse(body).event as { ts: string }, said = () => c.slack.posts().filter(p => p.thread_ts === ts).map(p => p.text);
   await c.post(body); await until("over", () => said().length >= 2); assert.deepEqual(said(), [LINES.waiting, LINES.expired]);
 });
+test("on Cloudflare: the message menu, answered while Slack waits", async t => {
+  const c = await rig(t), { l } = await c.team(); await l.stop();
+  const view = { type: "modal", callback_id: "ask", title: { type: "plain_text", text: "Send" }, blocks: [{ type: "input", block_id: "w", element: { type: "plain_text_input", action_id: "t" } }] };
+  const m = new RelayLink({ directory: (l as any).o.directory, name: "Dana's laptop", onEnvelope: async () => undefined, backoff: { min: 50, max: 200 }, onLive: async e => { if (e.payload!.type === "message_action") { await m.openView(String(e.payload!.trigger_id), view); return; } return { response_action: "clear" }; } });
+  t.after(() => m.stop()); await m.start(); await until("connected", () => m.status().state === "connected");
+  const menu = (type: string, more: object) => `payload=${encodeURIComponent(JSON.stringify({ type, api_app_id: FAKE_APP, user: { id: DANA.user, team_id: FAKE_TEAM.id }, team: { id: FAKE_TEAM.id }, trigger_id: `t.${type}`, ...more }))}`;
+  const a = await c.post(menu("message_action", { message: { text: "hi" } })); assert.deepEqual([a.status, await a.text()], [200, ""]);
+  assert.deepEqual(c.slack.said.filter(s => s.path === "/api/views.open").map(s => [s.body.trigger_id, s.token]), [["t.message_action", BOT]]);
+  const b = await c.post(menu("view_submission", { view: { id: "V0ACME0001", ...view } })); assert.deepEqual([b.status, b.headers.get("content-type"), await b.json()], [200, "application/json", { response_action: "clear" }]);
+  await m.updateView("V0ACME0001", view); assert.equal(c.slack.said.at(-1)!.path, "/api/views.update");
+});

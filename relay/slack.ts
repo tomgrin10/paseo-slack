@@ -24,6 +24,8 @@ export function slackWith(bot: string): Slack {
     // No preview of a link: Slack would fetch it.
     post: async a => { const { ts } = await call("chat.postMessage", { ...a, unfurl_links: false, unfurl_media: false }); if (typeof ts !== "string") throw new SlackRefused(200, "no_ts"); return { ts }; },
     update: async a => { await call("chat.update", a); },
+    open: async a => { await call("views.open", a); },
+    view: async a => { await call("views.update", a); },
     file: async function* (url) {
       if (!fileHost(url)) throw new SlackRefused(200, "file_not_found");
       const r = await fetch(url, { headers, redirect: "manual" });

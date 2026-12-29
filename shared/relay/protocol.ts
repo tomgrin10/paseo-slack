@@ -83,6 +83,7 @@ export async function unseal(box: Jwk, about: string, s: Sealed): Promise<string
   return text(new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: fromBase64(s.iv), additionalData: utf8(about) }, key, fromBase64(s.data))));
 }
 export const aboutItem = (device: string, n: number): string => `${device}:${n}`;
+export const aboutLive = (device: string, id: string): string => `${device}:live:${id}`;
 
 /** What Slack sent, as it came: the body in base64, because the signature is over its bytes. */
 export type Request = { body: string; timestamp: string; signature: string };
@@ -91,6 +92,8 @@ export type Ask =
   | { do: "post"; key: string; text: string; mrkdwn?: false; thread?: string; blocks?: Record<string, unknown>[] }
   | { do: "update"; ts: string; text: string; blocks?: Record<string, unknown>[] }
   | { do: "file"; file: string }
+  /** A pop-up, with the trigger that just came to this computer, and a change of one that this person has open. */
+  | { do: "open"; trigger: string; view: Record<string, unknown> } | { do: "view"; id: string; view: Record<string, unknown>; hash?: string }
   /** While joining: the account that sent the code, after the person said it is theirs. */
   | { do: "claim"; user: string }
   /** This computer isn't one of the team's any more. */
@@ -102,6 +105,8 @@ export type Refused = { code: string; status: number; retryAfterS: number | null
 export type FromPaseo =
   | { t: "hello"; v: number; nonce: string; proof: string; device: string; join?: { door: string; keys: PublicKeys; name: string; half: string } }
   | { t: "have"; n: number }
+  /** The answer to a live question, for Slack as it is. `failed`: there is none. */
+  | { t: "said"; id: string; ack?: Record<string, unknown>; failed?: true }
   /** Room for more parts of a file. */
   | { t: "more"; id: number }
   | { t: "ask"; id: number; ask: Ask };
@@ -110,6 +115,8 @@ export type FromRelay =
   | { t: "ready"; proof: string; state: "joined" | "waiting"; owner: boolean }
   | Item
   | { t: "joined" }
+  /** The message menu and its pop-ups: Slack waits for the answer, so it is asked once and kept nowhere. */
+  | { t: "live"; id: string; sealed: Sealed }
   | { t: "part"; id: number; data: string }
   | { t: "answer"; id: number; value: unknown } | { t: "answer"; id: number; refused: Refused }
   | { t: "bye"; why: "replaced" | "removed" | "refused" | "old" | "busy" };

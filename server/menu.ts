@@ -1,4 +1,5 @@
 import type { SlackApi } from "./slack-api.ts";
+import { notSent, popup } from "../shared/relay/popup.ts";
 
 /**
  * The message menu and its pop-ups. Slack wants an answer in 3 s and a pop-up can be opened only within 3 s of the press,
@@ -16,13 +17,12 @@ export type MenuOptions = {
   api: <T>(fn: (api: SlackApi) => Promise<T>) => Promise<T | null>;
   log?: (line: string) => void;
 };
-const words = (title: string, text: string) => ({ type: "modal", title: { type: "plain_text", text: title }, close: { type: "plain_text", text: "Close" }, blocks: [{ type: "section", text: { type: "plain_text", text } }] });
 
 export class NotAnswered extends Error { constructor() { super("the menu's plugin didn't answer"); } }
 
 export async function menu(o: MenuOptions, user: string | null, payload: Record<string, any>): Promise<Record<string, unknown> | undefined> {
   const say = async (title: string, text: string) => {
-    if (payload.type === "message_action" && typeof payload.trigger_id === "string") await o.api(api => api.openView({ trigger_id: payload.trigger_id, view: words(title, text) }));
+    if (payload.type === "message_action" && typeof payload.trigger_id === "string") await o.api(api => api.openView({ trigger_id: payload.trigger_id, view: popup(title, text) }));
   };
   if (!await o.mine(user)) { void say("This isn't yours", "This Paseo answers only the person who set it up.").catch(() => undefined); return undefined; }
   if (!await o.chosen()) { void say("Nothing here yet", "Open Paseo, Settings, Slack, and choose which plugin the message menu belongs to.").catch(() => undefined); return undefined; }
@@ -30,10 +30,10 @@ export async function menu(o: MenuOptions, user: string | null, payload: Record<
   if (answer) return answer.ack;
   o.log?.(`the menu's plugin didn't answer a ${String(payload.type).slice(0, 30)}`);
   if (payload.type === "view_submission") {
-    const first = (Array.isArray(payload.view?.blocks) ? payload.view.blocks : []).find((b: any) => b?.type === "input" && typeof b.block_id === "string");
+    const ack = notSent(payload, "Paseo didn't answer. Nothing was sent. Press the button again in a moment.");
     // Without a field to put the words at there is no ack: Slack then says itself that it didn't work, and the pop-up stays.
-    if (!first) throw new NotAnswered();
-    return { response_action: "errors", errors: { [first.block_id]: "Paseo didn't answer. Nothing was sent. Press the button again in a moment." } };
+    if (!ack) throw new NotAnswered();
+    return ack;
   }
   if (payload.type === "block_suggestion") return { options: [] };
   void say("Paseo didn't answer", "It may be restarting. Try again in a moment.").catch(() => undefined);

@@ -69,7 +69,7 @@ export function Join({ onBack, ...p }: Page & { onBack: () => void }) {
     <SettingsSection title="Join your team's app"><Card kit={kit} testID="slack-join">
       <Step kit={kit} n={1} first title="Paste your team's line" state={at === 1 ? "now" : "done"} testID="slack-join-1" hint={at === 1 ? "Whoever set the app up can copy it in their Paseo. You need no Slack admin and no keys." : undefined}
         right={at === 2 ? <Button theme={theme} compact={compact} small kind="ghost" title="Start over" loading={act.doing === "disconnect"} onPress={() => act.run({ do: "disconnect" })} testID="slack-join-over" /> : undefined}>{at === 1 && <>
-          <Warning kit={kit} testID="slack-join-trust" words="Whoever runs the app can read what you write to it, and its answers. Only paste a line from somebody you know." />
+          <Warning kit={kit} testID="slack-join-trust" words="Whoever runs the app can read what you write to it, its answers, and the messages you use its menu on. Only paste a line from somebody you know." />
           <Secret kit={kit} label="The line" shape="paseo-slack-team:…" value={line} onChange={x => { setLine(x); s.clear(); }} onSubmit={() => void join()} busy={s.busy} wrong={!!s.wrong} testID="slack-line" />
           {s.wrong && <Warning kit={kit} tone="danger" testID="slack-join-wrong" words={s.wrong} />}
           <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Join" disabled={!line.trim()} loading={s.busy} onPress={() => void join()} testID="slack-join-go" /></View>
@@ -92,7 +92,7 @@ export function Share({ onBack, ...p }: Page & { onBack: () => void }) {
   const gone = (yes: boolean) => { went = yes; setMade(yes); };
   return <>
     <SettingsSection title="Share one app with your team"><Card kit={kit} testID="slack-share">
-      {share.state === "none" && <Text style={t.body}>Your team writes to one Slack app, and each message goes to the Paseo of whoever wrote it. A small program in between, the relay, runs on your own Cloudflare account. As its owner you can read what your team writes to the app.</Text>}
+      {share.state === "none" && <Text style={t.body}>Your team writes to one Slack app, and each message goes to the Paseo of whoever wrote it. A small program in between, the relay, runs on your own Cloudflare account. As its owner you can read what your team writes to the app, and the messages they use its menu on.</Text>}
       <Step kit={kit} n={1} first={share.state !== "none"} title="Put the relay on Cloudflare" testID="slack-share-1" state={at === 1 ? "now" : "done"}>{at === 1 && <Place {...p} />}</Step>
       <Step kit={kit} n={2} title="Make the Slack app" testID="slack-share-2" state={at < 2 ? "later" : at === 2 ? "now" : r ? "done" : "past"} hint={at === 2 ? "Slack opens with everything filled in. Pick your workspace there, then press Next and Create." : undefined}
         right={at === 3 && !r ? <Button theme={theme} compact={compact} small kind="ghost" title="Show again" accessibilityLabel="Show how to make the app again" onPress={() => gone(false)} testID="slack-share-app-back" /> : undefined}>

@@ -13,7 +13,8 @@ export function relayApi(link: RelayLink): SlackApi {
       return { channel: r.dm, ts: r.ts };
     },
     update: async ({ ts, text, blocks }) => { const r = await link.update({ ts, text, ...(blocks ? { blocks } : {}) }); return { channel: r.dm, ts: r.ts }; },
-    authTest: no, connectionsOpen: no, history: no, replies: no, openView: no, updateView: no, permalink: async () => null,
+    authTest: no, connectionsOpen: no, history: no, replies: no,
+    openView: async ({ trigger_id, view }) => link.openView(trigger_id, view), updateView: async ({ view_id, view, hash }) => link.updateView(view_id, view, hash), permalink: async () => null,
   };
 }
 

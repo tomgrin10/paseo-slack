@@ -162,5 +162,20 @@ test("one app at a time, and a wrong line changes nothing", async t => {
   await x.join();
   assert.match((await x.s.paste("not a key", "bot"))!.problem!, /team's app/);
   await assert.rejects(x.s.act({ do: "join", line: x.line }), /already/);
-  await assert.rejects(x.s.act({ do: "menu", plugin: null }), /team's app/);
+});
+test("the message menu through a relay: the chosen plugin opens its pop-up, and its answer goes back to Slack", async t => {
+  const asked: any[] = []; let x: Awaited<ReturnType<typeof dana>>;
+  const view = { type: "modal", callback_id: "ask", private_metadata: "m1", title: { type: "plain_text", text: "Send to Paseo" }, submit: { type: "plain_text", text: "Send" }, blocks: [{ type: "input", block_id: "w", label: { type: "plain_text", text: "Message" }, element: { type: "plain_text_input", action_id: "t" } }] };
+  x = await dana(t, { call: async (_p, rpc, input: any) => {
+    if (rpc !== "demo.menu") return { status: "absent", reason: "not-installed" } as never;
+    asked.push(input); if (input.payload.type === "message_action") assert.deepEqual(await x.s.view({ do: "open", trigger: input.payload.trigger_id, view }), { ok: true, permalink: null });
+    return { status: "ok", value: input.payload.type === "view_submission" ? { ack: { response_action: "clear" } } : {} } as never;
+  } });
+  await x.join(); await x.r.post(x.r.menu("message_action")); await until("told to choose", () => /choose which plugin/.test(JSON.stringify(x.r.slack.views)));
+  await x.s.take("demo", { label: "Demo", chat: null, menu: "demo.menu" }); assert.equal((await x.s.setup()).offers.some(o => o.plugin === "demo" && o.menu), true);
+  await x.s.act({ do: "menu", plugin: "demo" }); assert.deepEqual([(await x.s.setup()).menu?.label, (await x.s.setup()).menuNeeds], ["Demo", false]);
+  await x.r.post(x.r.menu("message_action")); assert.equal(x.r.slack.views.at(-1)!.view.callback_id, "ask"); assert.equal(asked[0].person.user, DANA.user);
+  assert.equal((await x.r.post(x.r.menu("view_submission", { view: { id: "V0ACME0001", ...view } }))).body, '{"response_action":"clear"}');
+  assert.match((await x.s.view({ do: "permalink", channel: "C0ACME0001", ts: "1800000000.000100" }) as any).permalink, /^https:\/\/acme-example\.slack\.com\/archives\/C0ACME0001\/p1800000000000100$/);
+  await x.r.post(x.r.menu("message_action", {}, SAM)); assert.equal(asked.length, 2);
 });
