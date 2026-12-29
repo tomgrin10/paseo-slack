@@ -6,6 +6,7 @@
 //   "needs an OK"    asks Paseo for a permission first
 //   "say nothing"    ends its turn without a word
 // The file ECHO_SCRIPT holds, for whole messages, what it says and does instead: { "<words>": ["words", { "tool": name, "args"?: to call it really }] }.
+// While the file ECHO_FREE exists, a new session is in a mode that runs commands without asking.
 // Each session's tool names go to the file ECHO_LOG.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -41,7 +42,7 @@ const permission = sessionId => new Promise(ok => { const id = `ok-${++n}`; wait
 async function on(m) {
   const p = m.params ?? {};
   if (m.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true } }, authMethods: [] };
-  if (m.method === "session/new") { const sessionId = `echo-${process.pid}-${++n}`; await opened(sessionId, p.mcpServers); return { sessionId }; }
+  if (m.method === "session/new") { const sessionId = `echo-${process.pid}-${++n}`; await opened(sessionId, p.mcpServers); return { sessionId, ...(existsSync(process.env.ECHO_FREE ?? "") ? { modes: { currentModeId: "full-access", availableModes: [{ id: "ask", name: "Ask" }, { id: "full-access", name: "Full Access" }] } } : {}) }; }
   if (m.method === "session/load") { await opened(p.sessionId, p.mcpServers); return {}; }
   if (m.method === "session/cancel") { stopped.add(p.sessionId); return null; }
   if (m.method !== "session/prompt") return {};

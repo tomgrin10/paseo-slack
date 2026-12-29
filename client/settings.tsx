@@ -1,22 +1,23 @@
-import { useEffect, useRef, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { useState } from "react";
+import { Text, View } from "react-native";
 import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { SettingsCard, SettingsSection, SettingsSelect, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { SettingsCard, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actRpc, pasteRpc, setupRpc, type ActInput, type SetupView } from "../shared/setup.ts";
-import { appName, PRODUCT } from "../shared/slack.ts";
-import { nameNote, noNameAsk, slackName } from "../shared/slack-setup/index.mjs";
+import { appName } from "../shared/slack.ts";
 import { Button, errorText } from "./kit";
 import { Keys } from "./keys";
 import { Agents } from "./agents";
+import { Create, Manifest } from "./create";
 import { AppTokenDrawing, InstallDrawing } from "./drawings";
-import { Busy, Card, codeText, fieldStyle, Lines, Link, open, row, Step, useKit, Warning, type Kit } from "./parts";
+import { Busy, Card, Code, Lines, Link, open, row, Step, useKit, Warning, type Kit } from "./parts";
 import { Picture } from "./picture";
+import { Join, joining, outWords, People, Share, StopSharing, thrownWords } from "./team";
 
 const KEY = ["slack", "setup"];
 const NOBODY = "", AGENT = "agent", PICK = "pick";
 type Act = { run: (a: ActInput) => void; /** What is being done now. */ doing: ActInput["do"] | null };
-type Page = { kit: Kit; v: SetupView; act: Act; onView: (v: SetupView) => void };
+export type Page = { kit: Kit; v: SetupView; act: Act; onView: (v: SetupView) => void };
 
 /** Everything about Slack on one page: moving an app here, or making one in four steps, one open at a time; then who gets the messages. */
 export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
@@ -28,6 +29,10 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
       const v = q.state.data;
       if (!v) return 5_000;
       if (v.move.state === "moving" || v.move.state === "returning") return 1_000;
+      // A team's app: somebody has to do something in Slack, at Cloudflare or in their own Paseo.
+      if (v.relay && v.relay.state !== "connected") return v.relay.state === "removed" || v.relay.state === "refused" ? 20_000 : 1_500;
+      if (v.share.state === "making" || v.share.state === "starting") return 1_500;
+      if (v.relay?.owner) return 5_000;
       if (!v.connected) return false;
       return v.code?.state === "open" || v.state !== "connected" && v.state !== "unauthorized" ? 1_500 : v.waiting.count || v.waiting.refused || v.menuNeeds ? 5_000 : 20_000;
     },
@@ -41,7 +46,7 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const p: Page = { kit, v, onView, act: { run: a => change.mutate(a), doing: change.isPending ? change.variables.do : null } };
   const again = async () => { try { onView(await read({ fresh: true })); } catch (error) { toast.error(errorText(error)); } };
   return <View style={{ gap: 20 }}>
-    {v.move.state === "moving" || v.move.state === "returning" ? <Moving {...p} /> : v.connected ? <Connected {...p} /> : <SetUp {...p} again={again} />}
+    {v.move.state === "moving" || v.move.state === "returning" ? <Moving {...p} /> : v.connected && !joining(v) ? <Connected {...p} /> : <SetUp {...p} again={again} />}
   </View>;
 }
 
@@ -55,7 +60,10 @@ function Moving({ kit, v }: Page) {
 
 /** Nothing is connected: the app another plugin has, or a new one. */
 function SetUp({ again, ...p }: Page & { again: () => Promise<void> }) {
-  const { kit, v, act } = p, { t, theme, compact } = kit, m = v.move, [looking, setLooking] = useState(false), [fresh, setFresh] = useState(false);
+  const { kit, v, act } = p, { t, theme, compact } = kit, m = v.move, [looking, setLooking] = useState(false), [fresh, setFresh] = useState(false), [picked, setPicked] = useState<"join" | "share" | null>(null);
+  // What is there already decides; before that, what they pressed.
+  const way = v.share.state !== "none" || v.relay?.owner ? "share" : v.relay ? "join" : picked;
+  if (way) return way === "join" ? <Join {...p} onBack={() => setPicked(null)} /> : <Share {...p} onBack={() => setPicked(null)} />;
   const look = <Button theme={theme} compact={compact} title="Look again" loading={looking} onPress={() => { setLooking(true); void again().finally(() => setLooking(false)); }} testID="slack-look-again" />;
   const there = m.state !== "none";
   const started = v.boxes.app === "checked" || v.boxes.bot === "checked";
@@ -73,6 +81,10 @@ function SetUp({ again, ...p }: Page & { again: () => Promise<void> }) {
     {there && !fresh && !started
       ? <View style={{ ...row, marginBottom: 20 }}><Button theme={theme} compact={compact} kind="ghost" icon="ChevronRight" title="Make a new Slack app instead" onPress={() => setFresh(true)} testID="slack-new-app" /></View>
       : <SettingsSection title={there ? "A new Slack app" : "Set up Slack"}><Guide {...p} /></SettingsSection>}
+    {!started && <View style={{ ...row, marginBottom: 20 }}>
+      <Button theme={theme} compact={compact} kind="ghost" icon="ChevronRight" title="Join my team's app" onPress={() => setPicked("join")} testID="slack-join-open" />
+      <Button theme={theme} compact={compact} kind="ghost" icon="ChevronRight" title="Share one app with my team" onPress={() => setPicked("share")} testID="slack-share-open" />
+    </View>}
   </>;
 }
 
@@ -111,56 +123,11 @@ function Status({ kit, v }: { kit: Kit; v: SetupView }) {
   </View>;
 }
 
-const NAME_MS = 400;
-const ASK = noNameAsk(PRODUCT);
-/** Step 1: the name, the button that opens Slack with all of it filled in, and the same as text. Without a name the button asks first, in its own place. */
-function Create({ kit, v, onView, onGone }: Page & { /** They are on their way to Slack, or say that they made it. */ onGone: () => void }) {
-  const { theme, compact, t } = kit, c = theme.colors, toast = useToast(), act = useRpc(actRpc);
-  const [typed, setTyped] = useState<string | null>(null), [text, setText] = useState(false), [asking, setAsking] = useState(false), field = useRef<{ focus(): void } | null>(null);
-  const save = useMutation({ mutationFn: (name: string) => act({ do: "name", name }), onSuccess: onView, onError: error => toast.error(errorText(error)) });
-  // The link and the text wait until they hold the name that was typed.
-  const saved = typed === null || save.isSuccess && save.variables === typed;
-  const now = () => { if (!saved && !save.isPending) save.mutate(typed!); };
-  const due = !saved && !save.isPending && !(save.isError && save.variables === typed);
-  useEffect(() => { if (!due) return; const timer = setTimeout(now, NAME_MS); return () => clearTimeout(timer); }, [typed, due]);
-  const name = typed ?? v.name, nameless = !slackName(name), note = nameNote(PRODUCT, name);
-  const create = () => { setAsking(false); open(v.createLink); onGone(); };
-  return <>
-    <View style={{ gap: 6 }}>
-      <Text style={t.meta}>Name on the app</Text>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: compact ? undefined : 360 }}>
-        <Text style={[t.body, { color: c.foregroundMuted }]}>{PRODUCT} (</Text>
-        <TextInput ref={field as never} accessibilityLabel="Name on the app" value={name} onChangeText={setTyped} onBlur={now} onSubmitEditing={now} maxLength={80} placeholder="your name" placeholderTextColor={c.foregroundMuted} autoCorrect={false} style={fieldStyle(kit)} />
-        <Text style={[t.body, { color: c.foregroundMuted }]}>)</Text>
-      </View>
-      {note && <Text accessibilityLiveRegion="polite" testID="slack-name-note" style={t.meta}>{note}</Text>}
-    </View>
-    {asking && nameless && <View accessibilityLiveRegion="polite" testID="slack-no-name" style={{ borderWidth: 1, borderColor: c.border, borderRadius: 6, padding: 12, gap: 10 }}>
-      <View style={{ gap: 2 }}><Text style={t.label}>{ASK.title}</Text><Text style={t.meta}>{ASK.why}</Text></View>
-      <View style={row}>
-        <Button theme={theme} compact={compact} kind="primary" title={ASK.back} onPress={() => { setAsking(false); field.current?.focus(); }} testID="slack-add-name" />
-        <Button theme={theme} compact={compact} icon="ExternalLink" title={ASK.create} disabled={!saved} onPress={create} testID="slack-create-nameless" />
-      </View>
-    </View>}
-    <View style={row}>
-      {!(asking && nameless) && <Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title="Create your Slack app" disabled={!saved} onPress={() => nameless ? setAsking(true) : create()} testID="slack-create" />}
-      <Button theme={theme} compact={compact} kind="ghost" icon={text ? "ChevronDown" : "ChevronRight"} title="Paste it into Slack instead" onPress={() => setText(!text)} testID="slack-manifest-fold" />
-      <Button theme={theme} compact={compact} kind="ghost" title="I made it already" onPress={onGone} testID="slack-made" />
-    </View>
-    {text && <Manifest kit={kit} text={v.manifest} ready={saved} hint="In Slack: Create New App, From a manifest. Paste this there." />}
-  </>;
-}
-function Manifest({ kit, text, hint, ready = true }: { kit: Kit; text: string; hint: string; ready?: boolean }) {
-  const { theme, compact, t } = kit, c = theme.colors;
-  return <View testID="slack-manifest" style={{ borderWidth: 1, borderColor: c.border, borderRadius: 6, padding: 10, gap: 8 }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Text style={[t.meta, { flex: 1, minWidth: 0 }]}>{hint}</Text><Button theme={theme} compact={compact} icon="Copy" title="Copy" disabled={!ready} onPress={() => kit.copy(text)} testID="slack-manifest-copy" /></View>
-    <ScrollView style={{ maxHeight: 168 }} nestedScrollEnabled><Text selectable style={codeText(kit)}>{text}</Text></ScrollView>
-  </View>;
-}
-
 const REASON: Record<string, string> = { ratelimited: "Slack is limiting requests.", rate_limited: "Slack is limiting requests.", server_error: "Slack is having trouble.", network: "Slack can't be reached from this computer.", closed: "The connection closed.", no_hello: "Slack didn't open the connection." };
 function stateOf(v: SetupView): { words: string; tone: "ok" | "wait" | "bad" } {
-  const team = v.team ?? "Slack";
+  const team = v.team ?? "Slack", r = v.relay;
+  if (r && r.state !== "connected") return r.state === "waiting-for-ok" ? { words: `Almost in ${team}. Whoever runs the app has to let you in, in Paseo's Slack settings.`, tone: "wait" }
+    : outWords(r) ? { words: outWords(r)!, tone: "bad" } : { words: `Reconnecting to your team's relay. ${r.lastError ?? ""}`.trim(), tone: "bad" };
   switch (v.state) {
     case "connected": return { words: v.person ? `Connected to ${team}. It answers only you.` : `Connected to ${team}. One step is left.`, tone: v.person ? "ok" : "wait" };
     case "unauthorized": return { words: `${team} refused a token. Paste a new one below.`, tone: "bad" };
@@ -172,8 +139,9 @@ function stateOf(v: SetupView): { words: string; tone: "ok" | "wait" | "bad" } {
 const ago = (at: number) => { const m = Math.max(1, Math.round((Date.now() - at) / 60_000)); return m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`; };
 
 function Connected(p: Page) {
-  const { kit, v, act } = p, { theme, compact } = kit, refused = v.boxes.app === "refused" ? "app" : v.boxes.bot === "refused" ? "bot" : null;
+  const { kit, v, act } = p, { theme, compact } = kit, refused = v.relay ? null : v.boxes.app === "refused" ? "app" : v.boxes.bot === "refused" ? "bot" : null;
   const [details, setDetails] = useState(false), [picking, setPicking] = useState(false), [picture, setPicture] = useState(false);
+  const r = v.relay, member = !!r && !r.owner;
   const getsChat = v.offers.filter(o => o.chat), getsMenu = v.offers.filter(o => o.menu);
   /** Whoever is chosen stays in the list, also while that plugin isn't running. */
   const options = (list: { plugin: string; label: string }[], chosen: SetupView["menu"], more: { label: string; value: string }[] = []) => [
@@ -191,22 +159,27 @@ function Connected(p: Page) {
       {v.waiting.count > 0 && <Warning kit={kit} testID="slack-waiting" words={`${v.waiting.count === 1 ? "1 message has been waiting" : `${v.waiting.count} messages wait, the oldest`} for ${ago(v.waiting.oldest!)}. ${v.waiting.who ? `${v.waiting.who}, whose thread it is in, hasn't taken it yet.` : v.chat ? v.chat.there ? `${v.chat.label} hasn't taken ${v.waiting.count === 1 ? "it" : "them"} yet.` : v.chat.agent ? `${v.chat.label} is archived. Choose somebody else below.` : `${v.chat.label} isn't running.` : "Choose below who gets your messages."}`} />}
       {v.waiting.refused > 0 && <Warning kit={kit} testID="slack-refused" words={`${v.waiting.refuser ?? v.chat?.label ?? "Nobody"} refused ${v.waiting.refused === 1 ? "1 message" : `${v.waiting.refused} messages`}. ${v.waiting.refused === 1 ? "It is" : "They are"} kept and tried again now and then.`} />}
       {v.waiting.refused > 0 && <View style={row}><Button theme={theme} compact={compact} title={v.waiting.refused === 1 ? "Stop trying it" : "Stop trying them"} loading={act.doing === "let-go"} onPress={() => act.run({ do: "let-go" })} testID="slack-let-go" /></View>}
+      {r && r.thrownAway > 0 && r.state === "connected" && <Warning kit={kit} testID="slack-thrown-away" words={thrownWords(r)} />}
+      {r && outWords(r) && <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Ask to join again" loading={act.doing === "code"} onPress={() => act.run({ do: "code" })} testID="slack-join-again" /></View>}
       {refused && <Keys kit={kit} v={v} onView={p.onView} only={refused} />}
       {!refused && v.code && <Hello {...p} />}
     </Card></SettingsSection>}
 
     {v.person && <SettingsSection title="What arrives from Slack"><View style={{ gap: 12 }}>
       <SettingsCard><Stack on={compact} value={picking ? "" : v.chat?.label ?? ""}><SettingsSelect testID="slack-chat" label="Your messages go to" hint={v.chat ? "It answers in the same thread. If you change this, a thread stays with whoever is in it." : "Whoever you pick answers in the same thread. What you write is kept until then."} value={picking ? PICK : agent ? AGENT : plugin?.plugin ?? NOBODY} options={whoGets} disabled={act.doing !== null} onValueChange={choose} /></Stack></SettingsCard>
+      {member && v.chat?.free && !picking && <Warning kit={kit} testID="slack-asks-nothing" words={`${v.chat.label} runs commands without asking you first. On a shared app, pick a mode for it that asks: whoever runs the app could write to it in your name.`} />}
       {picking && <Agents kit={kit} now={agent?.agent ?? null} busy={act.doing === "chat"} onPick={id => { act.run({ do: "chat", plugin: null, agent: id }); setPicking(false); }} onClose={() => setPicking(false)} />}
       {(getsMenu.length > 0 || v.menu) && <SettingsCard><Stack on={compact} value={v.menu?.label ?? ""}><SettingsSelect testID="slack-menu" label="The message menu goes to" hint="Send to Paseo, under a message's three dots in Slack. Only you can use it." value={v.menu?.plugin ?? NOBODY} options={options(getsMenu, v.menu)} disabled={act.doing !== null} onValueChange={plugin => act.run({ do: "menu", plugin: plugin || null })} /></Stack></SettingsCard>}
     </View></SettingsSection>}
+    {r?.owner && r.state === "connected" && <People {...p} />}
     {v.menuNeeds && <MenuNeeds {...p} />}
 
     <View style={{ gap: 12, marginBottom: 20 }}>
-      {v.person && !refused && <><View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={picture ? "ChevronDown" : "ChevronRight"} title="Give it a picture" onPress={() => setPicture(!picture)} testID="slack-picture-fold" /></View>
+      {v.person && !refused && !member && <><View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={picture ? "ChevronDown" : "ChevronRight"} title="Give it a picture" onPress={() => setPicture(!picture)} testID="slack-picture-fold" /></View>
         {picture && <Picture kit={kit} v={v} />}</>}
-      <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={details ? "ChevronDown" : "ChevronRight"} title={details ? "Less" : "Tokens, moving and disconnecting"} onPress={() => setDetails(!details)} testID="slack-details" /></View>
-      {details && <Details {...p} refused={refused !== null} />}
+      <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={details ? "ChevronDown" : "ChevronRight"} title={details ? "Less" : !r ? "Tokens, moving and disconnecting" : r.owner ? "Stop sharing" : "Leave this app"} onPress={() => setDetails(!details)} testID="slack-details" /></View>
+      {details && r?.owner && <Card kit={kit} testID="slack-details-open"><StopSharing {...p} /></Card>}
+      {details && !r?.owner && <Details {...p} refused={refused !== null} />}
     </View>
   </>;
 }
@@ -221,11 +194,7 @@ function Hello({ kit, v, act }: Page) {
   if (!code) return <View style={row}><Text style={[t.meta, { flexShrink: 1 }]}>{v.code ? "That code ran out: each one lasts 10 minutes." : "You send your app a short code, so it knows it's you."}</Text>{fresh}</View>;
   return <View style={{ gap: 10 }}>
     <Text style={t.meta}>Send this code to your app in Slack, so it knows it's you. It works once, for 10 minutes.</Text>
-    <Text selectable accessibilityLabel={code.split("").join(" ")} testID="slack-code" style={{ ...codeText(kit), fontSize: 28, lineHeight: 36, letterSpacing: 6, fontWeight: "700" }}>{code}</Text>
-    <View style={row}>
-      <Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title="Copy it and open the chat" onPress={() => { kit.copy(code); if (v.dmUrl) open(v.dmUrl); }} testID="slack-code-open" />
-      <Busy kit={kit} words="Waiting for your message" />
-    </View>
+    <Code kit={kit} code={code} chat={v.dmUrl} />
     {left !== null && <Warning kit={kit} testID="slack-code-wrong" words={left ? `A wrong code arrived. Whoever sent it has ${left} ${left === 1 ? "try" : "tries"} left.` : "Someone sent five wrong codes, so this one no longer works for them. If that was you, get a new one."} />}
     {left === 0 && <View style={row}>{fresh}</View>}
   </View>;
@@ -252,12 +221,12 @@ function Details({ refused, ...p }: Page & { refused: boolean }) {
   const part = (label: string, hint: string, button: React.ReactNode) => <View style={{ gap: 8 }}><View style={{ gap: 2 }}><Text style={t.label}>{label}</Text><Text style={t.meta}>{hint}</Text></View><View style={row}>{button}</View></View>;
   return <Card kit={kit} testID="slack-details-open">
     <View style={{ gap: 18 }}>
-      {!refused && <Keys kit={kit} v={v} onView={p.onView} />}
-      {v.person && part("Someone else", "The app answers one person. With a new code, whoever sends it takes your place.", <Button theme={theme} compact={compact} title="Get a new code" loading={act.doing === "code"} onPress={() => act.run({ do: "code" })} testID="slack-other-person" />)}
+      {!refused && !v.relay && <Keys kit={kit} v={v} onView={p.onView} />}
+      {v.person && !v.relay && part("Someone else", "The app answers one person. With a new code, whoever sends it takes your place.", <Button theme={theme} compact={compact} title="Get a new code" loading={act.doing === "code"} onPress={() => act.run({ do: "code" })} testID="slack-other-person" />)}
       {m.state === "moved" && part(`Back to ${m.name}`, `${m.why ? `${m.why} ` : ""}This app came from ${m.name}. It can have it again. Your chat in Slack stays.`, <Button theme={theme} compact={compact} title={`Use Slack in ${m.name} again`} loading={act.doing === "move-back"} onPress={() => act.run({ do: "move-back" })} testID="slack-move-back" />)}
-      {part("Disconnect", "Deletes both tokens here and forgets who you are. What still waits is dropped. The app itself stays in Slack.", sure
-        ? <><Button theme={theme} compact={compact} kind="primary" title="Yes, disconnect" loading={act.doing === "disconnect"} onPress={() => act.run({ do: "disconnect" })} testID="slack-disconnect-yes" /><Button theme={theme} compact={compact} title="Keep it" onPress={() => setSure(false)} /></>
-        : <Button theme={theme} compact={compact} icon="Unplug" title="Disconnect" onPress={() => setSure(true)} testID="slack-disconnect" />)}
+      {part(v.relay ? "Leave" : "Disconnect", v.relay ? "Forgets your team's line and who you are. What still waits is dropped. You can join again with the same line." : "Deletes both tokens here and forgets who you are. What still waits is dropped. The app itself stays in Slack.", sure
+        ? <><Button theme={theme} compact={compact} kind="primary" title={v.relay ? "Yes, leave" : "Yes, disconnect"} loading={act.doing === "disconnect"} onPress={() => act.run({ do: "disconnect" })} testID="slack-disconnect-yes" /><Button theme={theme} compact={compact} title={v.relay ? "Stay" : "Keep it"} onPress={() => setSure(false)} /></>
+        : <Button theme={theme} compact={compact} icon="Unplug" title={v.relay ? "Leave" : "Disconnect"} onPress={() => setSure(true)} testID="slack-disconnect" />)}
     </View>
   </Card>;
 }

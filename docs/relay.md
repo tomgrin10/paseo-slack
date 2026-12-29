@@ -1,8 +1,8 @@
 # The relay: one Slack app for a team (draft)
 
 A small program holds the one Slack app. Every teammate's Paseo calls out to it; nobody opens a port. This text is the
-protocol between the two. The plugin's side is there (`server/relay`, `tests/relay-service.test.ts`), but the Settings page
-doesn't show it yet.
+protocol between the two. The plugin's side is in `server/relay` and `tests/relay-service.test.ts`, its
+Settings pages in `client/team.tsx`.
 
 ## Who has what
 
@@ -83,6 +83,8 @@ same. What differs:
 - a relay's app has nothing to do with `LineOwner`: that is about two plugins on one Socket Mode app
 - pictures and voice clips are marked `unchecked`, and an agent is told so in the message
 - text on its way out loses the signing secret and any line for a team, as it loses the keys of an own app
+- on the Settings page a computer that isn't the owner's is warned when the chosen agent runs commands without asking first.
+  Paseo marks such modes for some agents only, so they are known by name too (`runsFree` in `server/paseo.ts`)
 - an agent can join (the line comes from an attached secret), open a new code while nobody is connected, remove a computer
   and leave. **Only a person** sees the code, says "that's me" and lets somebody in
 
@@ -125,4 +127,4 @@ Slack's "Delayed Events" (every hour, for a day; a switch on the app's page, not
 ## Not in this draft
 
 The message menu and its pop-ups, bringing a newer version of the relay there, moving to another address, two computers for
-one person, the settings pages, and a warning when the chosen agent runs commands without asking. Not tried yet: a real Cloudflare account, and Slack's real servers reaching it.
+one person. Not tried yet: a real Cloudflare account, and Slack's real servers reaching it.

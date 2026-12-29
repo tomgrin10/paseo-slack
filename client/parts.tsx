@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Text, View, type TextStyle } from "react-native";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { copyText, Icon, useToast } from "@getpaseo/plugin/client/ui";
-import { errorText, text, type Theme } from "./kit";
+import { Button, errorText, text, type Theme } from "./kit";
 import { Spinner } from "./motion";
 import { mono, raised } from "./theme";
 
@@ -48,6 +48,17 @@ export function Busy({ kit: { theme, t }, words, style }: { kit: Kit; words: str
 export function Warning({ kit: { theme, t }, words, tone = "warning", testID }: { kit: Kit; words: string; tone?: "warning" | "danger"; testID?: string }) {
   const c = theme.colors, color = tone === "danger" ? c.statusDanger : c.statusWarning;
   return <View accessibilityRole="alert" testID={testID} style={{ flexDirection: "row", gap: 8 }}><View style={{ paddingTop: 2 }}><Icon name="TriangleAlert" size={13} color={color} /></View><Text style={[t.meta, { flex: 1, minWidth: 0, color: c.foreground }]}>{words}</Text></View>;
+}
+/** A one-time code, and the way to the chat it is sent in. Without `chat` nobody knows yet where that is. */
+export function Code({ kit, code, chat }: { kit: Kit; code: string; chat: string | null }) {
+  const { theme, compact } = kit;
+  return <>
+    <Text selectable accessibilityLabel={code.split("").join(" ")} testID="slack-code" style={{ ...codeText(kit), fontSize: 28, lineHeight: 36, letterSpacing: 6, fontWeight: "700" }}>{code}</Text>
+    <View style={row}>
+      <Button theme={theme} compact={compact} kind="primary" icon={chat ? "ExternalLink" : "Copy"} title={chat ? "Copy it and open the chat" : "Copy the code"} onPress={() => { kit.copy(code); if (chat) open(chat); }} testID="slack-code-open" />
+      <Busy kit={kit} words="Waiting for your message" />
+    </View>
+  </>;
 }
 export const codeText = (kit: Kit) => ({ ...mono, fontSize: 12, lineHeight: 17, color: kit.theme.colors.foreground }) as const;
 export const fieldStyle = ({ theme: { colors: c }, compact }: Kit) => ({ flex: 1, minWidth: 0, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, fontSize: compact ? 15 : 13, backgroundColor: c.surface0 }) as const;

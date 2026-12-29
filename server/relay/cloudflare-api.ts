@@ -1,5 +1,6 @@
 import { random } from "../../shared/relay/protocol.ts";
 import { redactAll } from "../slack-api.ts";
+import type { SocketLike } from "../slack-socket.ts";
 import { RELAY_MAIN, RELAY_MODULES, RELAY_VERSION } from "./code.ts";
 
 /**
@@ -22,6 +23,12 @@ export class CloudflareError extends Error {
 /** Only a test's own machine can stand in for Cloudflare. */
 export function cloudflareBase(env = process.env.PASEO_SLACK_CLOUDFLARE): string {
   try { return env && ["127.0.0.1", "localhost"].includes(new URL(env).hostname) ? env.replace(/\/$/, "") : CLOUDFLARE_API; } catch { return CLOUDFLARE_API; }
+}
+
+/** Beside such a stand-in the relay is on this computer too, instead of at its address. Else undefined: nothing is changed. */
+export function relayOpener(env = process.env.PASEO_SLACK_CLOUDFLARE): ((url: string) => SocketLike) | undefined {
+  const base = cloudflareBase(env);
+  return base === CLOUDFLARE_API ? undefined : url => { const u = new URL(url); return new WebSocket(u.hostname.endsWith(".workers.dev") ? `${base.replace(/^http/, "ws")}${u.pathname}` : url) as unknown as SocketLike; };
 }
 
 /** As Node has them: the types here are React Native's. */

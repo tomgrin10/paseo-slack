@@ -15,7 +15,7 @@ import { mono, tabular, withAlpha, type Colors, type Theme } from "./theme";
  * from. All of it is read from the message's own text; only its pictures are asked for.
  */
 const seen = z.object({ words: z.string(), link: z.string().nullable(), ts: z.string(), forwards: z.array(z.object({ by: z.string().nullable(), where: z.string().nullable(), at: z.string().nullable(), link: z.string().nullable(), text: z.string(), cut: z.number(), pictures: z.array(z.object({ name: z.string(), file: z.string().nullable(), why: z.string().nullable() })) })),
-  pictures: z.array(z.object({ name: z.string(), file: z.string().nullable(), why: z.string().nullable() })), clip: z.object({ length: z.string().nullable(), theirs: z.boolean(), said: z.string().nullable(), why: z.string().nullable() }).nullable(), missing: z.string().nullable(), question: z.string().nullable(), late: z.boolean() });
+  pictures: z.array(z.object({ name: z.string(), file: z.string().nullable(), why: z.string().nullable() })), clip: z.object({ length: z.string().nullable(), theirs: z.boolean(), said: z.string().nullable(), why: z.string().nullable() }).nullable(), missing: z.string().nullable(), question: z.string().nullable(), late: z.boolean(), unchecked: z.literal(true).optional() });
 const cardSchema = z.object({ messages: z.array(seen), text: z.string() });
 type Card = z.infer<typeof cardSchema>;
 
@@ -108,6 +108,7 @@ function Message({ look, m, many }: { look: Look; m: Seen; many: boolean }) {
     {m.forwards.map((f, n) => <Forward key={n} look={look} f={f} />)}
     {m.pictures.length ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>{m.pictures.map((p, n) => <Picture key={n} look={look} picture={p} />)}</View> : null}
     {m.clip ? <Clip look={look} clip={m.clip} /> : null}
+    {m.unchecked ? <Text testID="slack-unchecked" style={meta}>{`Not checked: ${m.clip ? m.pictures.length || m.forwards.some(f => f.pictures.length) ? "the files" : "the voice message" : "the pictures"} came through your team's relay.`}</Text> : null}
     {m.missing ? <Text style={meta}>{`Only in Slack: ${m.missing}.`}</Text> : null}
     {many ? <Where look={look} m={m} /> : null}
   </View>;

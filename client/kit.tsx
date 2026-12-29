@@ -6,8 +6,9 @@ import { raised, tabular, withAlpha, type Colors, type Theme } from "./theme";
 
 export type { Theme } from "./theme";
 
+/** Without the words Paseo puts around a plugin's own: "Request failed: …", and in 0.22 " requestType=… code=…" after it. */
 export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return (error instanceof Error ? error.message : String(error)).replace(/^Request failed: /, "").replace(/ requestType=\S+(?: code=\S+)?$/, "");
 }
 
 /** The family type scale: tabular numerals wherever a time or count can appear. */

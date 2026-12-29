@@ -3,6 +3,7 @@
 // With --guide it ends once the first setup and the app's picture are through.
 // With --password this Paseo asks for one (daemon.auth.password). The plugin isn't told it, and no pictures are taken.
 // With --chat it takes pictures of messages in a chat instead (scripts/shots-chat.mjs), with the plugins in --with <folder,folder> beside this one.
+// With --team it takes pictures of one app for a team instead: sharing one and joining one (scripts/shots-team.mjs), with a stand-in for Cloudflare.
 // Needs PLAYWRIGHT_CORE (a playwright-core folder), CHROMIUM (a browser binary) and the Paseo CLI (0.21 or newer) on PATH.
 // Its Paseo has a temporary home, a port of its own and one agent provider, which only repeats (tests/support/echo-agent.mjs). Follow-up is a stand-in built here from
 // tests/support/fake-follow-up.ts: the real one has no handover yet. All names, ids and keys are invented.
@@ -15,6 +16,8 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { chatShots } from "./shots-chat.mjs";
+import { teamShots } from "./shots-team.mjs";
+import { fakeCloudflare } from "../tests/support/fake-cloudflare.ts";
 import { FAKE_APP, FAKE_DEVELOPER, FAKE_DM, FAKE_TEAM, dmEvent, fakeSlack, pressPayload } from "../tests/support/fake-slack.ts";
 
 const exec = promisify(execFile), sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -27,14 +30,14 @@ const root = await fs.mkdtemp(join(tmpdir(), "paseo-slack-shots-")), home = join
 await fs.mkdir(home, { recursive: true }); await fs.mkdir(user, { recursive: true });
 const port = await new Promise(done => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => done(p)); }); });
 const paseo = realpathSync(process.env.PATH.split(delimiter).map(d => join(d, "paseo")).find(p => { try { return realpathSync(p); } catch { return false; } }));
-const slack = await fakeSlack();
+const slack = await fakeSlack(), team = process.argv.includes("--team"), cf = team ? await fakeCloudflare() : null;
 const hashed = secret && (() => { const load = createRequire(paseo); return createRequire(load.resolve("@getpaseo/server"))("bcryptjs").hashSync(secret, 12); })();
 await fs.writeFile(join(user, ".gitconfig"), "[user]\n\tname = Dana Example\n");
 await fs.writeFile(join(root, "host.cjs"), 'const os = require("node:os"); os.hostname = () => "dev-box"; require("node:module").syncBuiltinESMExports();\n');
-await fs.writeFile(join(home, "config.json"), JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}`, ...(hashed ? { auth: { password: hashed } } : {}), relay: { enabled: false }, mcp: { enabled: true, injectIntoAgents: true }, browserTools: { enabled: false } }, features: { webUi: { enabled: true } }, agents: { providers: { claude: { enabled: false }, codex: { enabled: false }, echo: { extends: "acp", label: "Echo", command: [process.execPath, join(repo, "tests/support/echo-agent.mjs")], env: { ECHO_LOG: join(root, "echo.log"), ECHO_GO: join(root, "go"), ECHO_SCRIPT: join(root, "script.json") } } } } }));
+await fs.writeFile(join(home, "config.json"), JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}`, ...(hashed ? { auth: { password: hashed } } : {}), relay: { enabled: false }, mcp: { enabled: true, injectIntoAgents: true }, browserTools: { enabled: false } }, features: { webUi: { enabled: true } }, agents: { providers: { claude: { enabled: false }, codex: { enabled: false }, echo: { extends: "acp", label: "Echo", command: [process.execPath, join(repo, "tests/support/echo-agent.mjs")], env: { ECHO_LOG: join(root, "echo.log"), ECHO_GO: join(root, "go"), ECHO_SCRIPT: join(root, "script.json"), ECHO_FREE: join(root, "free") } } } } }));
 // Nothing of the caller's session but its PATH: no agent id, password, sign-in or home.
 const env = { PATH: process.env.PATH, LANG: "C.UTF-8", TMPDIR: tmpdir(), HOME: user, XDG_CONFIG_HOME: join(user, ".config"), CLAUDE_CONFIG_DIR: join(user, ".claude"), CODEX_HOME: join(user, ".codex"), PASEO_HOME: home, PASEO_SERVER_ID: "srv_slackshots", PASEO_RELAY_ENABLED: "false", PASEO_WEB_UI_ENABLED: "true",
-  PASEO_DICTATION_ENABLED: "false", PASEO_VOICE_MODE_ENABLED: "false", DBUS_SESSION_BUS_ADDRESS: "disabled:", PASEO_SLACK_API: slack.base, NODE_OPTIONS: `--require ${join(root, "host.cjs")}` };
+  PASEO_DICTATION_ENABLED: "false", PASEO_VOICE_MODE_ENABLED: "false", DBUS_SESSION_BUS_ADDRESS: "disabled:", PASEO_SLACK_API: slack.base, ...(cf ? { PASEO_SLACK_CLOUDFLARE: cf.base } : {}), NODE_OPTIONS: `--require ${join(root, "host.cjs")}` };
 const log = openSync(join(out, "daemon.log"), "w");
 const daemon = spawn("paseo", ["daemon", "run", "--home", home], { env, stdio: ["ignore", log, log], detached: true });
 const kill = signal => { try { process.kill(-daemon.pid, signal); } catch { /* gone */ } };
@@ -116,7 +119,7 @@ try {
     await Promise.all(pages.slice(0, all ? 6 : 3).map(async ({ name: size, page, scale }) => {
       const id = i => page.getByTestId(i).filter({ visible: true }).first();
       try {
-        await page.goto(url); await id(wait).waitFor({ timeout: 30_000 });
+        if (wait) { await page.goto(url); await id(wait).waitFor({ timeout: 30_000 }); }
         if (before) await before(page, id);
         await page.waitForTimeout(400);
         await id(marks[0]).evaluate(el => el.scrollIntoView({ block: "center" })); await page.waitForTimeout(150);
@@ -136,6 +139,7 @@ try {
 
   states: {
   if (chat) { await chatShots({ slack, call, act, setup, until, sleep, check, results, pages, client, cli, root, home, port, out, exec }); break states; }
+  if (team) { await teamShots({ slack, cf, act, setup, until, sleep, check, shot, keys, client, cli, root, home, exec, pages }); break states; }
   // A new app.
   { const p = await pages[0].page.context().newPage(); await p.setContent('<body style="margin:0;width:900px;height:640px;background:linear-gradient(120deg,#f4b860,#c83e4d)"><div style="position:absolute;left:290px;top:160px;width:320px;height:320px;border-radius:50%;background:#fff"></div></body>'); await fs.writeFile(join(root, "mine.png"), await p.screenshot({ clip: { x: 0, y: 0, width: 900, height: 640 } })); await p.close(); }
   check("nothing set up: no call to Slack, no connection, no files", slack.calls.length === 0 && !(await fs.readdir(join(home, "plugin-data", "slack")).catch(() => [])).some(f => /token|lock|inbox/.test(f)));
@@ -342,7 +346,7 @@ try {
   }
 } catch (error) { results.push({ check: "the run", ok: false, why: String(error?.stack ?? error).slice(0, 600) }); console.log("FAILED", error); } finally {
   await fs.writeFile(join(out, "results.json"), JSON.stringify(results, null, 1));
-  await browser?.close(); await client?.close?.(); await slack.close();
+  await browser?.close(); await client?.close?.(); await cf?.close(); await slack.close();
   kill("SIGTERM"); for (let i = 0; i < 50 && daemon.exitCode === null; i++) await sleep(100);
   await fs.rm(root, { recursive: true, force: true });
 }

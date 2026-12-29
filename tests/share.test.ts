@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { CODE, relayCode } from "../scripts/relay-modules.mjs";
-import { cloudflareBase, TOKEN_LINK } from "../server/relay/cloudflare-api.ts";
+import { runsFree } from "../server/paseo.ts";
+import { cloudflareBase, relayOpener, TOKEN_LINK } from "../server/relay/cloudflare-api.ts";
 import { SlackService } from "../server/service.ts";
 import { slackTools } from "../server/tools.ts";
 import { readLine, slackSignature, utf8 } from "../shared/relay/protocol.ts";
@@ -46,6 +47,7 @@ test("the relay's code in the plugin is the code in this repository", async () =
 test("Cloudflare's page opens with exactly two permissions, and only this computer can stand in for its API", () => {
   assert.deepEqual(JSON.parse(new URL(TOKEN_LINK).searchParams.get("permissionGroupKeys")!), [{ key: "workers_scripts", type: "edit" }, { key: "account_settings", type: "read" }]);
   for (const u of ["https://evil.example", "http://10.0.0.1:1", "nonsense"]) assert.match(cloudflareBase(u), /^https:\/\/api\.cloudflare\.com/);
+  for (const u of [undefined, "https://evil.example", "http://10.0.0.1:1", "nonsense"]) assert.equal(relayOpener(u), undefined);
 });
 test("from a token to a teammate's first message: the relay is put there, the app is made, both join", async t => {
   const x = await owner(t);
@@ -72,7 +74,7 @@ test("from a token to a teammate's first message: the relay is put there, the ap
   await x.post((await dana.setup()).relay!.code!, DANA); await until("an account", async () => (await dana.setup()).relay?.account === DANA.user);
   await dana.act({ do: "that-is-me", yes: true }); await dana.act({ do: "chat", plugin: null, agent: "agent-one" });
   await until("asked", async () => (await x.s.setup()).relay!.team?.asking.length === 1, 10_000);
-  const a = (await x.s.setup()).relay!.team!.asking[0]!; assert.deepEqual([a.user, a.name], [DANA.user, "Dana's laptop"]);
+  const a = (await x.s.setup()).relay!.team!.asking[0]!; assert.deepEqual([a.user, a.name], [DANA.user, "Dana's laptop"]); assert.match(a.url, new RegExp(`${DANA.user}$`), "whose account it is, to look at first");
   await x.s.act({ do: "approve", device: a.device, user: a.user }); await until("in", async () => (await dana.setup()).relay?.state === "connected");
   await x.post("Hello there", DANA);
   await until("the agent has it", () => (dana as any).agents.sent.length === 1);
@@ -86,6 +88,12 @@ test("from a token to a teammate's first message: the relay is put there, the ap
   await until("she is told", async () => (await dana.setup()).relay?.state === "removed");
   assert.deepEqual([x.cf.script, x.s.link.info(), (await x.share()).state, (await x.s.setup()).person], [null, null, "none", null]);
   assert.doesNotMatch(await kept(x.s.folder), new RegExp(`relay|${SECRET}`));
+});
+test("an agent that runs commands without asking is known by Paseo's mark, and by its mode's name where the mark is missing", () => {
+  const modes = (free?: boolean) => [{ id: "default" }, { id: "bypassPermissions", ...(free === undefined ? {} : { isUnattended: free }) }];
+  assert.deepEqual([modes(true), modes(), modes(false)].map(m => runsFree({ currentModeId: "bypassPermissions", availableModes: m })), [true, true, false]);
+  for (const id of ["default", null, undefined]) assert.equal(runsFree({ currentModeId: id, availableModes: modes(true) }), false);
+  assert.equal(runsFree({ currentModeId: "full-access" }), true);
 });
 test("a restart in the middle: the address and this computer's keys are still there; a wrong signing secret can be put right", async t => {
   const x = await owner(t); await x.made();

@@ -12,14 +12,17 @@ export const moveView = z.object({
   plugin: z.string().nullable(), name: z.string().nullable(), team: z.string().nullable(), until: z.number().nullable(), why: z.string().nullable(),
 });
 export type MoveView = z.infer<typeof moveView>;
+const member = z.object({ device: z.string(), /** The computer. */ name: z.string(), user: z.string() });
+/** What the relay says to its owner. `url` in the view: that account's page in Slack, since the relay knows no names. */
+export const relayPeople = z.object({ people: z.array(member.extend({ owner: z.boolean(), connected: z.boolean() })), asking: z.array(member) });
 /** This computer in a team's app, behind a relay (docs/relay.md). `why`: the last message that was thrown away, and why. */
 export const relayView = z.object({
   state: z.enum(["off", "connecting", "joining", "is-this-you", "waiting-for-ok", "connected", "removed", "refused"]), host: z.string(), owner: z.boolean(),
   code: z.string().nullable(), account: z.string().nullable(), accountUrl: z.string().nullable(), thrownAway: z.number(), why: z.string().nullable(), lastError: z.string().nullable(),
   /** The owner's computer only. Null: not the owner's, or the relay didn't say. */
   team: z.object({
-    people: z.array(z.object({ device: z.string(), name: z.string(), user: z.string(), owner: z.boolean(), connected: z.boolean() })),
-    asking: z.array(z.object({ device: z.string(), name: z.string(), user: z.string() })),
+    people: z.array(member.extend({ owner: z.boolean(), connected: z.boolean(), url: z.string() })),
+    asking: z.array(member.extend({ url: z.string() })),
   }).nullable(),
 });
 export type RelayView = z.infer<typeof relayView>;
@@ -42,7 +45,7 @@ export const setupView = z.object({
   code: z.object({ state: z.enum(["open", "expired"]), code: z.string().nullable(), expiresAt: z.number(), left: z.number().nullable() }).nullable(),
   person: z.object({ id: z.string(), user: z.string() }).nullable(),
   /** A plugin or an agent. `there`: the plugin runs, the agent isn't archived. */
-  chat: z.object({ plugin: z.string().nullable(), agent: z.string().nullable(), label: z.string(), there: z.boolean() }).nullable(),
+  chat: z.object({ plugin: z.string().nullable(), agent: z.string().nullable(), label: z.string(), there: z.boolean(), /** It runs commands without asking first. */ free: z.boolean() }).nullable(),
   menu: z.object({ plugin: z.string(), label: z.string(), there: z.boolean() }).nullable(),
   offers: z.array(z.object({ plugin: z.string(), label: z.string(), chat: z.boolean(), menu: z.boolean() })),
   /** The menu needs one more permission that this app doesn't have yet. */

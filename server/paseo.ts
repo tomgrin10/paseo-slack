@@ -24,7 +24,7 @@ type Client = {
   refreshAgent(id: string): Promise<unknown>;
 };
 type Project = { projectName?: string } | null;
-type Snapshot = { id: string; title: string | null; status: string; archivedAt?: string | null; nextTurnPending?: boolean; pendingPermissions?: { id: string }[]; labels?: Record<string, string> };
+type Snapshot = { id: string; title: string | null; status: string; archivedAt?: string | null; nextTurnPending?: boolean; pendingPermissions?: { id: string }[]; labels?: Record<string, string>; currentModeId?: string | null; availableModes?: { id: string; isUnattended?: boolean }[] };
 export type Row = { provider?: string; turnId?: string | null; timestamp: string; item: { type: string; text?: string; callId?: string; name?: string; metadata?: { title?: unknown } | null; clientMessageId?: string; messageId?: string } };
 /** What Paseo shows as a line of its own, though it asked the agent something: another agent, a schedule, a pull request. */
 const ASKED = /^paseo-(agent-message|system|change-request):/;
@@ -111,7 +111,10 @@ export class PaseoLink {
   }
 }
 
-const infoOf = (a: Snapshot, project: Project): AgentInfo => ({ id: a.id, title: a.title?.trim() || "An agent without a name", status: a.status, archived: !!a.archivedAt, project: project?.projectName ?? null, next: !!a.nextTurnPending, asks: (a.pendingPermissions ?? []).map(p => p.id) });
+/** Modes that skip every question. Paseo marks them for some agents and not for others of the same kind, so they are known by name too. */
+const FREE = new Set(["bypassPermissions", "full-access", "allow-all", "full"]);
+export const runsFree = (a: Pick<Snapshot, "currentModeId" | "availableModes">): boolean => a.availableModes?.find(m => m.id === a.currentModeId)?.isUnattended ?? FREE.has(a.currentModeId ?? "");
+const infoOf = (a: Snapshot, project: Project): AgentInfo => ({ id: a.id, title: a.title?.trim() || "An agent without a name", status: a.status, archived: !!a.archivedAt, project: project?.projectName ?? null, next: !!a.nextTurnPending, asks: (a.pendingPermissions ?? []).map(p => p.id), free: runsFree(a) });
 /**
  * Calls that only keep a plugin's books, which a reminder at the end of a turn asks for (Follow-up, Smart Session), and
  * the search for a tool: no work of the person's. Paseo has no mark for such a reminder, so they are known by name. What a

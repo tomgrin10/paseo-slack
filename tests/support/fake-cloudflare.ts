@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { slackHost, workerd } from "./workerd.ts";
 
 /** Cloudflare's API as far as the plugin uses it. What is uploaded really runs, in Cloudflare's own engine on this computer. */
@@ -7,6 +7,7 @@ export const ACCOUNT = "0123456789abcdef0123456789abcdef", OTHER = "fedcba987654
 export async function fakeCloudflare() {
   const slack = await slackHost(), x = {
     slack, calls: [] as string[], accounts: [{ id: ACCOUNT, name: "Acme Example" }], sub: null as string | null, on: false, /** The next call with this method is refused. */ fail: null as [string, number] | null,
+    /** Uploads wait for it. */ hold: null as Promise<void> | null, /** The new address doesn't answer yet. */ quiet: false,
     script: null as string | null, metadata: null as any, relay: null as Awaited<ReturnType<typeof workerd>> | null,
     base: "",
     /** The relay's public address, on this computer. */
@@ -26,6 +27,7 @@ export async function fakeCloudflare() {
     if (!m || m[1] !== ACCOUNT) return say(404, null, "not found");
     if (m[3]) { if (JSON.parse(String(body)).previews_enabled !== false) return say(400, null, "previews are one more door"); x.on = JSON.parse(String(body)).enabled; return say(200, { enabled: x.on }); }
     if (r.method === "DELETE") { if (m[2] !== x.script) return say(404, null, "not found"); await x.relay?.end(); x.relay = null; x.script = null; return say(200, null); }
+    await x.hold;
     const form = await new Response(body, { headers: { "content-type": r.headers["content-type"]! } }).formData(), modules: { name: string; text: string }[] = [];
     x.metadata = JSON.parse(await (form.get("metadata") as Blob).text());
     for (const [name, f] of form) if (name !== "metadata") modules.push({ name, text: await (f as Blob).text() });
@@ -33,6 +35,12 @@ export async function fakeCloudflare() {
     x.script = m[2]!;
     x.relay = await workerd({ modules, internet: slack.port, env: Object.fromEntries(x.metadata.bindings.filter((b: any) => b.type === "secret_text").map((b: any) => [b.name, b.text])) });
     say(200, { id: x.script });
+  });
+  // A Paseo that has this for Cloudflare looks for the relay here too (relayOpener).
+  server.on("upgrade", (r, from, head) => {
+    if (!x.relay || x.quiet) return void from.destroy();
+    const to = connect(x.relay.port, "127.0.0.1", () => { to.write(`${r.method} ${r.url} HTTP/1.1\r\n${Object.entries(r.headers).map(([k, v]) => `${k}: ${v}`).join("\r\n")}\r\n\r\n`); to.write(head); from.pipe(to).pipe(from); });
+    for (const s of [from, to]) s.on("error", () => { from.destroy(); to.destroy(); });
   });
   await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
   x.base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

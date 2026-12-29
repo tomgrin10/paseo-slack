@@ -18,7 +18,7 @@ import { Move } from "./move.ts";
 import { RelayLink } from "./relay/link.ts";
 import { relayApi, throughRelay } from "./relay/api.ts";
 import { Share } from "./relay/share.ts";
-import { CLOUDFLARE_TOKEN, TOKEN_LINK } from "./relay/cloudflare-api.ts";
+import { CLOUDFLARE_TOKEN, CloudflareError, relayOpener, TOKEN_LINK } from "./relay/cloudflare-api.ts";
 import { menu, MENU_MS } from "./menu.ts";
 import { readEnvelope, readHistory } from "./events.ts";
 import { addressOf, homeOf, SlackError } from "./slack-api.ts";
@@ -26,7 +26,7 @@ import type { PluginCallResult } from "./call-plugin/index.ts";
 import type { PostedRow } from "../shared/chat.ts";
 import { MENU_TAKERS, menuAnswerSchema, PLUGIN_ID, type ChatDelivery, savedSchema, type MenuCall } from "../shared/contract.ts";
 import type { SendInput } from "./out.ts";
-import { relayView, type ActInput, type PasteAnswer, type RelayView, type SetupView } from "../shared/setup.ts";
+import { relayPeople, type ActInput, type PasteAnswer, type RelayView, type SetupView } from "../shared/setup.ts";
 import { BOT_TOKEN_SHAPE, createLink, dmUrl, manifestText, MENU_SCOPE, SLACK_BOT_TOKEN } from "../shared/slack.ts";
 import { appPages, explainSlackError, readToken } from "../shared/slack-setup/index.mjs";
 
@@ -97,8 +97,8 @@ export class SlackService {
   private offers: Record<string, Offer> | null = null;
   private suggested: Promise<string | null> | null = null;
 
-  constructor(o: ServiceOptions) {
-    this.o = o;
+  constructor(options: ServiceOptions) {
+    const o = this.o = { ...options, open: options.open ?? relayOpener() };
     const home = o.paseoHome ?? process.env.PASEO_HOME ?? join(homedir(), ".paseo"), data = join(home, "plugin-data");
     this.directory = join(data, "slack");
     this.owner = new LineOwner({ directory: join(data, "slack-line"), me: PLUGIN_ID, now: o.now });
@@ -280,8 +280,8 @@ export class SlackService {
     const to = await this.share.there();
     if (!to) throw new Error("There is no relay from here.");
     // So the others' Paseos say so, and don't look for it for ever.
-    if (token && this.link.status().state === "connected") await Promise.race([(async () => { const { people } = relayView.shape.team.parse(await this.link.people())!; await Promise.all(people.filter(p => !p.owner).map(p => this.link.remove(p.device))); })().catch(() => undefined), sleep(LINK_MS)]);
-    await this.share.remove(token);
+    if (token && this.link.status().state === "connected") await Promise.race([(async () => { const { people } = relayPeople.parse(await this.link.people()); await Promise.all(people.filter(p => !p.owner).map(p => this.link.remove(p.device))); })().catch(() => undefined), sleep(LINK_MS)]);
+    await this.share.remove(token).catch((error: unknown) => { throw error instanceof CloudflareError ? new Error(`${error.message} ${error.fix}`) : error; });
     await this.clear();
   }
   private asking: { at: number; team: RelayView["team"] } = { at: 0, team: null };
@@ -293,8 +293,8 @@ export class SlackService {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const said = await Promise.race([this.link.people().catch(() => null), new Promise<null>(r => { timer = setTimeout(() => r(null), LINK_MS); })]);
       clearTimeout(timer);
-      const team = relayView.shape.team.safeParse(said);
-      this.asking = { at: Date.now(), team: team.success ? team.data : null };
+      const team = relayPeople.safeParse(said), page = <T extends { user: string }>(p: T) => ({ ...p, url: accountUrl(t.home, t.team, p.user) });
+      this.asking = { at: Date.now(), team: team.success ? { people: team.data.people.map(page), asking: team.data.asking.map(page) } : null };
     }
     return { state: s.state, host: new URL(t.url).host, owner: s.owner, code: s.code, account: s.account, accountUrl: s.account && accountUrl(t.home, t.team, s.account), thrownAway: s.thrownAway, why: s.lastWhy, lastError: s.lastError, team: this.asking.team };
   }
@@ -481,14 +481,14 @@ export class SlackService {
     const there = (x: PluginTarget | null) => x && { plugin: x.plugin, label: offers[x.plugin]?.label ?? x.plugin, there: running ? running.has(x.plugin) : true };
     const c = p?.chat ?? null, a = c?.kind === "agent" ? await this.agents.get(c.agent).catch(() => undefined) : null;
     // Couldn't be asked: nothing is said about whether it is there.
-    const chat = c?.kind === "agent" ? { plugin: null, agent: c.agent, label: a?.title ?? c.label, there: a === undefined || !!a && !a.archived } : c && { ...there(c)!, agent: null };
+    const chat = c?.kind === "agent" ? { plugin: null, agent: c.agent, label: a?.title ?? c.label, there: a === undefined || !!a && !a.archived, free: !!a?.free } : c && { ...there(c)!, agent: null, free: false };
     const name = i.name ?? (on ? "" : await (this.suggested ??= this.o.suggestName?.() ?? Promise.resolve(null)) ?? "");
     const list = Object.entries(offers).filter(([id]) => !running || running.has(id)).map(([plugin, f]) => ({ plugin, label: f.label, chat: !!f.chat, menu: !!f.menu && !i.relay })).filter(f => !i.relay || f.chat);
     const wantsMenu = !!p?.menu || list.some(f => f.menu), appRefused = on && !i.relay && t.state === "unauthorized";
     const pages = appPages(b.appId ?? i.app), sh = await this.share.view();
     return {
       connected: on, state: on ? t.state : "off", reason: t.reason, lastError: t.lastError, others: this.others >= 2,
-      team: on ? i.team?.name ?? null : null, app: on ? i.app : null, dmUrl: on ? dmUrl(i.team?.id, i.app) : null,
+      team: on || i.relay ? i.team?.name ?? null : null, app: on ? i.app : null, dmUrl: on || i.relay ? dmUrl(i.team?.id, i.app) : null,
       pages: { app: manifestPage(b.appId ?? i.app), appLevelTokens: pages.appLevelTokens, oauth: pages.oauth, install: pages.install },
       name, manifest: manifestText(name, wantsMenu), createLink: createLink(name, wantsMenu),
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",

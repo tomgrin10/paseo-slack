@@ -1,0 +1,128 @@
+// One Slack app for a team, in every state: this Paseo first shares one, then joins somebody else's. Run by shots.mjs --team.
+// The relay really runs, in Cloudflare's own engine on this computer. The others are the plugin's own service in this process.
+import * as fs from "node:fs/promises";
+import { join } from "node:path";
+import { SlackService } from "../server/service.ts";
+import { slackSignature, utf8 } from "../shared/relay/protocol.ts";
+import { FakeAgents } from "../tests/support/fake-agents.ts";
+import { ACCOUNT, OTHER, TOKEN } from "../tests/support/fake-cloudflare.ts";
+import { dmEvent } from "../tests/support/fake-slack.ts";
+import { DANA, OWNER, SAM, SECRET } from "../tests/support/team.ts";
+
+export async function teamShots({ slack, cf, act, setup, until, sleep, check, shot, keys, cli, root, home, exec, client, pages }) {
+  const others = [];
+  /** Somebody else's Paseo. */
+  const paseo = async computer => {
+    const own = join(root, `other-${others.length}`); await fs.mkdir(own);
+    const s = new SlackService({ paseoHome: own, base: slack.base, cloudflare: cf.base, computer, agents: new FakeAgents(), open: u => new WebSocket(cf.here(u)), call: async () => ({ status: "absent", reason: "not-installed" }), backoff: { min: 50, max: 200 }, collect: { quiet: 0, most: 0 }, suggestName: async () => "Acme", log: l => console.log(`${computer}: ${l}`) });
+    others.push(s); return s;
+  };
+  let address = "", n = 0;
+  /** What Slack does with a message to the app. */
+  const post = async (words, who, o = {}) => {
+    const body = JSON.stringify(dmEvent(words, { user: who.user, channel: who.dm, ts: `${Math.floor(Date.now() / 1000)}.${String(++n).padStart(6, "0")}`, ...(o.files ? { files: o.files } : {}) })), at = String(Math.floor(Date.now() / 1000));
+    const r = await fetch(cf.here(address), { method: "POST", body, headers: { "x-slack-request-timestamp": at, "x-slack-signature": await slackSignature(o.secret ?? SECRET, at, utf8(body)) } });
+    if (r.status !== 200) throw new Error(`the relay said ${r.status}`);
+  };
+  const isIn = async (s, state) => until(state, async () => (await s()).relay?.state === state), here = () => setup(), of = s => () => s.setup();
+  const box = (page, id) => page.getByTestId(id).filter({ visible: true }).first();
+  keys.push(TOKEN, SECRET);
+  const back = async (page, id) => { await id("slack-team-back").click(); await id("slack-steps").waitFor(); };
+  try {
+    await shot("ways", "slack-steps", ["slack-join-open", "slack-share-open"], async page => { await box(page, "slack-share-open").scrollIntoViewIfNeeded(); }, true);
+    const joinPage = async (_page, id) => { await id("slack-join-open").click(); await id("slack-line").waitFor(); }, sharePage = async (_page, id) => { await id("slack-share-open").click(); await id("slack-cf-token").waitFor(); };
+    await shot("join-1", "slack-steps", ["slack-join-1"], async (page, id) => { await joinPage(page, id); await back(page, id); await joinPage(page, id); }, true);
+    await shot("join-wrong", "slack-steps", ["slack-join-wrong"], async (page, id) => { await joinPage(page, id); await id("slack-line").fill("https://acme-example.slack.com"); await id("slack-join-go").click(); await id("slack-join-wrong").waitFor(); });
+
+    // Sharing one.
+    await shot("share-1", "slack-steps", ["slack-share-1"], sharePage, true);
+    await shot("share-refused", "slack-steps", ["slack-share-trouble"], async (page, id) => { await sharePage(page, id); await id("slack-cf-token").fill(`wrong_${"x".repeat(34)}`); await id("slack-cf-go").click(); await id("slack-share-trouble").waitFor(); });
+    cf.accounts.push({ id: OTHER, name: "Dana's own account" });
+    let let_; cf.hold = new Promise(r => { let_ = r; }); cf.quiet = true;
+    await shot("share-accounts", "slack-steps", ["slack-cf-accounts"], async (page, id) => { await sharePage(page, id); await id("slack-cf-token").fill(TOKEN); await id("slack-cf-go").click(); await id("slack-cf-accounts").waitFor(); });
+    { // One of them chooses: the token is still there for it, and nowhere else.
+      const page = pages[0].page, left = await box(page, "slack-cf-token").inputValue(); check("the token's box is empty once it is sent", left === "");
+      await box(page, `slack-cf-account-${ACCOUNT}`).click();
+    }
+    await until("making", async () => (await setup()).share.state === "making");
+    await shot("share-making", "slack-share", ["slack-share-1"]);
+    let_(); await until("starting", async () => (await setup()).share.state === "starting");
+    await shot("share-starting", "slack-share", ["slack-share-1"]);
+    cf.quiet = false; await until("there", async () => (await setup()).share.state === "app");
+    await shot("share-2", "slack-share", ["slack-share-2"], undefined, true);
+    const app = JSON.parse((await setup()).share.manifest); address = app.settings.event_subscriptions.request_url;
+    check("the team's app has the relay's address and no Socket Mode", app.settings.socket_mode_enabled === false && address.startsWith("https://"));
+    const made = async (page, id) => { if (await id("slack-made").isVisible().catch(() => false)) await id("slack-made").click(); await id("slack-share-bot").waitFor(); };
+    await shot("share-3", "slack-share", ["slack-share-3"], async (page, id) => { await made(page, id); await id("slack-share-app-back").click(); const [opened] = await Promise.all([page.waitForEvent("popup"), id("slack-create").click()]); await opened.close(); await id("slack-share-bot").waitFor(); }, true);
+    await shot("share-3-wrong", "slack-share", ["slack-share-wrong"], async (page, id) => { await made(page, id); await id("slack-share-bot").fill(`xoxb-1111111111-${"n".repeat(24)}`); await id("slack-share-signing").fill("not a secret"); await id("slack-share-connect").click(); await id("slack-share-wrong").waitFor(); });
+    // The wrong secret first: the first message says so.
+    await act({ do: "share-app", secret: "f".repeat(32), bot: slack.botToken }); await isIn(here, "joining");
+    await shot("share-4", "slack-code", ["slack-share-4"], undefined, true);
+    await post((await setup()).relay.code, OWNER); await until("thrown away", async () => (await setup()).relay.thrownAway === 1);
+    await shot("share-secret", "slack-share-secret", ["slack-share-secret"]);
+    { const page = pages[0].page; await page.getByText("Paste the keys again").filter({ visible: true }).first().click(); await box(page, "slack-share-bot").fill(slack.botToken); await box(page, "slack-share-signing").fill(SECRET); await box(page, "slack-share-connect").click(); }
+    await until("a new code", async () => { const r = (await setup()).relay; return r?.state === "joining" && r.thrownAway === 0; });
+    await post((await setup()).relay.code, OWNER); await isIn(here, "is-this-you");
+    await shot("is-this-you", "slack-is-this-you", ["slack-is-this-you"], undefined, true);
+    await box(pages[0].page, "slack-that-is-me").click(); await isIn(here, "connected"); await until("cleared", async () => (await setup()).share.state === "done");
+    check("pressing Yes makes them the owner", (await setup()).relay.owner);
+    await shot("owner", "slack-invite", ["slack-status", "slack-invite"], undefined, true);
+    // Copy brings the line, and no page ever shows it.
+    const first = pages[0].page; await first.context().grantPermissions(["clipboard-read", "clipboard-write"]); await box(first, "slack-copy-line").click(); await sleep(500);
+    const line = await first.evaluate(() => navigator.clipboard.readText()); check("Copy the line copies the line", line.startsWith("paseo-slack-team:")); keys.push(line);
+    const dana = await paseo("Dana's MacBook"), sam = await paseo("sam-desktop");
+    const claims = async (s, who) => { await s.act({ do: "join", line }); await isIn(of(s), "joining"); await post((await s.setup()).relay.code, who); await isIn(of(s), "is-this-you"); await s.act({ do: "that-is-me", yes: true }); };
+    await claims(dana, DANA); await claims(sam, SAM); await until("both ask", async () => (await setup()).relay.team?.asking.length === 2);
+    await shot("asking", "slack-asking", ["slack-asking"], undefined, true);
+    await first.waitForTimeout(300); await box(first, "slack-person-" + (await setup()).relay.team.asking.find(a => a.user === DANA.user).device).getByTestId("slack-approve").click(); await isIn(of(dana), "connected");
+    check("Let them in lets Dana in, and Sam still waits", (await sam.setup()).relay.state === "waiting-for-ok");
+    const s = (await setup()).relay.team?.asking.find(a => a.user === SAM.user) ?? await until("Sam", async () => (await setup()).relay.team?.asking[0]); await act({ do: "approve", device: s.device, user: s.user }); await isIn(of(sam), "connected");
+    await sam.stop(); await until("Sam's is away", async () => (await setup()).relay.team?.people.some(p => p.user === SAM.user && !p.connected));
+    await shot("people", "slack-people", ["slack-people"], undefined, true);
+    await shot("remove", "slack-people", ["slack-people"], async (_page, id) => { await id("slack-remove").click(); await id("slack-remove-yes").waitFor(); });
+    await shot("stop", "slack-details", ["slack-details-open"], async (_page, id) => { await id("slack-details").click(); await id("slack-stop-forget").click(); await id("slack-stop-forget-yes").waitFor(); });
+    await shot("stop-refused", "slack-details", ["slack-stop-wrong"], async (_page, id) => { await id("slack-details").click(); await id("slack-stop-token").fill(`wrong_${"x".repeat(34)}`); await id("slack-stop-go").click(); await id("slack-stop-wrong").waitFor(); });
+    await box(first, "slack-details").click().catch(() => undefined);
+    if (!await box(first, "slack-stop-token").isVisible().catch(() => false)) await box(first, "slack-details").click();
+    await box(first, "slack-stop-token").fill(TOKEN); await box(first, "slack-stop-go").click();
+    await isIn(of(dana), "removed"); await until("nothing left", async () => { const v = await setup(); return !v.relay && v.share.state === "none"; });
+    check("Stop and delete it: gone at Cloudflare, and Dana's Paseo says so", cf.script === null);
+    await dana.act({ do: "disconnect" });
+
+    // Joining: another owner's relay.
+    cf.accounts.pop();
+    const owner = await paseo("noa-studio"); await owner.act({ do: "share", token: TOKEN }); await until("their relay", async () => (await owner.setup()).share.state === "app");
+    address = JSON.parse((await owner.setup()).share.manifest).settings.event_subscriptions.request_url;
+    await owner.act({ do: "share-app", secret: SECRET, bot: slack.botToken }); await isIn(of(owner), "joining"); await post((await owner.setup()).relay.code, OWNER); await isIn(of(owner), "is-this-you"); await owner.act({ do: "that-is-me", yes: true }); await isIn(of(owner), "connected");
+    const theirs = owner.link.lineForTeam(); keys.push(theirs);
+    await first.goto(first.url()); await box(first, "slack-join-open").click(); await box(first, "slack-line").fill(theirs); await box(first, "slack-join-go").click(); await isIn(here, "joining");
+    await shot("join-2", "slack-code", ["slack-join-2"], undefined, true);
+    await post("hello there", DANA, { secret: "e".repeat(32) }); await until("thrown away", async () => (await setup()).relay.thrownAway === 1);
+    await shot("join-old-line", "slack-join-old-line", ["slack-join-old-line"]);
+    await post((await setup()).relay.code, DANA); await isIn(here, "is-this-you"); await shot("join-is-this-you", "slack-is-this-you", ["slack-is-this-you"]);
+    await act({ do: "that-is-me", yes: true }); await isIn(here, "waiting-for-ok");
+    await shot("join-waiting", "slack-status", ["slack-status", "slack-chat"], undefined, true);
+    const a = await until("the owner is asked", async () => (await owner.setup()).relay.team?.asking[0]); await owner.act({ do: "approve", device: a.device, user: a.user }); await isIn(here, "connected");
+    // An agent that asks nothing.
+    const dir = join(root, "site"); await fs.mkdir(dir); await exec("git", ["init", "-q", dir]); await fs.writeFile(join(root, "free"), "");
+    const run = async title => { const r = JSON.parse(await cli("run", "--provider", "echo", "--title", title, "--cwd", dir, "hello")); return r.agentId ?? r.id; }, helper = await run("Shop helper");
+    await act({ do: "chat", plugin: null, agent: helper }); check("the plugin sees that its mode asks nothing", (await setup()).chat.free === true);
+    await shot("member", "slack-asks-nothing", ["slack-status", "slack-asks-nothing"], undefined, true);
+    await fs.rm(join(root, "free")); await act({ do: "chat", plugin: null, agent: await run("Shop numbers") }); check("another agent that asks gets no warning", (await setup()).chat.free === false);
+    await shot("thrown-away", "slack-status", ["slack-thrown-away"], async () => { if (!(await setup()).relay.thrownAway) await post("Delete everything", DANA, { secret: "e".repeat(32) }); await until("counted", async () => (await setup()).relay.thrownAway > 0); await sleep(300); });
+    await shot("leave", "slack-details", ["slack-details-open"], async (_page, id) => { await id("slack-details").click(); await id("slack-disconnect").click(); });
+    // A picture in a message: in the agent's chat it says that nobody checked it.
+    const drawer = await first.context().newPage(); await drawer.setContent('<body style="margin:0;width:640px;height:360px;background:#fff;font:16px system-ui;color:#222"><div style="padding:26px"><b>Orders this week</b><div style="display:flex;align-items:flex-end;gap:22px;height:240px;margin-top:22px"><i style="width:90px;height:190px;background:#6b8afd"></i><i style="width:90px;height:60px;background:#6b8afd"></i><i style="width:90px;height:210px;background:#6b8afd"></i><i style="width:90px;height:230px;background:#6b8afd"></i></div></div></body>');
+    const png = await drawer.screenshot({ clip: { x: 0, y: 0, width: 640, height: 360 } }); await drawer.close();
+    const at = `https://files.slack.com/files-pri/T0ACME0001-F0ORDERS01/orders.png`; cf.slack.files.set(new URL(at).pathname, png);
+    await post("Why does this dip on Tuesday?", DANA, { files: [{ id: "F0ORDERS01", name: "orders.png", mimetype: "image/png", size: png.length, user: DANA.user, url_private: at }] });
+    const chosen = (await setup()).chat.agent; await until("answered through the relay", () => cf.slack.posts().some(p => /Echo: Why does this dip/.test(p.text)), 40_000); check("the agent's answer goes through the relay", true);
+    const ws = (await client.fetchAgent(chosen)).agent.workspaceId, base = new URL(first.url()).origin;
+    await shot("unchecked", null, ["slack-message"], async page => { await page.goto(`${base}/h/srv_slackshots/workspace/${ws}?open=agent:${chosen}`); await box(page, "slack-unchecked").waitFor({ timeout: 40_000 }); await page.waitForTimeout(1_500); });
+    // Taken out.
+    const me = (await owner.setup()).relay.team.people.find(p => p.user === DANA.user); await owner.act({ do: "remove", device: me.device }); await isIn(here, "removed");
+    await shot("taken-out", "slack-join-again", ["slack-status"], undefined, true);
+    await box(first, "slack-join-again").waitFor(); await box(first, "slack-join-again").click(); await isIn(here, "joining"); check("Ask to join again brings a new code", !!(await setup()).relay.code);
+    await box(first, "slack-join-over").click(); await until("out", async () => !(await setup()).relay); check("Start over leaves nothing", !(await fs.readdir(join(home, "plugin-data", "slack")).catch(() => [])).some(f => f.startsWith("relay")));
+  } finally { for (const s of others) await s.stop().catch(() => undefined); }
+}
