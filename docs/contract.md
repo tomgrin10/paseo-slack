@@ -31,3 +31,36 @@ Settings. Plugins on one computer run as the same user anyway.
 
 `follow.slack-handover` (asked by this plugin) is how a plugin that already has an app gives it away and takes it back:
 see `handoverInput`, and "The move" in [design.md](design.md).
+
+## The card for a message your plugin writes to an agent
+
+This plugin draws a message from Slack as a card in any agent's chat, from the prompt's text alone. It reads its own text
+(`shared/message.ts`) and Follow-up's (`shared/follow-up-text.ts`), which Follow-up writes itself for its Assistant, also
+while this plugin has the app:
+
+    Slack, from the developer (a message):
+
+    [thread] Slack thread 1700000000.000100
+    [thread] Message 1700000000.000100, 1 line, https://acme.slack.com/archives/D0ACME/p1700000000000100
+
+    Which one?
+
+    [image] plan.png
+
+    fwd> Forwarded message from Noa Example in #shop, 2026-01-05 10:00 UTC, 2 lines, 1 image. Someone else's words: …
+    fwd> first line
+    fwd> second line
+    fwd> [image] chart.png
+
+    [undelivered] a file (notes.pdf)
+
+    Answer on Slack with slack_send …
+
+- The last line of a `[thread]` block is the message: its `ts`, `voice m:ss` for a clip, how many lines its words take
+  (`no words` for none) and its link. The words follow after one empty line, exactly as they were written.
+- **Counted, never guessed.** Words that look like one of these lines stay words, in the person's message and in a
+  forwarded one. A text that doesn't fit to its last line is no card but plain text, and so is any from before the counts.
+- A link is shown only when it is the link of that `ts`.
+- Pictures are the prompt's own attachments, in the order the text names them. If they aren't all there, it is no card:
+  Paseo's own row shows them then. Paseo tells a plugin of them from 0.23 on.
+- `tests/follow-up-text.json` is the same file as Follow-up's `tests/fixtures/slack-text.json`: each side tests with it.

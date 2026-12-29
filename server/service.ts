@@ -91,7 +91,7 @@ export class SlackService {
     this.owner = new LineOwner({ directory: join(data, "slack-line"), me: PLUGIN_ID, now: o.now });
     this.lock = new WorkerLock(join(this.directory, "worker.lock"), o.lock);
     this.line = new Line({ directory: this.directory, secrets: join(home, "secrets"), base: o.base, now: o.now, allowed: app => this.move.holds(app) });
-    this.files = new Files({ directory: this.directory, token: () => this.line.botToken(), base: this.line.base });
+    this.files = new Files({ directory: this.directory, home, token: () => this.line.botToken(), base: this.line.base });
     this.out = new Out({ file: sentFile(this.directory), api: fn => this.line.withApi(fn), clean: t => this.line.clean(t),
       to: async id => { const p = await this.line.person(id); return p && { id: p.id, dm: await this.inbox.dm(p.id) }; } });
     this.threads = new Threads(threadsFile(this.directory));
