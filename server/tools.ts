@@ -76,21 +76,24 @@ function quickly(q: NonNullable<SetupView["share"]["quick"]>, s: SetupView["shar
     case "claim": return q.claim ? `The relay is made. The user has to keep it at Cloudflare until ${new Date(q.until!).toISOString()}, else Cloudflare deletes it. ${own}` : `The time to keep the relay at Cloudflare is over. ${WHERE} asks the user whether Cloudflare shows it in their account. ${own}`;
     case "starting": return `The relay is kept, and its address has to answer for a minute, so that Slack finds it. ${s.late ? `${s.late.problem} ${s.late.fix}` : "Look again."}`;
     case "key": return `The relay runs at ${s.host}. Next Slack makes the app from a key that the user copies there and pastes in ${WHERE}. That key can change every app they have: never take it in a chat or as a secret. ${own}`;
-    case "allow": return `The Slack app is made. The user presses Open Slack in ${WHERE}, then Allow. ${own}${q.wrong ? ` The last try: ${q.wrong}` : ""}`;
+    case "allow": return `The Slack app is made. The user presses Open Slack in ${WHERE}, then Allow.${q.account ? ` The app will answer only ${q.account.name ? `@${q.account.name}` : "the account the key belongs to"}. If that isn't the user, they press That's not me there.` : ""} ${own}${q.wrong ? ` The last try: ${q.wrong}` : ""}`;
     default: return "The Slack app is installed. The user connects their account next.";
   }
 }
 /** The plugin forgets it, but at Cloudflare it goes on for ever. */
 const tokenOver = (s: SetupView["share"]) => `The token isn't needed any more. The user deletes it at Cloudflare, ${s.tokensPage} , and the attached secret too.`;
+/** Whoever joined the app that isn't used any more is left there. */
+const others = (n: number | null): string => n === 0 ? "" : `${n === null ? "Other people may still be" : n === 1 ? "1 other person is still" : `${n} other people are still`} in it: it goes on for them, but nobody can let anybody in or put anybody out there any more. The user invites them to the one in use first. `;
 /** Settings in a few lines of text. Never a key. */
 export function describe(v: SetupView & Partial<Pick<PageView, "beside">>): string {
   const at = (n: number) => new Date(n).toISOString();
   const m = v.move;
   const { next, other } = v.beside ?? {}, lines = [
     next ? `A new Slack app is being set up beside this one, which goes on until the new one works. ${sharing(next.share) ?? `The user goes on in ${WHERE}: they press Set it up.`}` : null,
-    other ? `Another Slack app of the user's${other.team ? ` in ${other.team}` : ""} is kept here and quiet, the ${other.newer ? "newer" : "older"} one. do: app-other uses it instead of this one. do: app-keep keeps this one and forgets the other; the user then deletes that one at ${other.page}${other.relay ? ` and its relay, the Worker ${other.relay.name}, at ${other.relay.page}` : ""} .` : null,
+    other ? `Another Slack app of the user's${other.team ? ` in ${other.team}` : ""} is kept here and quiet, the ${other.newer ? "newer" : "older"} one. do: app-other uses it instead of this one. ${others(other.people)}do: app-keep keeps this one and forgets the other; the user then deletes that one at ${other.page}${other.relay ? ` and its relay, the Worker ${other.relay.name}, at ${other.relay.page}` : ""} .` : null,
     sharing(v.share),
-    v.share.keyLeft ? `The key the user made at Slack ${v.share.keyLeft.ended ? "is ended, but still listed there" : "may still work"}. They delete it at the bottom of https://api.slack.com/apps , and say so in ${WHERE}.` : null,
+    v.share.gone ? `The relay doesn't answer since Cloudflare's hour is over. If the user doesn't see it in their Cloudflare account, it is deleted for good: do: share-stop, then they set it up again.` : null,
+    v.share.keyLeft ? `The key the user made at Slack ${v.share.keyLeft.ended ? "is ended, but still listed there" : "may still work"}. They delete it at the bottom of https://api.slack.com/apps , and say so in ${WHERE}.${v.share.keyLeft.app ? " Slack may also have made an app that isn't used here: they look for it on the same page and delete it." : ""}` : null,
     v.share.update === "old" ? `There is a newer version of the relay. do: share-update, with a Cloudflare token.` : v.share.update ? "The newer relay is there, and Cloudflare switches to it within a few minutes." : null,
     v.join ? joins(v.join) : v.relay ? inTeam(v.relay) : v.share.state !== "none" ? null : !v.connected ? notYet(v)
       : v.state === "connected" ? `Connected to ${v.team} as app ${v.app}.`
@@ -211,9 +214,12 @@ export function slackTools(of: SlackService | Apps) {
             await at.shareAppFiles(i.secretFile ?? null, i.botKeyFile); return done();
           }
           case "app-other": case "app-keep":
-            if (!(await apps?.view())?.beside.other) return no("There is no other Slack app here.");
-            if (!i.confirm) return ask(ASKS[i.do]);
+          {
+            const other = (await apps?.view())?.beside.other;
+            if (!other) return no("There is no other Slack app here.");
+            if (!i.confirm) return ask(`${i.do === "app-keep" ? others(other.people) : ""}${ASKS[i.do]}`);
             await apps!.do(i.do === "app-other" ? "other" : "keep"); return done();
+          }
           case "share-update": {
             const { share } = await service.setup();
             if (share.update !== "old") return no(share.update ? "The newer relay is there already, and Cloudflare switches to it within a few minutes." : share.host ? "The relay is up to date." : "There is no relay from here.");

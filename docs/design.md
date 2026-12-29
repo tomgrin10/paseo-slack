@@ -142,12 +142,18 @@ set up, and which one is kept. Writing that file is the whole switch, so there i
 2. Once its person is in, it takes over by itself, with the same agent, the same choice for the message menu and the same name.
    The old one says in its chat that it is quiet now, clears its Home tab, stops, and then the file is written. If Paseo is stopped in between, the
    next start uses the old one until the file is written, and tries again.
-3. The old one is kept as it was, and doesn't run. "Go back to it" is the same switch the other way. What was written to it
+3. Before the switch the other people in the old app are counted. The page and `slack_setup` say how many are still in it. Their
+   computers use its relay themselves, so it goes on working for them. They aren't told by themselves: invite them to the new one first,
+   because once the old one is forgotten here nobody can let anybody in or put anybody out there.
+4. The old one is kept as it was, and doesn't run. "Go back to it" is the same switch the other way. What was written to it
    meanwhile waits at its relay for up to a day, or in the chat's history, and is read then.
-4. "The new one works" shows where the old app and its relay are deleted, and then forgets it here. That can't be undone.
+5. "The new one works" shows where the old app and its relay are deleted, and then forgets it here. That can't be undone.
 
 An answer the agent still owed in the old chat isn't posted there after the switch. It is in Paseo. Somebody who is in another
 person's team app leaves that one first.
+
+`key-left.json`, the reminder to delete a key at Slack, is in `plugin-data/slack` for all apps: the key is the person's, not an
+app's, and the reminder outlives the app it was used for.
 
 `apps.lock` is held by one worker, like `worker.lock` of each app: during a reload the second one waits, and reads the file only then.
 

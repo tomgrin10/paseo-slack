@@ -3,7 +3,7 @@ import { Text, View } from "react-native";
 import { SettingsSection } from "@getpaseo/plugin/client/ui";
 import type { AppsDo, PageView } from "../shared/setup.ts";
 import { Button } from "./kit";
-import { Busy, Card, Lines, Link, open, row, type Kit } from "./parts";
+import { Busy, Card, Lines, Link, open, row, Warning, type Kit } from "./parts";
 import type { Page } from "./settings";
 import { Share } from "./team";
 
@@ -12,11 +12,12 @@ export type Beside = { v: PageView; on: (id: string, what: AppsDo) => { loading:
 
 /** Instead of everything else, while they are at it. `page`: for the new one. */
 export function SettingUp({ page, beside, onHide }: { page: Page; beside: Beside; onHide: () => void }) {
-  const { kit } = page, { theme, compact, t } = kit, { v } = beside, name = v.team ? `Your app in ${v.team}` : "Your app of today";
+  const { kit } = page, { theme, compact, t } = kit, { v } = beside, mates = v.relay?.team?.people.filter(p => !p.owner).length ?? 0, name = v.team ? `Your app in ${v.team}` : "Your app of today";
   if (v.beside.switching) return <SettingsSection title="Your new app"><Card kit={kit} testID="slack-beside-switching"><Busy kit={kit} words="It works. Switching to it" /><Text style={t.meta}>That takes a few seconds.</Text></Card></SettingsSection>;
   return <>
     <View style={{ marginBottom: 20 }}><Card kit={kit} testID="slack-beside-now">
       <Text style={t.body}>{`${name} goes on as it is. The new one takes over when it works${v.chat ? `, and ${v.chat.label} answers there too` : ""}. You can go back.`}</Text>
+      {mates > 0 && <Text style={t.meta} testID="slack-beside-people">{`${mates === 1 ? "1 other person is" : `${mates} other people are`} in the app of today. They stay there, so invite them to the new one afterwards.`}</Text>}
       <View style={row}><Button theme={theme} compact={compact} small kind="ghost" title="Show the one I use now" onPress={onHide} testID="slack-beside-hide" /></View>
     </Card></View>
     <Share {...page} onBack={beside.on("slack-beside-drop", "drop").onPress} />
@@ -49,7 +50,7 @@ export function Other({ kit, beside }: { kit: Kit; beside: Beside }) {
         <Button theme={theme} compact={compact} icon="ExternalLink" title={`Open the ${its} app`} onPress={() => open(o.page)} testID="slack-other-page" />
         {o.relay && <Button theme={theme} compact={compact} icon="ExternalLink" title="Open Cloudflare" onPress={() => open(o.relay!.page)} testID="slack-other-relay" />}
       </View>
-      {o.relay && <Text style={t.meta}>Did somebody join it? Invite them to the other one first.</Text>}
+      {o.relay && o.people !== 0 && <Warning kit={kit} testID="slack-other-people" words={`${o.people === null ? "Did somebody else join it? Then" : o.people === 1 ? "1 other person is still in it:" : `${o.people} other people are still in it:`} invite them to the other one first. Once you forget this one, nobody can let anybody in or put anybody out there.`} />}
       <View style={row}>
         <Button theme={theme} compact={compact} kind="primary" title="Forget it" {...on("slack-other-forget", "keep")} testID="slack-other-forget" />
         <Button theme={theme} compact={compact} title="Not yet" onPress={() => setDone(false)} testID="slack-other-not-yet" />

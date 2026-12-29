@@ -15,6 +15,7 @@ import { Busy, Card, Code, Lines, Link, open, row, Step, useKit, Warning, type K
 import { Picture } from "./picture";
 import { pressed } from "./press";
 import { InviteAgain } from "./invite";
+import { Gone, KeyLeft } from "./quick";
 import { Join, joining, NewLine, outWords, People, Share, StopSharing, thrownWords, UpdateRelay } from "./team";
 
 const KEY = ["slack", "setup"];
@@ -77,6 +78,7 @@ function SetUp({ again, ...p }: Page & { again: () => Promise<void> }) {
   const there = m.state !== "none";
   const started = v.boxes.app === "checked" || v.boxes.bot === "checked";
   return <>
+    {v.share.keyLeft && <View style={{ marginBottom: 20 }}><KeyLeft {...p} /></View>}
     {there && <SettingsSection title={m.state === "unasked" ? m.name! : `Your Slack app is in ${m.name}`}><Card kit={kit} testID="slack-move">
       {m.state === "old" ? <><Text style={t.body}>Update {m.name} first. Then its Slack app can move here with one press.</Text><View style={row}>{look}</View></>
         : m.state === "unasked" ? <><Text style={t.body}>{m.name} didn't answer, so I can't tell whether it has a Slack app.</Text><View style={row}>{look}</View></>
@@ -178,6 +180,8 @@ function Connected({ beside, ...p }: Page & { beside: Beside }) {
       {!refused && v.code && <Hello {...p} />}
     </Card></SettingsSection>}
 
+    {v.share.gone && <Gone kit={kit} />}
+    {v.share.keyLeft && !(r?.owner && r.state === "connected") && <View style={{ marginBottom: 20 }}><KeyLeft {...p} /></View>}
     {v.share.unheard && v.chat && <FirstMessage {...p} />}
     {r?.owner && <UpdateRelay {...p} />}
     {v.person && <SettingsSection title="What arrives from Slack"><View style={{ gap: 12 }}>

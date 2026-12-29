@@ -40,11 +40,13 @@ export const quickView = z.object({
   /** claim: when Cloudflare deletes it. */ until: z.number().nullable(), /** claim: there is a link to keep it; without one the hour is over. */ claim: z.boolean(),
   /** key: the last try can be made once more without pasting. */ again: z.boolean(),
   /** allow: Slack's page. Null: it is being prepared. */ allow: z.string().nullable(), /** allow: somebody pressed it, and Slack is asked. */ busy: z.boolean().optional(),
+  /** allow: whose key it was, so whom the app will answer. Null: Slack didn't say, and a code does. */ account: z.object({ name: z.string().nullable(), url: z.string() }).nullable(),
   wrong: z.string().nullable(),
 });
 export type QuickView = z.infer<typeof quickView>;
 export const shareView = z.object({
-  /** Null: by hand, or done. */ quick: quickView.nullable(), /** The key from Slack still has to be deleted there. ended: it does nothing any more. */ keyLeft: z.object({ ended: z.boolean() }).nullable(),
+  /** Null: by hand, or done. */ quick: quickView.nullable(), /** The key from Slack still has to be deleted there. ended: it does nothing any more. */ keyLeft: z.object({ ended: z.boolean(), /** Slack may have made an app that isn't used here. */ app: z.boolean() }).nullable(),
+  /** The person said they kept it, and since Cloudflare's hour is over it doesn't answer. */ gone: z.boolean(),
   /** Others can join with a link. Else the line is the way. */ invite: z.boolean(), /** Slack signed who runs this app: whoever gets a link sees the name. */ runBy: z.string().nullable(),
   /** done: nothing came from Slack yet, and nobody knows whether it arrives. */ unheard: z.boolean(),
   state: z.enum(["none", "making", "starting", "app", "done"]), tokenLink: z.string(), /** Where a token is deleted again. */ tokensPage: z.string(), host: z.string().nullable(), trouble: words.nullable(),
@@ -89,6 +91,7 @@ export type SetupView = z.infer<typeof setupView>;
 /** The app that isn't in use now, kept until the person says so (server/apps.ts). */
 export const otherView = z.object({
   /** It is the newer one: they went back from it. */ newer: z.boolean(), team: z.string().nullable(), /** Its page at Slack, where it is deleted. */ page: z.string(),
+  /** How many others were in it when it was left. Null: that isn't known. */ people: z.number().nullable(),
   /** Its relay, when it was run from here: the name, and where it is deleted. */ relay: z.object({ name: z.string(), page: z.string() }).nullable(),
 });
 export type OtherView = z.infer<typeof otherView>;
@@ -129,6 +132,8 @@ export const actInput = z.discriminatedUnion("do", [
   z.object({ do: z.literal("quick-app"), key: z.string().max(1000) }),
   z.object({ do: z.literal("quick-again") }),
   z.object({ do: z.literal("quick-key-gone") }),
+  /** The key was somebody else's: not that app. */
+  z.object({ do: z.literal("quick-not-me") }),
   /** Without the secret: Slack made the app here, so it is known. */
   z.object({ do: z.literal("share-app"), secret: z.string().max(200).optional(), bot: z.string().max(400) }),
   /** The app has another signing secret: everybody else needs the new line then. */

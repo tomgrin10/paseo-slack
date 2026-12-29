@@ -15,45 +15,8 @@ import { FakeAgents } from "./support/fake-agents.ts";
 import { CLAIM, fakeCloudflare, TEMPORARY, TOKEN } from "./support/fake-cloudflare.ts";
 import { CLIENT, CLIENT_SECRET, dmEvent, FAKE_APP, FAKE_TEAM, fakeSlack, SIGNING, STRONG } from "./support/fake-slack.ts";
 import { DANA, OWNER } from "./support/team.ts";
+import { HOUR, KEY_FOR, rig, type Rig } from "./support/quick.ts";
 import { until } from "./support/until.ts";
-
-const HOUR = 60 * 60_000, KEY_FOR = new Set(["auth.test", "apps.manifest.create", "auth.revoke"]);
-async function rig(t: TestContext) {
-  const cf = await fakeCloudflare(), slack = await fakeSlack(), logs: string[] = [], all: SlackService[] = [], home = await mkdtemp(join(tmpdir(), "paseo-slack-quick-"));
-  slack.strong.user = OWNER.user; cf.slack.chats.set(OWNER.user, OWNER.dm); cf.slack.chats.set(DANA.user, DANA.dm);
-  const x = {
-    cf, slack, logs, home, folder: join(home, "plugin-data", "slack"), ahead: 0, s: null as unknown as SlackService, /** Everything any page or agent was shown. */ shown: "",
-    async paseo() {
-      const s = new SlackService({ paseoHome: home, base: slack.base, cloudflare: cf.base, computer: "dev-box", now: () => Date.now() + x.ahead, agents: new FakeAgents(), open: u => new WebSocket(cf.here(u)) as never, call: async () => ({ status: "absent", reason: "not-installed" }) as never, backoff: { min: 5, max: 50 }, lock: { pollMs: 5 }, collect: { quiet: 0, most: 0 }, suggestName: async () => "Acme", log: l => logs.push(l) });
-      all.push(s); return s;
-    },
-    async restart() { await x.s.stop(); x.s = await x.paseo(); await x.s.start(); },
-    async view() { const v = await x.s.setup(); x.shown += JSON.stringify([v, await (slackTools(x.s)[0]! as any).execute({ do: "look" }, { agent: { id: "a" } })]); return v; },
-    async step() { return (await x.view()).share.quick?.step ?? null; },
-    is: (step: string | null) => until(`the step ${step}`, async () => { const v = await x.view(); if (v.share.trouble) throw new Error(v.share.trouble.problem); return (v.share.quick?.step ?? null) === step; }, 15_000),
-    async claimed() { await x.s.act({ do: "quick-start" }); await x.is("claim"); await x.s.act({ do: "quick-claimed", yes: true }); await x.is("key"); },
-    /** The code, once the page shows it: when the relay knows it too. */
-    async code() { let code = ""; await until("a code", async () => { const r = (await x.view()).relay; code = r?.state === "joining" ? r.code ?? "" : ""; return !!code; }); return code; },
-    async allow() { let url = ""; await until("the link to Allow", async () => !!(url = (await x.view()).share.quick?.allow ?? "")); return new URL(url); },
-    /** What Slack does after the press: its code, and the browser at the way back. */
-    async press(o: { user?: string; app?: string; team?: string; error?: string; state?: string } = {}) {
-      const q = (await x.allow()).searchParams, code = `code-${randomBytes(4).toString("hex")}`;
-      if (!o.error) slack.strong.codes.set(code, { user: o.user ?? OWNER.user, ...o });
-      return x.back(o.state ?? q.get("state")!, o.error ? { error: o.error } : { code });
-    },
-    back: (state: string, more: Record<string, string>) => fetch(cf.here(`https://${cf.script}.${cf.sub}.workers.dev/back?${new URLSearchParams({ state, ...more })}`)),
-    async post(words: string, who: { user: string; dm: string }) {
-      const address = cf.env.ADDRESS, body = JSON.stringify(dmEvent(words, { user: who.user, channel: who.dm, ts: `${Math.floor(Date.now() / 1000)}.${String(Math.floor(Math.random() * 1e6)).padStart(6, "0")}` })), at = String(Math.floor(Date.now() / 1000));
-      const r = await fetch(cf.here(`https://${cf.script}.${cf.sub}.workers.dev/slack/${address}`), { method: "POST", body, headers: { "x-slack-request-timestamp": at, "x-slack-signature": await slackSignature(SIGNING, at, utf8(body)) } }); assert.equal(r.status, 200);
-    },
-    async files() { let all = ""; for (const f of await readdir(x.folder).catch(() => [])) all += `${f}: ${await readFile(join(x.folder, f), "utf8").catch(() => "")}\n`; return all; },
-  };
-  x.s = await x.paseo();
-  // The key does three things at Slack in every test here: whose it is, this one app, and its own end.
-  t.after(() => { for (const c of slack.calls.filter(c => c.token === STRONG || JSON.stringify(c.body).includes(STRONG))) assert.ok(c.token === STRONG && KEY_FOR.has(c.method), `the key was used for ${c.method}`); assert.equal(JSON.stringify([cf.calls, cf.slack.said, cf.env]).includes(STRONG), false); });
-  t.after(async () => { for (const s of all) await s.stop(); await cf.close(); await slack.close(); await rm(home, { recursive: true, force: true }); });
-  return x;
-}
 
 test("the puzzle: every checkpoint is the hash of the one before, counted beside the plugin; what isn't one is refused", async () => {
   const seed = randomBytes(32), sha = (b: Buffer) => createHash("sha256").update(b).digest(); let h = sha(seed); const want = [h];
@@ -88,7 +51,7 @@ test("from one press to a teammate's line: relay, kept at Cloudflare, the app, A
   await x.s.act({ do: "quick-app", key: STRONG }); await x.is("allow");
   const m = x.slack.strong.made[0]!, host = `${x.cf.script}.${x.cf.sub}.workers.dev`;
   assert.deepEqual([m.display_information.name, m.oauth_config.redirect_urls, m.settings.event_subscriptions.request_url, m.settings.socket_mode_enabled], ["Paseo (Acme)", [`https://${host}/back`], `https://${host}/slack/${x.cf.env.ADDRESS}`, false]);
-  assert.deepEqual([x.slack.strong.ended, (await x.view()).share.keyLeft], [true, { ended: true }]);
+  assert.deepEqual([x.slack.strong.ended, (await x.view()).share.keyLeft], [true, { ended: true, app: false }]);
   const url = await x.allow(); assert.equal(url.origin + url.pathname, "https://slack.com/oauth/v2/authorize");
   assert.deepEqual([url.searchParams.get("client_id"), url.searchParams.get("redirect_uri"), url.searchParams.get("team"), url.searchParams.get("scope")!.split(",").sort()], [CLIENT, `https://${host}/back`, FAKE_TEAM.id, [...m.oauth_config.scopes.bot].sort()]);
   assert.equal((await x.view()).relay, null, "no team yet, and no code to send");
@@ -149,17 +112,17 @@ test("the app can't write to the owner: then a code too", async t => {
 test("Slack's first look at the new address fails: it is said, and the next try needs no pasting; the key is kept ten minutes at most", async t => {
   const x = await rig(t); await x.claimed(); const errors = [{ message: "URL didn't respond", pointer: "/settings/event_subscriptions/request_url" }];
   x.slack.fail("apps.manifest.create", { error: "invalid_manifest", errors });
-  await assert.rejects(x.s.act({ do: "quick-app", key: STRONG }), /didn't find the relay yet/); assert.deepEqual([(await x.view()).share.quick!.again, x.slack.strong.ended, (await x.view()).share.keyLeft], [true, false, { ended: false }]);
+  await assert.rejects(x.s.act({ do: "quick-app", key: STRONG }), /didn't find the relay yet/); assert.deepEqual([(await x.view()).share.quick!.again, x.slack.strong.ended, (await x.view()).share.keyLeft], [true, false, { ended: false, app: false }]);
   assert.equal((await x.files()).includes(STRONG), false);
   await x.s.act({ do: "quick-again" }); assert.equal(await x.step(), "allow"); await assert.rejects(x.s.act({ do: "quick-again" }), /made already/);
   const m = new AppMaker({ base: x.slack.base, now: () => Date.now() + x.ahead }); m.take(STRONG); assert.notEqual(m.until(), null); x.ahead = 11 * 60_000; assert.equal(m.until(), null); x.ahead = 0; assert.equal(m.until(), null, "it doesn't come back");
   const short = new AppMaker({ base: x.slack.base, keepMs: 20 }); short.take(STRONG); await until("dropped by itself", () => (short as any).key === null);
 });
 test("every other no: the key is dropped at once, and the words say what to do", async t => {
-  const x = await rig(t); await x.claimed(); const no = async (method: string, error: string, re: RegExp, again = false) => { x.slack.fail(method, { error }); await assert.rejects(x.s.act({ do: "quick-app", key: STRONG }), (e: Error) => re.test(e.message) && !e.message.includes("xoxe")); assert.equal((await x.view()).share.quick!.again, again, error); };
+  const x = await rig(t); await x.claimed(); const no = async (method: string, error: string, re: RegExp, again = false) => { x.slack.strong.ended = false; x.slack.fail(method, { error }); await assert.rejects(x.s.act({ do: "quick-app", key: STRONG }), (e: Error) => re.test(e.message) && !e.message.includes("xoxe")); assert.equal((await x.view()).share.quick!.again, again, error); assert.equal(x.slack.strong.ended, !again, "ended at Slack too, unless it is tried again"); };
   await no("auth.test", "token_expired", /12 hours/); await no("apps.manifest.create", "restricted_action", /doesn't let you make apps/); await no("apps.manifest.create", "something_new", /something_new.*by hand/); await no("apps.manifest.create", "ratelimited", /one app a minute/, true);
   await assert.rejects(x.s.act({ do: "quick-app", key: `xoxe-1-${"r".repeat(50)}` }), /Refresh Token/); assert.equal((await x.view()).share.quick!.again, true, "what was pasted wrong doesn't push the other out");
-  x.slack.strong.ends = false; await x.s.act({ do: "quick-app", key: STRONG }); assert.deepEqual((await x.view()).share.keyLeft, { ended: false }, "Slack didn't end it, so it isn't said to be");
+  x.slack.strong.ends = false; await x.s.act({ do: "quick-app", key: STRONG }); assert.deepEqual((await x.view()).share.keyLeft, { ended: false, app: false }, "Slack didn't end it, so it isn't said to be");
   assert.equal([x.logs.join(), await x.files(), x.shown].some(s => s.includes(STRONG)), false);
 });
 test("not kept: the relay is thrown away and made anew; after the hour nothing is left to take it with, and the page asks", async t => {
@@ -210,7 +173,7 @@ test("stopping it forgets the key, the app and the way back", async t => {
 
 test("the key from Slack makes one app and nothing else: no call that lists, changes or deletes one is in the code", async () => {
   const server = new URL("../server/", import.meta.url), all = (await Promise.all((await readdir(server, { recursive: true })).filter(f => f.endsWith(".ts")).map(f => readFile(new URL(f, server), "utf8")))).join("\n");
-  assert.deepEqual([...new Set(all.match(/\b(?:apps|tooling|admin)\.[a-z][\w.]*(?=["'`])/g))].filter(m => !/\.(json|lock)$/.test(m)).sort(), ["apps.connections.open", "apps.manifest.create"]);
+  assert.deepEqual([...new Set(all.match(/\b(?:apps|tooling|admin)\.[a-z][\w.]*(?=["'`])/g))].filter(m => !/\.(json|lock|ts)$/.test(m)).sort(), ["apps.connections.open", "apps.manifest.create"]);
   const maker = await readFile(new URL("../server/relay/make-app.ts", import.meta.url), "utf8"), withKey = [...maker.matchAll(/formCall\(this\.base, "([\w.]+)"/g)].map(m => m[1]!);
   assert.deepEqual([...new Set(withKey)].sort(), [...KEY_FOR].sort()); assert.equal(maker.match(/formCall\(/g)!.length - 1, withKey.length + 1, "the one more is oauth.v2.access, which has no key");
   const x = await fakeSlack(); try { const m = new AppMaker({ base: x.base }), made: unknown[] = []; m.take(STRONG); await m.make({ name: null, address: "https://relay.example/slack/a", back: "https://relay.example/back", keep: async a => { made.push(a); } });
@@ -248,4 +211,3 @@ test("Cloudflare refuses while the relay is put there: said, nothing is left, an
     x.cf.temporary = false; await x.s.act({ do: "share", token: TOKEN }); await until("the address", async () => !!(await x.view()).share.createLink);
   });
 });
-type Rig = Awaited<ReturnType<typeof rig>>;

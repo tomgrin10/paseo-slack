@@ -138,14 +138,20 @@ The same relay and the same app without a token to make and without keys to copy
    deleted here with the claim or the hour. Cloudflare doesn't tell Paseo whether it was claimed, so the page asks. **Before that yes
    there is no Slack app**, not by hand either: none may point at an address that somebody else could take. After the hour nothing is
    taken for granted: the page asks the same question, since the person may have claimed it and come back late.
+   **A yes is proven, not believed**: the relay has to answer anew and prove its key before Slack is asked for anything. If the yes
+   came within the hour, it has to answer once more after the hour. If it doesn't, the page says that the relay is gone and what to do.
 3. **A key from Slack.** With it Slack makes the app (`apps.manifest.create`) and answers with its secrets. The key can change and
    delete every app the person has in that workspace. So (`make-app.ts`):
    - only the one that lasts 12 hours is taken. The refresh key beside it, which makes new ones for ever, is refused
    - only pasted on the page by the person. No agent tool takes it, and an attached secret would be a file
+   - it has to be the person's own: the app answers whoever the key belongs to. The page says so, and Allow names that account, with
+     "That's not me" beside it, which ends the key and starts this step again
    - it is in memory only, until the app is made. If Slack didn't find the relay yet, it stays for another try, ten minutes at most
    - it goes to Slack only. Of Slack's answers nothing is shown or logged but the name of an error
-   - then it is ended (`auth.revoke`), and said to be only when Slack refuses it afterwards. The page asks the person to delete it
-     at Slack until they say they did, because the refresh key goes on working there
+   - **however it is dropped, it is ended at Slack** (`auth.revoke`): after the app is made, after a refusal, Stop or ten minutes, and when
+     the plugin stops. It is said to be ended only when Slack refuses it afterwards
+   - the page asks the person to delete it at Slack until they say they did, because the refresh key goes on working there. That it has
+     to ask is kept in `key-left.json`, without the key. If Slack may have made an app that isn't used here, it asks to delete that too
 4. **Allow.** Slack sends the browser back to the relay, `/back`, with a code. The code is worth nothing without the client secret, so
    the relay hands it to the owner's computer, which trades it with Slack itself.
    - The address the browser comes back with ends in a random word and an HMAC of it made with the door. Anything else gets the same

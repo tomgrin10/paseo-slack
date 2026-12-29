@@ -75,7 +75,7 @@ test("a new app beside the one that runs: that one goes on until the person is i
   await x.post(x.cf, "To the new one"); await until("the new one answers", () => x.got("To the new one").length === 1); assert.deepEqual(x.got("To the new one"), ["agent-one"]);
   // Nothing of the old one was touched, and it is connected no more.
   assert.deepEqual(await x.kept(), kept); assert.equal(x.a.other!.link.status().state, "off");
-  assert.deepEqual(w.beside.other, { newer: false, team: "Acme Example", page: "https://api.slack.com/apps/A0ACME0042", relay: { name: x.before.script!, page: "https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/workers-and-pages" } }); assert.equal(w.beside.can, false);
+  assert.deepEqual(w.beside.other, { people: 0, newer: false, team: "Acme Example", page: "https://api.slack.com/apps/A0ACME0042", relay: { name: x.before.script!, page: "https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/workers-and-pages" } }); assert.equal(w.beside.can, false);
   await assert.rejects(x.a.do("begin"), /two apps already/);
   await x.restart(); await until("the new one after a restart", async () => (await x.a.view()).state === "connected"); assert.equal(host(await x.a.view()), host(w)); assert.ok((await x.a.view()).beside.other);
 });
@@ -133,9 +133,11 @@ test("a list that can't be read, or isn't one: the first app is used", async t =
   const x = await rig(t); await x.a.stop(); for (const bad of ["{", "null", '{"version":1,"current":"../../other","next":null,"other":null}']) { const home = await mkdtemp(join(tmpdir(), "paseo-slack-apps-")); await cp(x.home, home, { recursive: true }); const { writeFile } = await import("node:fs/promises"); await writeFile(join(home, "plugin-data", "slack", "apps.json"), bad); const a = x.paseo({ paseoHome: home }); assert.equal((await a.view()).person?.user, OWNER.user); await a.stop(); await rm(home, { recursive: true, force: true }); }
 });
 test("an agent sees both, and switches or forgets only with the user's word; the new app's steps are the person's", async t => {
-  const x = await rig(t), tool = slackTools(x.a)[0]! as any, run = (i: object) => tool.execute(i, { agent: { id: "agent-one" } });
+  const x = await rig(t), run = (i: object) => (slackTools(x.a)[0]! as any).execute(i, { agent: { id: "agent-one" } });
   assert.match((await run({ do: "app-other" })).text, /no other Slack app/); await x.a.do("begin"); assert.match((await run({ do: "look" })).text, /new Slack app is being set up beside this one/);
-  await x.next(); await x.switched(); const look = await run({ do: "look" }); assert.match(look.text, /Another Slack app of the user's in Acme Example is kept here and quiet, the older one/); assert.match(look.text, new RegExp(x.before.script!)); assert.equal(JSON.stringify(look).includes(SIGNING), false);
+  x.a.current.teammates = async () => 2; await x.next(); await x.switched(); const look = await run({ do: "look" }); assert.match(look.text, /Another Slack app of the user's in Acme Example is kept here and quiet, the older one/); assert.match(look.text, new RegExp(x.before.script!)); assert.equal(JSON.stringify(look).includes(SIGNING), false);
+  // The old one's people stay behind, and forgetting it is for good.
+  await x.restart(); assert.equal((await x.a.view()).beside.other!.people, 2); assert.match((await run({ do: "app-keep" })).text, /2 other people are still in it.*invites them to the one in use first/);
   assert.equal((await run({ do: "app-other" })).structuredContent.needsConfirm, true); assert.equal((await x.a.view()).beside.other!.newer, false); await run({ do: "app-other", confirm: true }); assert.equal((await x.a.view()).beside.other!.newer, true);
   assert.equal((await run({ do: "app-keep" })).structuredContent.needsConfirm, true); await run({ do: "app-keep", confirm: true }); assert.equal((await x.a.view() as PageView).beside.other, null);
 });
