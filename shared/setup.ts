@@ -13,8 +13,11 @@ export const moveView = z.object({
 });
 export type MoveView = z.infer<typeof moveView>;
 const member = z.object({ device: z.string(), /** The computer. */ name: z.string(), user: z.string() });
+/** Off the relay's own list, which may be anybody's: only what looks like a computer, an account and a short name is taken over. */
+const computerName = z.string().max(200).transform(n => n.replace(/[\p{C}<>&*_~`@"]/gu, "").replace(/\s+/g, " ").trim().slice(0, 60) || "A computer");
+const said = z.object({ device: z.string().regex(/^[0-9a-f]{32}$/), name: computerName, user: z.string().regex(/^[UW][A-Z0-9]{6,20}$/) });
 /** What the relay says to its owner. `url` in the view: that account's page in Slack, since the relay knows no names. */
-export const relayPeople = z.object({ people: z.array(member.extend({ owner: z.boolean(), connected: z.boolean() })), asking: z.array(member), /** Which one it is. */ version: z.string().max(60).optional() });
+export const relayPeople = z.object({ people: z.array(said.extend({ owner: z.boolean(), connected: z.boolean() })), asking: z.array(said.extend({ /** The computer that goes when this one is let in, and since when it was in. */ replaces: z.object({ name: computerName, since: z.number() }).optional() })), /** Which one it is. */ version: z.string().max(60).optional() });
 /** This computer in a team's app, behind a relay (docs/relay.md). `why`: the last message that was thrown away, and why. */
 export const relayView = z.object({
   state: z.enum(["off", "connecting", "joining", "is-this-you", "waiting-for-ok", "connected", "removed", "refused"]), host: z.string(), owner: z.boolean(),
@@ -22,7 +25,7 @@ export const relayView = z.object({
   /** The owner's computer only. Null: not the owner's, or the relay didn't say. */
   team: z.object({
     people: z.array(member.extend({ owner: z.boolean(), connected: z.boolean(), url: z.string() })),
-    asking: z.array(member.extend({ url: z.string() })),
+    asking: z.array(member.extend({ url: z.string(), replaces: z.object({ name: z.string(), since: z.number() }).optional() })),
   }).nullable(),
 });
 export type RelayView = z.infer<typeof relayView>;
@@ -31,7 +34,7 @@ export type RelayView = z.infer<typeof relayView>;
  * address doesn't answer yet. app: the Slack app can be made. done: the owner has joined.
  */
 export const shareView = z.object({
-  state: z.enum(["none", "making", "starting", "app", "done"]), tokenLink: z.string(), host: z.string().nullable(), trouble: words.nullable(),
+  state: z.enum(["none", "making", "starting", "app", "done"]), tokenLink: z.string(), /** Where a token is deleted again. */ tokensPage: z.string(), host: z.string().nullable(), trouble: words.nullable(),
   /** To choose from, when the token is for several. */ accounts: z.array(z.object({ id: z.string(), name: z.string() })),
   /** The app's link and settings, with the address Slack posts to in it: whoever has that and the signing secret can write as anybody. */
   createLink: z.string().nullable(), manifest: z.string().nullable(),
@@ -83,6 +86,8 @@ export const actInput = z.discriminatedUnion("do", [
   // One's own relay. Tokens and keys go where they are needed and are kept nowhere here, but for the signing secret.
   z.object({ do: z.literal("share"), token: z.string().max(400), account: z.string().max(40).optional() }),
   z.object({ do: z.literal("share-app"), secret: z.string().max(200), bot: z.string().max(400) }),
+  /** The app has another signing secret: everybody else needs the new line then. */
+  z.object({ do: z.literal("share-key"), secret: z.string().max(200) }),
   z.object({ do: z.literal("share-update"), token: z.string().max(400) }),
   z.object({ do: z.literal("share-stop"), /** Null: only forget it here. */ token: z.string().max(400).nullable() }),
   z.object({ do: z.literal("remove"), device: z.string().max(100) }),

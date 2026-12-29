@@ -6,6 +6,9 @@ Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/desi
   `tests/support/fake-slack.ts`; `PASEO_SLACK_API` accepts only this computer's own addresses.
 - **Off means nothing**: no file, timer, connection or call until it is set up (`tests/service.test.ts`). Only the
   `slack_setup` tool is there, so an agent can set it up.
+- **A relay may be anybody's.** Only what Slack signed counts, and nothing the relay says reaches a person or an agent as this
+  plugin's words (`docs/relay.md`, `tests/relay-safety.test.ts`). A change in `relay/` or `shared/relay/`: run
+  `node scripts/relay-modules.mjs`, which writes `server/relay/code.ts` anew.
 - **One owner**: nothing connects or acks without `LineOwner.mayConnect` (a team's app behind a relay is the relay's: `docs/relay.md`). Any change to the move or the record runs
   `tests/move.test.ts`: each side in a process of its own, killed or frozen at every step, ending with one connection and
   each message once.

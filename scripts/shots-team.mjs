@@ -17,11 +17,12 @@ export async function teamShots({ out, slack, cf, act, setup, until, sleep, chec
     const s = new SlackService({ paseoHome: own, base: slack.base, cloudflare: cf.base, computer, agents: new FakeAgents(), open: u => new WebSocket(cf.here(u)), call: async () => ({ status: "absent", reason: "not-installed" }), backoff: { min: 50, max: 200 }, collect: { quiet: 0, most: 0 }, suggestName: async () => "Acme", log: l => console.log(`${computer}: ${l}`) });
     others.push(s); return s;
   };
-  let address = "", n = 0;
+  let address = "", n = 0, secret = SECRET;
+  const event = (words, o, more) => { const e = dmEvent(words, more); return o.other ? { ...e, api_app_id: "A0OTHER001" } : e; };
   /** What Slack does with a message to the app. */
   const post = async (words, who, o = {}) => {
-    const body = JSON.stringify(dmEvent(words, { user: who.user, channel: who.dm, ts: `${Math.floor(Date.now() / 1000)}.${String(++n).padStart(6, "0")}`, ...(o.files ? { files: o.files } : {}) })), at = String(Math.floor(Date.now() / 1000));
-    const r = await fetch(cf.here(address), { method: "POST", body, headers: { "x-slack-request-timestamp": at, "x-slack-signature": await slackSignature(o.secret ?? SECRET, at, utf8(body)) } });
+    const body = JSON.stringify(event(words, o, { user: who.user, channel: who.dm, ts: `${Math.floor(Date.now() / 1000)}.${String(++n).padStart(6, "0")}`, ...(o.files ? { files: o.files } : {}) })), at = String(Math.floor(Date.now() / 1000));
+    const r = await fetch(cf.here(address), { method: "POST", body, headers: { "x-slack-request-timestamp": at, "x-slack-signature": await slackSignature(o.secret ?? secret, at, utf8(body)) } });
     if (r.status !== 200) throw new Error(`the relay said ${r.status}`);
   };
   const isIn = async (s, state) => until(state, async () => (await s()).relay?.state === state), here = () => setup(), of = s => () => s.setup();
@@ -84,6 +85,16 @@ export async function teamShots({ out, slack, cf, act, setup, until, sleep, chec
     const s = (await setup()).relay.team?.asking.find(a => a.user === SAM.user) ?? await until("Sam", async () => (await setup()).relay.team?.asking[0]); await act({ do: "approve", device: s.device, user: s.user }); await isIn(of(sam), "connected");
     await sam.stop(); await until("Sam's is away", async () => (await setup()).relay.team?.people.some(p => p.user === SAM.user && !p.connected));
     await shot("people", "slack-people", ["slack-people"], undefined, true);
+    // Dana has a new laptop.
+    const dana2 = await paseo("Dana's new laptop"); await claims(dana2, DANA); await until("asks", async () => (await setup()).relay.team?.asking.length === 1);
+    await shot("asking-replaces", "slack-asking", ["slack-asking"]); const again = (await setup()).relay.team.asking[0]; await act({ do: "remove", device: again.device }); await dana2.act({ do: "disconnect" });
+    // Another signing secret, made in Slack.
+    await shot("key", "slack-invite", ["slack-change-key"], async (_page, id) => { await id("slack-key-open").click(); await id("slack-key-secret").waitFor(); }, true);
+    await shot("key-wrong", "slack-invite", ["slack-key-wrong"], async (_page, id) => { await id("slack-key-open").click(); await id("slack-key-secret").fill("not a secret"); await id("slack-key-go").click(); await id("slack-key-wrong").waitFor(); });
+    await first.goto(first.url()); await box(first, "slack-key-open").click(); await box(first, "slack-key-secret").fill("ab12".repeat(8)); await box(first, "slack-key-go").click(); await box(first, "slack-key-done").waitFor();
+    check("the box is gone once the key is changed", !await box(first, "slack-key-secret").isVisible().catch(() => false)); await box(first, "slack-invite").scrollIntoViewIfNeeded(); await first.screenshot({ path: join(out, "key-done.png") });
+    await box(first, "slack-copy-line").click(); await sleep(500); const next = await first.evaluate(() => navigator.clipboard.readText()); keys.push(next, "ab12".repeat(8)); check("Copy the line copies the new one", next.startsWith("paseo-slack-team:") && next !== line);
+    await dana.act({ do: "join", line: next }); check("Dana pastes it and stays in", (await dana.setup()).relay.state === "connected");
     // The relay is from an older plugin.
     const place = join(home, "plugin-data", "slack", "relay-place.json"); await fs.writeFile(place, JSON.stringify({ ...JSON.parse(await fs.readFile(place, "utf8")), code: "0.0ldc0de" })); cf.version = null;
     await cli("plugin", "reload", "slack"); await until("back", async () => { const v = await setup().catch(() => null); return v?.relay?.state === "connected" && v.share.update === "old"; }, 60_000);
@@ -127,9 +138,15 @@ export async function teamShots({ out, slack, cf, act, setup, until, sleep, chec
     await act({ do: "chat", plugin: null, agent: helper }); check("the plugin sees that its mode asks nothing", (await setup()).chat.free === true);
     await shot("member", "slack-asks-nothing", ["slack-status", "slack-asks-nothing"], undefined, true);
     await fs.rm(join(root, "free")); await act({ do: "chat", plugin: null, agent: await run("Shop numbers") }); check("another agent that asks gets no warning", (await setup()).chat.free === false);
-    await shot("thrown-away", "slack-status", ["slack-thrown-away"], async () => { if (!(await setup()).relay.thrownAway) await post("Delete everything", DANA, { secret: "e".repeat(32) }); await until("counted", async () => (await setup()).relay.thrownAway > 0); await sleep(300); });
+    // Another app's: thrown away, whoever signed it.
+    await shot("thrown-away", "slack-status", ["slack-thrown-away"], async () => { if (!(await setup()).relay.thrownAway) await post("Delete everything", DANA, { other: true }); await until("counted", async () => (await setup()).relay.thrownAway > 0); await sleep(300); });
     await shot("leave", "slack-details", ["slack-details-open"], async (_page, id) => { await id("slack-details").click(); await id("slack-disconnect").click(); });
     await box(first, "slack-thrown-seen").click(); await until("read", async () => (await setup()).relay.thrownAway === 0); check("OK takes the line about thrown away messages away", true);
+    // Their owner changes the key: a message doesn't fit any more, until the new line is pasted.
+    secret = "cd34".repeat(8); await owner.act({ do: "share-key", secret }); const newer = owner.link.lineForTeam(); keys.push(newer, secret);
+    await post("Is anybody there?", DANA); await until("thrown away", async () => (await setup()).relay.thrownAway === 1); await until("said in Slack", () => cf.slack.posts().some(p => /doesn't fit your team's line/.test(p.text)));
+    await shot("new-line", "slack-status", ["slack-status"], undefined, true);
+    await first.goto(first.url()); await box(first, "slack-new-line").fill(newer); await box(first, "slack-new-line-go").click(); await until("in use", async () => (await setup()).relay.thrownAway === 0); check("the new line: still in", (await setup()).relay.state === "connected");
     // A picture in a message: in the agent's chat it says that nobody checked it.
     const drawer = await first.context().newPage(); await drawer.setContent('<body style="margin:0;width:640px;height:360px;background:#fff;font:16px system-ui;color:#222"><div style="padding:26px"><b>Orders this week</b><div style="display:flex;align-items:flex-end;gap:22px;height:240px;margin-top:22px"><i style="width:90px;height:190px;background:#6b8afd"></i><i style="width:90px;height:60px;background:#6b8afd"></i><i style="width:90px;height:210px;background:#6b8afd"></i><i style="width:90px;height:230px;background:#6b8afd"></i></div></div></body>');
     const png = await drawer.screenshot({ clip: { x: 0, y: 0, width: 640, height: 360 } }); await drawer.close();

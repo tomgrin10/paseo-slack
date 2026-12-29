@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdirSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -123,6 +124,25 @@ test("what Cloudflare refuses is said in words, never with the token, and leaves
   await x.made({ account: ACCOUNT });
   // Without the token it is only forgotten here.
   await x.s.act({ do: "share-stop", token: null }); assert.notEqual(x.cf.script, null); assert.equal((await x.share()).state, "none");
+});
+
+test("the relay is taken down again when its place can't be written down here", async t => {
+  const x = await owner(t), place = join(x.s.folder, "relay-place.json"); (x.s.share as any).o.at = (step: string) => { if (step === "placed") mkdirSync(join(place, "in the way"), { recursive: true }); };
+  await x.s.act({ do: "share", token: TOKEN }); await x.s.share.idle(); assert.equal(x.cf.script, null); assert.ok(x.cf.calls.some(c => c.startsWith("DELETE")), x.cf.calls.join());
+});
+test("no logs at Cloudflare, and its own words never bring back what was uploaded", async t => {
+  const x = await owner(t); await x.made(); assert.deepEqual([x.cf.metadata.observability, x.cf.metadata.logpush], [{ enabled: false }, false]);
+  const { place } = await import("../server/relay/cloudflare-api.ts"), env = { ADDRESS: "ad".repeat(32), DOOR: "d0".repeat(16), KEY: JSON.stringify({ d: "private-part-of-the-key" }), OWNER: "o" }; x.cf.quote = `${env.ADDRESS} ${env.DOOR} ${env.KEY} private-part-of-the-key`; x.cf.fail = ["PUT", 400];
+  await assert.rejects(place({ token: TOKEN, account: null, env, base: x.cf.base }), (e: Error) => /refused it/.test(e.message) && !/adad|d0d0|private-part/.test(e.message));
+});
+test("Change the key: the owner pastes the new signing secret; the one from before, or no secret, changes nothing", async t => {
+  const x = await owner(t); await assert.rejects(x.s.act({ do: "share-key", secret: "ab".repeat(16) }), /isn't connected/); await x.made(); await x.app(); await x.me(); const before = x.s.link.lineForTeam()!;
+  await assert.rejects(x.s.act({ do: "share-key", secret: "nope" }), /isn't a signing secret/); await assert.rejects(x.s.act({ do: "share-key", secret: ` ${SECRET.toUpperCase()} ` }), /the signing secret from before/); assert.equal(x.s.link.lineForTeam(), before);
+  const tool = (i: object) => (slackTools(x.s)[0]! as any).execute({ do: "share-key", ...i }, { agent: { id: "a" } }), secretFile = join(x.s.home, "secrets", "new"); await mkdir(join(x.s.home, "secrets"), { recursive: true }); await writeFile(secretFile, "ab".repeat(16));
+  assert.match((await tool({})).text, /Regenerate/); assert.equal((await tool({ secretFile })).structuredContent.needsConfirm, true); assert.equal(x.s.link.lineForTeam(), before);
+  const done = await tool({ secretFile, confirm: true }); assert.equal(done.structuredContent.done, true); assert.doesNotMatch(JSON.stringify(done), /abab|paseo-slack-team:[\w-]{9}/);
+  const a = readLine(before)!, b = readLine(x.s.link.lineForTeam()!)!; assert.deepEqual([b.secret, b.url, b.relayKey, b.app], ["ab".repeat(16), a.url, a.relayKey, a.app]); assert.notEqual(b.door, a.door);
+  assert.equal((await x.s.setup()).relay!.state, "connected");
 });
 
 /** The owner and Dana are in, on a relay from an older plugin; then the owner's plugin is updated. */

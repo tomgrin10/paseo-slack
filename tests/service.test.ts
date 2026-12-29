@@ -267,7 +267,8 @@ test("one message that is refused doesn't hold up the ones behind it: said once,
   const said = () => slack.posts().filter(p => /couldn't pass this message on/.test(String(p.body.text)));
   await until("tried again", () => bad >= 8); await until("said", () => said().length === 1);
   assert.equal(said()[0]!.body.thread_ts, poison); assert.equal(said().length, 1);
-  assert.deepEqual([(await s.setup()).waiting.count, (await s.setup()).waiting.refused], [0, 1]);
+  // It counts as waiting for the moment it is tried again.
+  await until("only set aside", async () => { const { count, refused } = (await s.setup()).waiting; return count === 0 && refused === 1; });
   well = true; await until("taken in the end", () => got.length === 4);
   await until("nothing left", async () => (await s.setup()).waiting.refused === 0);
   well = false; slack.say("poison"); await until("set aside", async () => (await s.setup()).waiting.refused === 1);

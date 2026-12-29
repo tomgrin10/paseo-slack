@@ -12,7 +12,7 @@ import { Create, Manifest } from "./create";
 import { AppTokenDrawing, InstallDrawing } from "./drawings";
 import { Busy, Card, Code, Lines, Link, open, row, Step, useKit, Warning, type Kit } from "./parts";
 import { Picture } from "./picture";
-import { Join, joining, outWords, People, Share, StopSharing, thrownWords, UpdateRelay } from "./team";
+import { Join, joining, NewLine, outWords, People, Share, StopSharing, thrownWords, UpdateRelay } from "./team";
 
 const KEY = ["slack", "setup"];
 const NOBODY = "", AGENT = "agent", PICK = "pick";
@@ -161,7 +161,8 @@ function Connected(p: Page) {
       {v.waiting.refused > 0 && <Warning kit={kit} testID="slack-refused" words={`${v.waiting.refuser ?? v.chat?.label ?? "Nobody"} refused ${v.waiting.refused === 1 ? "1 message" : `${v.waiting.refused} messages`}. ${v.waiting.refused === 1 ? "It is" : "They are"} kept and tried again now and then.`} />}
       {v.waiting.refused > 0 && <View style={row}><Button theme={theme} compact={compact} title={v.waiting.refused === 1 ? "Stop trying it" : "Stop trying them"} loading={act.doing === "let-go"} onPress={() => act.run({ do: "let-go" })} testID="slack-let-go" /></View>}
       {r && r.thrownAway > 0 && r.state === "connected" && <Warning kit={kit} testID="slack-thrown-away" words={thrownWords(r)} />}
-      {r && r.thrownAway > 0 && r.state === "connected" && <View style={row}><Button theme={theme} compact={compact} title="OK" accessibilityLabel="OK, I read it" loading={act.doing === "thrown-seen"} onPress={() => act.run({ do: "thrown-seen" })} testID="slack-thrown-seen" /></View>}
+      {r && r.thrownAway > 0 && r.state === "connected" && !(member && r.why === "signature") && <View style={row}><Button theme={theme} compact={compact} title="OK" accessibilityLabel="OK, I read it" loading={act.doing === "thrown-seen"} onPress={() => act.run({ do: "thrown-seen" })} testID="slack-thrown-seen" /></View>}
+      {member && r.thrownAway > 0 && r.state === "connected" && r.why === "signature" && <NewLine {...p} />}
       {r && outWords(r) && <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Ask to join again" loading={act.doing === "code"} onPress={() => act.run({ do: "code" })} testID="slack-join-again" /></View>}
       {refused && <Keys kit={kit} v={v} onView={p.onView} only={refused} />}
       {!refused && v.code && <Hello {...p} />}
@@ -180,7 +181,7 @@ function Connected(p: Page) {
     <View style={{ gap: 12, marginBottom: 20 }}>
       {v.person && !refused && !member && <><View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={picture ? "ChevronDown" : "ChevronRight"} title="Give it a picture" onPress={() => setPicture(!picture)} testID="slack-picture-fold" /></View>
         {picture && <Picture kit={kit} v={v} />}</>}
-      <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={details ? "ChevronDown" : "ChevronRight"} title={!r ? "Tokens, moving and disconnecting" : r.owner ? "Stop sharing" : "Leave this app"} onPress={() => setDetails(!details)} testID="slack-details" /></View>
+      <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={details ? "ChevronDown" : "ChevronRight"} title={!r ? "Tokens, moving and disconnecting" : r.owner ? "Stop sharing" : "Paste a new line, or leave this app"} onPress={() => setDetails(!details)} testID="slack-details" /></View>
       {details && r?.owner && <Card kit={kit} testID="slack-details-open"><StopSharing {...p} /></Card>}
       {details && !r?.owner && <Details {...p} refused={refused !== null} />}
     </View>
@@ -227,6 +228,7 @@ function Details({ refused, ...p }: Page & { refused: boolean }) {
       {!refused && !v.relay && <Keys kit={kit} v={v} onView={p.onView} />}
       {v.person && !v.relay && part("Someone else", "The app answers one person. With a new code, whoever sends it takes your place.", <Button theme={theme} compact={compact} title="Get a new code" loading={act.doing === "code"} onPress={() => act.run({ do: "code" })} testID="slack-other-person" />)}
       {m.state === "moved" && part(`Back to ${m.name}`, `${m.why ? `${m.why} ` : ""}This app came from ${m.name}. It can have it again. Your chat in Slack stays.`, <Button theme={theme} compact={compact} title={`Use Slack in ${m.name} again`} loading={act.doing === "move-back"} onPress={() => act.run({ do: "move-back" })} testID="slack-move-back" />)}
+      {v.relay && <View style={{ gap: 8 }}><View style={{ gap: 2 }}><Text style={t.label}>A new line for your team</Text><Text style={t.meta}>Did whoever runs the app send you a new line? Paste it here. You stay in, and nothing else changes.</Text></View><NewLine {...p} /></View>}
       {part(v.relay ? "Leave" : "Disconnect", v.relay ? "Forgets your team's line and who you are. What still waits is dropped. You can join again with the same line." : "Deletes both tokens here and forgets who you are. What still waits is dropped. The app itself stays in Slack.", sure
         ? <><Button theme={theme} compact={compact} kind="primary" title={v.relay ? "Yes, leave" : "Yes, disconnect"} loading={act.doing === "disconnect"} onPress={() => act.run({ do: "disconnect" })} testID="slack-disconnect-yes" /><Button theme={theme} compact={compact} title={v.relay ? "Stay" : "Keep it"} onPress={() => setSure(false)} /></>
         : <Button theme={theme} compact={compact} icon="Unplug" title={v.relay ? "Leave" : "Disconnect"} onPress={() => setSure(true)} testID="slack-disconnect" />)}

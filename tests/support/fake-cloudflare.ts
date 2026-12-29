@@ -8,6 +8,7 @@ export async function fakeCloudflare() {
   const slack = await slackHost(), x = {
     slack, calls: [] as string[], accounts: [{ id: ACCOUNT, name: "Acme Example" }], sub: null as string | null, on: false, /** The next call with this method is refused. */ fail: null as [string, number] | null,
     /** Uploads wait for it. */ hold: null as Promise<void> | null, /** The new address doesn't answer yet. */ quiet: false, /** What is uploaded says that it is this version: a relay from an older plugin. */ version: null as string | null, /** An upload is taken, and the one before goes on. */ slow: false, env: {} as Record<string, string>,
+    /** What a refusal quotes. */ quote: "",
     script: null as string | null, metadata: null as any, relay: null as Awaited<ReturnType<typeof workerd>> | null,
     base: "",
     /** The relay's public address, on this computer. */
@@ -20,7 +21,7 @@ export async function fakeCloudflare() {
     const say = (status: number, result: unknown, message = "") => { s.writeHead(status, { "content-type": "application/json" }); s.end(JSON.stringify({ success: status < 400, result, errors: message ? [{ code: 1, message }] : [] })); };
     x.calls.push(`${r.method} ${path.replace(/^\/accounts\/[^/]+/, "")}`);
     if (r.headers.authorization !== `Bearer ${TOKEN}`) return say(401, null, `Invalid token ${r.headers.authorization}`);
-    if (x.fail?.[0] === r.method) { const [, status] = x.fail; x.fail = null; return say(status, null, `no ${TOKEN}`); }
+    if (x.fail?.[0] === r.method) { const [, status] = x.fail; x.fail = null; return say(status, null, `no ${x.quote || TOKEN}`); }
     if (path === "/accounts") return say(200, x.accounts);
     if (path === `/accounts/${ACCOUNT}/workers/subdomain`) { if (r.method === "PUT") x.sub = JSON.parse(String(body)).subdomain; return x.sub ? say(200, { subdomain: x.sub }) : say(404, null, "none yet"); }
     const m = /^\/accounts\/([^/]+)\/workers\/scripts\/([^/]+)(\/subdomain|\/settings)?$/.exec(path);

@@ -174,7 +174,7 @@ test("five tries for a code", async () => {
   const t = await team(); await t.owner(); const l = await t.computer("Dana's laptop");
   await l.join(writeLine(t.line)); await until("a code", () => l.status().state === "joining");
   const code = l.status().code!, count = () => t.sent.filter(s => s.includes('"have"')).length, before = count(), had = () => count() - before;
-  for (const last of ["2222", "3333", "4444", "5555", "6666"]) await t.post(t.message(`${code.slice(0, 4)}${last}`, SAM));
+  for (const last of ["22AA", "33AA", "44AA", "55AA", "66AA"]) await t.post(t.message(`${code.slice(0, 4)}${last}`, SAM));
   await until("all looked at", () => had() === 5);
   await t.post(t.message(code)); await until("looked at", () => had() === 6);
   assert.equal(l.status().account, null);

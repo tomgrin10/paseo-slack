@@ -4,7 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { LINES } from "../relay/core.ts";
+import { bodyOf } from "../relay/cloudflare.ts";
+import { LINES, MAX_BODY } from "../relay/core.ts";
 import { RelayLink } from "../server/relay/link.ts";
 import type { Envelope } from "../server/slack-socket.ts";
 import { deviceId, makeKeys, publicKeys, slackSignature, utf8, writeLine, type TeamLine } from "../shared/relay/protocol.ts";
@@ -63,12 +64,14 @@ async function rig(t: TestContext, entry?: string) {
   return c;
 }
 
+/** Without the relay's line about a code that came. */
+const own = (c: { slack: { posts(): Record<string, unknown>[] } }) => c.slack.posts().filter(p => !/^This code connects/.test(String(p.text)));
 test("on Cloudflare: joining, a message, its answer, a file, and a restart in between", async t => {
   const c = await rig(t), got: string[] = [], { l } = await c.team(got);
   assert.equal((await c.post(c.message("Is the deploy done?"))).status, 200);
   await until("came", () => got.length === 1);
   const a = await l.post({ key: "a", text: "Yes." }), again = await l.post({ key: "a", text: "Yes." }); assert.equal(a.ts, again.ts);
-  assert.deepEqual(c.slack.posts(), [{ channel: DANA.dm, text: "Yes.", unfurl_links: false, unfurl_media: false }]);
+  assert.deepEqual(own(c), [{ channel: DANA.dm, text: "Yes.", unfurl_links: false, unfurl_media: false }]);
   assert.deepEqual([c.slack.said.at(-1)!.host, c.slack.said.at(-1)!.token], ["slack.com", BOT]);
   const big = new Uint8Array(6 * 1024 * 1024).map((_, i) => i % 251); c.slack.files.set("/files-pri/T0-F1/plan.png", big);
   await c.post(c.message("look", DANA, { files: [{ id: "F1", name: "plan.png", url_private: "https://files.slack.com/files-pri/T0-F1/plan.png" }] })); await until("came", () => got.length === 2);
@@ -114,7 +117,7 @@ test("on Cloudflare: it sleeps with everybody connected, wakes up for a message,
   await new Promise(r => setTimeout(r, 13_000));
   await c.post(c.message("are you awake?")); await until("came", () => got.length === 1);
   assert.equal(made(), 2, "it slept");
-  await l.post({ key: "a", text: "Yes." }); assert.equal(c.slack.posts().length, 1);
+  await l.post({ key: "a", text: "Yes." }); assert.equal(own(c).length, 1);
   assert.ok((await owner.people() as { people: { connected: boolean }[] }).people.every(p => p.connected));
   assert.deepEqual([l.status().lastError, owner.status().lastError], [null, null]);
 });
@@ -134,4 +137,25 @@ test("on Cloudflare: the message menu, answered while Slack waits", async t => {
   assert.deepEqual(c.slack.said.filter(s => s.path === "/api/views.open").map(s => [s.body.trigger_id, s.token]), [["t.message_action", BOT]]);
   const b = await c.post(menu("view_submission", { view: { id: "V0ACME0001", ...view } })); assert.deepEqual([b.status, b.headers.get("content-type"), await b.json()], [200, "application/json", { response_action: "clear" }]);
   await m.updateView("V0ACME0001", view); assert.equal(c.slack.said.at(-1)!.path, "/api/views.update");
+});
+test("on Cloudflare: nobody asks to join as an account that sent no code", async t => {
+  const c = await rig(t), owner = await c.owner(), l = await c.computer("Dana's laptop"); await l.join(writeLine(c.line)); await until("a code", () => l.status().state === "joining");
+  for (const user of ["constructor", "__proto__"]) { await assert.rejects((l as unknown as { ask(a: unknown): Promise<unknown> }).ask({ do: "claim", user }), /no_code_from_them/); assert.deepEqual((await owner.people() as { asking: unknown[] }).asking, []); }
+});
+test("on Cloudflare: very large messages arrive, and what comes after them too", async t => {
+  const c = await rig(t), got: string[] = []; await c.team(got);
+  for (const n of [300_000, 700_000, 1_040_000]) assert.equal((await c.post(c.message("x".repeat(n)))).status, 200);
+  assert.equal((await c.post(c.message("x".repeat(1_100_000)))).status, 413);
+  await c.post(c.message("after")); await until("all of them", () => got.length === 4, 15_000); assert.deepEqual(got.map(g => g.length), [300_000, 700_000, 1_040_000, 5]);
+});
+test("on Cloudflare: a changed key is known after a restart, and everybody who is in stays in", async t => {
+  const c = await rig(t), got: string[] = [], { owner, l } = await c.team(got); await owner.changeKey("ab12".repeat(8)); const line = owner.lineForTeam()!;
+  const old = await c.computer("Sam's laptop"); await old.join(writeLine(c.line)); await until("the old line", () => old.status().state === "refused"); await old.join(line); await until("the new line", () => old.status().state === "joining");
+  assert.equal(l.status().state, "connected");
+});
+test("a body that is too large isn't read to its end", async () => {
+  const PIECE = 64 * 1024; let read = 0, stopped = false;
+  const body = new ReadableStream({ pull(c) { read += PIECE; if (read > 5 * MAX_BODY) c.close(); else c.enqueue(new Uint8Array(PIECE)); }, cancel() { stopped = true; } });
+  assert.equal(await bodyOf(new Request("https://relay.example/", { method: "POST", body, duplex: "half" } as RequestInit)), null);
+  assert.ok(stopped && read <= MAX_BODY + 4 * PIECE, String(read));
 });

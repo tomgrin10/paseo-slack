@@ -1,4 +1,4 @@
-import { aboutItem, aboutLive, deviceId, PARTS_AT_ONCE, PARTS_MORE, proof, PROTOCOL, publicKeys, random, sameText, seal, sha256, sign, text, toBase64, verify, type Ask, type Bytes, type FromPaseo, type FromRelay, type Jwk, type PublicKeys, type Refused, type Request, type Sealed } from "../shared/relay/protocol.ts";
+import { aboutItem, aboutLive, deviceId, FILES_AT_ONCE, isHalf, PARTS_AT_ONCE, PARTS_MORE, proof, PROTOCOL, publicKeys, random, sameText, seal, sha256, sign, text, toBase64, verify, type Ask, type Bytes, type FromPaseo, type FromRelay, type Jwk, type PublicKeys, type Refused, type Request, type Sealed } from "../shared/relay/protocol.ts";
 import { notSent, popup } from "../shared/relay/popup.ts";
 
 /**
@@ -44,13 +44,13 @@ export type Wire = { send(m: FromRelay): void; close(): void; keep?(device: stri
 
 type Device = { id: string; keys: PublicKeys; name: string; user: string; dm: string; owner: boolean; since: number };
 /** `seen`: accounts that sent a code with its first half, with the chat they wrote it in. */
-type Joining = { id: string; keys: PublicKeys; name: string; half: string; until: number; seen: Record<string, string>; claimed: string | null };
+type Joining = { id: string; keys: PublicKeys; name: string; half: string; until: number; seen: Record<string, string>; claimed: string | null; /** Where it called from, as a hash. */ from?: string };
 /** A message that waits. Its sealed bytes lie beside it (`body:`), so looking through them all takes little memory. */
 type Kept = { n: number; size: number; at: number; dm: string; thread: string | null; told: boolean };
 type Known = { url: string; at: number };
 
 export const DAY = 24 * 60 * 60_000, HOUR = 60 * 60_000, JOIN_MS = 10 * 60_000, TELL_MS = 60_000;
-export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_WAITING_BYTES = 16 * 1024 * 1024, MAX_JOINING = 50, MAX_HELLOS = 100, MAX_SEEN = 5, HELLO_MS = 10_000, MAX_FILES = 50;
+export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_WAITING_BYTES = 16 * 1024 * 1024, MAX_JOINING = 50, MAX_HELLOS = 100, MAX_FROM = 20, MAX_SEEN = 5, HELLO_MS = 10_000, MAX_FILES = 50;
 /** Slack waits three seconds, and a trigger lives as long. */
 export const LIVE_MS = 2_600, TRIGGER_MS = 10_000, MAX_LIVE = 50;
 const MAX_VIEW = 250_000;
@@ -60,13 +60,14 @@ export const LINES = {
   expired: "Your computer wasn't connected for a day, so this wasn't passed on. Send it again when it is.",
   full: "Too many messages are waiting for your computer, so this wasn't passed on.",
   away: "Your computer isn't connected right now, so nothing was sent. Try again when it is.",
+  code: (name: string) => `This code connects the computer "${name}" to your Slack account. Isn't it yours? Then stop there, and tell whoever runs this app.`,
   stranger: "This app doesn't know you yet. Ask whoever runs it for the line to join, and paste it in Paseo, Settings, Slack.",
 } as const;
 
 const num = (n: number) => String(n).padStart(12, "0");
-const HALF = /^[2-9A-HJKMNP-Z]{4}$/, TS = /^\d{1,12}\.\d{1,8}$/;
+const MEMBER = /^[UW][A-Z0-9]{6,20}$/, TS = /^\d{1,12}\.\d{1,8}$/;
 /** An eight-letter code and nothing else: its first half. */
-export const halfOf = (t: unknown): string | null => { const s = String(t ?? "").replace(/[\s`-]/g, "").toUpperCase(); return s.length === 8 && HALF.test(s.slice(0, 4)) && HALF.test(s.slice(4)) ? s.slice(0, 4) : null; };
+export const halfOf = (t: unknown): string | null => { const s = String(t ?? "").replace(/[\s`-]/g, "").toUpperCase(); return s.length === 8 && isHalf(s.slice(0, 4)) && isHalf(s.slice(4)) ? s.slice(0, 4) : null; };
 class No extends Error { readonly code: string; constructor(code: string) { super(code); this.code = code; } }
 
 type Raw = Record<string, any>;
@@ -103,6 +104,7 @@ export class Relay {
   private readonly now: () => number;
   private readonly live = new Map<string, Connection>();
   private readonly greeting = new Set<Connection>();
+  private readonly files = new Map<string, number>();
   private readonly posting = new Map<string, Promise<unknown>>();
   /** What Slack waits for now, and the triggers that just came: both are over in seconds. */
   private readonly questions = new Map<string, { device: string; done: (ack: Record<string, unknown> | null | undefined) => void }>();
@@ -139,38 +141,41 @@ export class Relay {
     const r = route;
     try {
       const said = await this.one(() => this.save(r, request));
+      if (typeof said === "object") await this.post(r.dm!, null, LINES.code(said.code));
       if (said === "full" && r.dm) void this.post(r.dm, r.thread ?? r.ts, LINES.full);
       return { status: 200, body: "" };
     } catch (error) { this.say(`a message wasn't saved: ${(error as Error).name}`); return { status: 500, body: "" }; }
   }
 
-  private async save(r: Route, request: Request): Promise<"saved" | "again" | "nobody" | "full"> {
+  private async save(r: Route, request: Request): Promise<"saved" | "again" | "nobody" | "full" | { /** Whose code it is. */ code: string }> {
     if (await this.o.store.get(`seen:${r.id}`)) return "again";
     const now = this.now();
-    let to: { id: string; keys: PublicKeys; dm: string } | null = null;
+    const to: { id: string; keys: PublicKeys; dm: string }[] = []; let code: string | null = null;
     const more: Record<string, unknown> = {};
-    if (r.half && r.dm) for (const j of (await this.o.store.list<Joining>("joining:")).values()) {
-      if (j.half !== r.half || j.until < now || Object.keys(j.seen).length >= MAX_SEEN && !j.seen[r.user]) continue;
+    if (r.half && r.dm && MEMBER.test(r.user)) for (const j of (await this.o.store.list<Joining>("joining:")).values()) {
+      if (j.half !== r.half || j.until < now || Object.keys(j.seen).length >= MAX_SEEN && !Object.hasOwn(j.seen, r.user)) continue;
       more[`joining:${j.id}`] = { ...j, seen: { ...j.seen, [r.user]: r.dm } } satisfies Joining;
-      to = { id: j.id, keys: j.keys, dm: r.dm };
+      to.push({ id: j.id, keys: j.keys, dm: r.dm }); code = j.name;
       break;
     }
-    if (!to) {
-      const id = await this.o.store.get<string>(`person:${r.user}`), d = id ? await this.device(id) : undefined;
-      // Only the person's own chat with the app, also for a press.
-      if (!d || r.dm !== d.dm) return "nobody";
-      to = d;
+    // Whatever somebody else waits for, a person's own computer always gets what they wrote. Only from their own chat with the app, also for a press.
+    const id = await this.o.store.get<string>(`person:${r.user}`), d = id ? await this.device(id) : undefined;
+    if (d && r.dm === d.dm) to.push(d);
+    if (!to.length) return "nobody";
+    const size = request.body.length, came: [string, number][] = [];
+    for (const c of to) {
+      const waiting = await this.o.store.list<Kept>(`item:${c.id}:`);
+      if (waiting.size >= MAX_WAITING || [...waiting.values()].reduce((sum, k) => sum + k.size, size) > MAX_WAITING_BYTES) { if (c === to.at(-1) && !came.length) return "full"; continue; }
+      const n = (await this.o.store.get<number>(`count:${c.id}`) ?? 0) + 1;
+      more[`item:${c.id}:${num(n)}`] = { n, size, at: now, dm: c.dm, thread: r.thread ?? (TS.test(r.ts) ? r.ts : null), told: false } satisfies Kept;
+      more[`body:${c.id}:${num(n)}`] = await seal(c.keys.box, aboutItem(c.id, n), JSON.stringify(request)); more[`count:${c.id}`] = n;
+      for (const f of r.files) if (fileHost(f.url)) more[`file:${c.id}:${f.id}`] = { url: f.url, at: now } satisfies Known;
+      came.push([c.id, n]);
     }
-    const waiting = await this.o.store.list<Kept>(`item:${to.id}:`);
-    const sealed = (n: number) => seal(to.keys.box, aboutItem(to.id, n), JSON.stringify(request)), size = request.body.length;
-    if (waiting.size >= MAX_WAITING || [...waiting.values()].reduce((sum, k) => sum + k.size, size) > MAX_WAITING_BYTES) return "full";
-    const n = (await this.o.store.get<number>(`count:${to.id}`) ?? 0) + 1;
-    const kept: Kept = { n, size, at: now, dm: to.dm, thread: r.thread ?? (TS.test(r.ts) ? r.ts : null), told: false };
-    for (const f of r.files) if (fileHost(f.url)) more[`file:${to.id}:${f.id}`] = { url: f.url, at: now } satisfies Known;
-    await this.o.store.write({ ...more, [`item:${to.id}:${num(n)}`]: kept, [`body:${to.id}:${num(n)}`]: await sealed(n), [`count:${to.id}`]: n, [`seen:${r.id}`]: now });
+    await this.o.store.write({ ...more, [`seen:${r.id}`]: now });
     this.soon(TELL_MS);
-    this.live.get(to.id)?.item(n);
-    return "saved";
+    for (const [to, n] of came) this.live.get(to)?.item(n);
+    return code === null ? "saved" : { code };
   }
 
   /** To the person's computer at once, and its answer back to Slack. Nothing of it is kept. */
@@ -235,19 +240,35 @@ export class Relay {
     return next;
   }
 
-  /** `was`: the computer that proved itself on this connection before the program slept. */
-  connect(wire: Wire, was?: string): { receive(m: unknown): Promise<void>; closed(): void } {
-    const c = new Connection(wire, {
+  /** Of those that didn't prove anything yet, the one to let go: the oldest from wherever most of them are. */
+  private crowd<T extends { from: string | undefined }>(all: T[], most: number, from: string | undefined): T | undefined {
+    const mine = all.filter(x => x.from === from);
+    if (from !== undefined && mine.length >= MAX_FROM) return mine[0];
+    if (all.length < most) return undefined;
+    const by = new Map<string | undefined, T[]>(); for (const x of all) by.set(x.from, [...by.get(x.from) ?? [], x]);
+    return [...by.values()].sort((a, b) => b.length - a.length)[0]![0];
+  }
+  /** Only a computer that is in, and once for each: the place it leaves is one more for the others. */
+  private async here(c: Connection, device: string): Promise<void> {
+    if (!this.greeting.has(c) || !await this.device(device) || !this.greeting.delete(c)) return;
+    this.kept.get(device)?.bye("busy"); this.kept.set(device, c);
+  }
+  /** `was`: the computer that proved itself on this connection before the program slept. `from`: where it calls from, as a hash. */
+  connect(wire: Wire, was?: string, from?: string): { receive(m: unknown): Promise<void>; closed(): void } {
+    const c = new Connection(wire, from, {
+      here: (c, device) => this.here(c, device),
       hello: (c, m) => this.hello(c, m), have: (id, n) => this.have(id, n), ask: (c, id, ask) => this.ask(c, id, ask), said: (id, m) => this.said(id, m),
-      sealed: (id, n) => this.o.store.get<Sealed>(`body:${id}:${num(n)}`), greeted: c => { this.greeting.delete(c); },
-      closed: c => { this.greeting.delete(c); if (c.device && this.live.get(c.device) === c) this.live.delete(c.device); },
+      sealed: (id, n) => this.o.store.get<Sealed>(`body:${id}:${num(n)}`), greeted: c => this.gone(c),
+      closed: c => { this.gone(c); if (c.device && this.live.get(c.device) === c) this.live.delete(c.device); },
     });
     const on = { receive: (m: unknown) => c.receive(m), closed: () => c.closed() };
     if (was) { c.resume(was); this.live.set(was, c); return on; }
-    this.greeting.add(c);
-    if (this.greeting.size > MAX_HELLOS) c.bye("busy"); else c.greet();
+    this.crowd([...this.greeting], MAX_HELLOS, from)?.bye("busy");
+    this.greeting.add(c); c.greet();
     return on;
   }
+  private readonly kept = new Map<string, Connection>();
+  private gone(c: Connection): void { this.greeting.delete(c); for (const [id, k] of this.kept) if (k === c) this.kept.delete(id); }
 
   /** Couldn't be deleted: it comes again with the next connection, and the computer knows its number. */
   private async have(id: string, n: number): Promise<void> {
@@ -264,9 +285,11 @@ export class Relay {
       if (!d && m.join) {
         const { door, name, half } = m.join, all = await this.o.store.list<Joining>("joining:"), now = this.now(), before = all.get(`joining:${m.device}`);
         const busy = [...all.values()].some(j => j.half === half && j.id !== m.device && j.until > now);
-        if (!sameText(door, this.o.door) || !HALF.test(half) || busy || !before && [...all.values()].filter(j => j.until > now).length >= MAX_JOINING) return null;
+        if (!sameText(door, await this.o.store.get<string>("door") ?? this.o.door) || !isHalf(half) || busy) return null;
+        const out = before ? undefined : this.crowd([...all.values()].filter(j => j.until > now && !j.claimed).map(j => ({ id: j.id, from: j.from, until: j.until })).sort((a, b) => a.until - b.until), MAX_JOINING, c.from);
+        if (out) { await this.o.store.write({}, await this.traces(out.id)); this.live.get(out.id)?.bye("refused"); }
         // The same code again is only a new connection; another one starts over.
-        if (before?.half !== half) { await this.o.store.write({ [`joining:${m.device}`]: { id: m.device, keys, name: plainName(name), half, until: now + JOIN_MS, seen: {}, claimed: null } satisfies Joining }); this.soon(JOIN_MS); }
+        if (before?.half !== half) { await this.o.store.write({ [`joining:${m.device}`]: { id: m.device, keys, name: plainName(name), half, until: now + JOIN_MS, seen: {}, claimed: null, ...(c.from ? { from: c.from } : {}) } satisfies Joining }); this.soon(JOIN_MS); }
       } else if (!d) { const j = await this.o.store.get<Joining>(`joining:${m.device}`); if (!j || j.until < this.now() && !j.claimed) return null; }
       this.live.get(m.device)?.bye("replaced");
       c.device = m.device;
@@ -291,7 +314,7 @@ export class Relay {
       // Said before, and the answer didn't arrive.
       if (d && d.user === a.user) return { joined: true };
       const j = await store.get<Joining>(`joining:${me}`);
-      if (!j || !j.seen[a.user]) throw new No("no_code_from_them");
+      if (!j || typeof a.user !== "string" || !MEMBER.test(a.user) || !Object.hasOwn(j.seen, a.user)) throw new No("no_code_from_them");
       if (me === this.o.owner) { await this.letIn(j, a.user, true); return { joined: true }; }
       await store.write({ [`joining:${me}`]: { ...j, claimed: a.user } satisfies Joining });
       this.soon(j.until + DAY - this.now());
@@ -345,6 +368,10 @@ export class Relay {
       case "file": {
         const f = await store.get<Known>(`file:${me}:${String(a.file)}`);
         if (!f || !fileHost(f.url)) throw new No("file_not_found");
+        const busy = this.files.get(me) ?? 0;
+        if (busy >= FILES_AT_ONCE) throw new No("too_many_files");
+        this.files.set(me, busy + 1);
+        try {
         let size = 0;
         for await (const bytes of (await this.slack()).file(f.url)) {
           size += bytes.length;
@@ -352,13 +379,17 @@ export class Relay {
           for (let i = 0; i < bytes.length; i += PART) { await c.room(id); c.send({ t: "part", id, data: toBase64(bytes.subarray(i, i + PART)) }); }
         }
         return { size };
+        } finally { const n = this.files.get(me)! - 1; if (n) this.files.set(me, n); else this.files.delete(me); }
       }
     }
     if (!d.owner) throw new No("not_the_owner");
     switch (a.do) {
       case "people": return {
         people: [...(await store.list<Device>("device:")).values()].map(p => ({ device: p.id, name: p.name, user: p.user, owner: p.owner, connected: this.live.has(p.id) })),
-        asking: [...(await store.list<Joining>("joining:")).values()].filter(j => j.claimed).map(j => ({ device: j.id, name: j.name, user: j.claimed })),
+        asking: await Promise.all([...(await store.list<Joining>("joining:")).values()].filter(j => j.claimed).map(async j => {
+          const id = await store.get<string>(`person:${j.claimed}`), was = id && id !== j.id ? await this.device(id) : undefined;
+          return { device: j.id, name: j.name, user: j.claimed, ...(was ? { replaces: { name: was.name, since: was.since } } : {}) };
+        })),
         version: this.o.version,
       };
       case "approve": return this.one(async () => {
@@ -367,6 +398,14 @@ export class Relay {
         if (!j?.claimed || j.claimed !== a.user) throw new No("not_asking");
         await this.letIn(j, a.user, false);
         this.live.get(j.id)?.send({ t: "joined" });
+        return {};
+      });
+      // Whoever waited with the line from before has to paste the new one.
+      case "door": return this.one(async () => {
+        if (typeof a.door !== "string" || !/^[0-9a-f]{32}$/.test(a.door)) throw new No("invalid_arguments");
+        const all = [...(await store.list<Joining>("joining:")).values()];
+        await store.write({ door: a.door }, (await Promise.all(all.map(j => this.traces(j.id)))).flat());
+        for (const j of all) this.live.get(j.id)?.bye("refused");
         return {};
       });
       case "remove": return this.one(async () => {
@@ -401,6 +440,7 @@ export function fileHost(url: string): boolean { try { const u = new URL(url); r
 const plainName = (n: unknown): string => String(n ?? "").replace(/[\p{C}<>&*_~`@]/gu, "").replace(/\s+/g, " ").trim().slice(0, 60) || "A computer";
 
 type Handlers = {
+  here(c: Connection, device: string): Promise<void>;
   hello(c: Connection, m: Extract<FromPaseo, { t: "hello" }>): Promise<void>; have(device: string, n: number): Promise<void>; ask(c: Connection, id: number, a: Ask): Promise<void>; said(device: string, m: Extract<FromPaseo, { t: "said" }>): void;
   sealed(device: string, n: number): Promise<Sealed | undefined>; greeted(c: Connection): void; closed(c: Connection): void;
 };
@@ -411,7 +451,8 @@ class Connection {
   private asked = false; private open = true; private isReady = false; private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly todo: number[] = []; private going: Promise<void> | null = null;
   private readonly rooms = new Map<number, { left: number; more: (() => void) | null }>();
-  constructor(wire: Wire, h: Handlers) { this.wire = wire; this.h = h; }
+  readonly from: string | undefined;
+  constructor(wire: Wire, from: string | undefined, h: Handlers) { this.wire = wire; this.from = from; this.h = h; }
   greet(): void { this.timer = setTimeout(() => this.bye("refused"), HELLO_MS); (this.timer as { unref?: () => void }).unref?.(); this.send({ t: "hello", v: PROTOCOL, nonce: this.nonce }); }
   resume(device: string): void { this.device = device; this.asked = this.isReady = true; }
   send(m: FromRelay): void { if (this.open) try { this.wire.send(m); } catch { this.closed(); } }
@@ -451,6 +492,7 @@ class Connection {
   async receive(m: unknown): Promise<void> {
     const f = m as FromPaseo;
     if (!this.open || !f || typeof f !== "object") return;
+    if (f.t === "here" && !this.asked) return this.h.here(this, String(f.device));
     if (f.t === "hello") { if (this.asked) return this.bye("refused"); this.asked = true; return this.h.hello(this, f).catch(() => this.bye("refused")); }
     if (!this.isReady || !this.device) return this.bye("refused");
     if (f.t === "have" && Number.isSafeInteger(f.n)) return this.h.have(this.device, f.n);

@@ -1,21 +1,23 @@
 import { fileHost, type Slack } from "./core.ts";
 
 /** Slack's Web API, as little of it as the relay needs: `fetch` and nothing of a host's own. */
-const API = "https://slack.com/api/", ANSWER_MS = 10_000;
+const API = "https://slack.com/api/", ANSWER_MS = 10_000, FILE_MS = 120_000;
 class SlackRefused extends Error {
   readonly code: string; readonly status: number; readonly retryAfterS: number | null;
   constructor(status: number, code: string, retryAfterS: number | null = null) { super(code); this.name = "SlackRefused"; this.status = status; this.code = code; this.retryAfterS = retryAfterS; }
 }
+/** Its timer is gone as soon as the call is over: while one runs, the relay can't sleep. */
+function within(ms: number): { signal: AbortSignal; over(): void } { const c = new AbortController(), timer = setTimeout(() => c.abort(), ms); return { signal: c.signal, over: () => clearTimeout(timer) }; }
 type Answer = { ok?: boolean; error?: unknown; ts?: unknown };
 
 export function slackWith(bot: string): Slack {
   const headers = { authorization: `Bearer ${bot}` };
   const call = async (method: string, body: unknown): Promise<Answer> => {
-    let r: Response, a: Answer;
+    let r: Response, a: Answer; const { signal, over } = within(ANSWER_MS);
     try {
-      r = await fetch(API + method, { method: "POST", headers: { ...headers, "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(body), redirect: "manual", signal: (AbortSignal as unknown as { timeout(ms: number): AbortSignal }).timeout(ANSWER_MS) });
+      r = await fetch(API + method, { method: "POST", headers: { ...headers, "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(body), redirect: "manual", signal });
       if (r.status !== 200) { await r.body?.cancel(); a = {}; } else a = await r.json() as Answer;
-    } catch { throw new SlackRefused(0, "network"); }
+    } catch { throw new SlackRefused(0, "network"); } finally { over(); }
     if (r.status === 200 && a.ok) return a;
     const code = typeof a.error === "string" && /^[\w-]{1,80}$/.test(a.error) ? a.error : `http_${r.status}`;
     throw new SlackRefused(r.status, code, Number(r.headers.get("retry-after")) || null);
@@ -28,11 +30,14 @@ export function slackWith(bot: string): Slack {
     view: async a => { await call("views.update", a); },
     file: async function* (url) {
       if (!fileHost(url)) throw new SlackRefused(200, "file_not_found");
-      const r = await fetch(url, { headers, redirect: "manual" });
-      // Without the right to files Slack answers with its sign-in page.
-      if (r.status !== 200 || !r.body || /^text\/html/i.test(r.headers.get("content-type") ?? "") && !/\.html?(?:$|\?)/i.test(url)) { await r.body?.cancel(); throw new SlackRefused(r.status, "file_not_available"); }
-      const reader = r.body.getReader();
-      try { for (;;) { const { done, value } = await reader.read(); if (done) return; yield value; } } finally { await reader.cancel().catch(() => undefined); }
+      const { signal, over } = within(FILE_MS);
+      try {
+        const r = await fetch(url, { headers, redirect: "manual", signal });
+        // Without the right to files Slack answers with its sign-in page.
+        if (r.status !== 200 || !r.body || /^text\/html/i.test(r.headers.get("content-type") ?? "") && !/\.html?(?:$|\?)/i.test(url)) { await r.body?.cancel(); throw new SlackRefused(r.status, "file_not_available"); }
+        const reader = r.body.getReader();
+        try { for (;;) { const { done, value } = await reader.read(); if (done) return; yield value; } } finally { await reader.cancel().catch(() => undefined); }
+      } finally { over(); }
     },
   };
 }

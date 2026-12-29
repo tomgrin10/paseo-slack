@@ -16,6 +16,8 @@ export const isOlder = (version: string): boolean => version !== CURRENT && Numb
 const COMPATIBLE = "2026-12-01", TIMEOUT_MS = 30_000;
 /** Cloudflare's page for a new token with the right permissions filled in: put a Worker there, and read which accounts there are. */
 export const TOKEN_LINK = `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(JSON.stringify([{ key: "workers_scripts", type: "edit" }, { key: "account_settings", type: "read" }]))}&accountId=*&zoneId=all&name=${encodeURIComponent("Slack relay for Paseo")}`;
+/** Where a token is deleted again. */
+export const TOKENS_PAGE = "https://dash.cloudflare.com/profile/api-tokens";
 export const CLOUDFLARE_TOKEN = /^[\w-]{20,300}$/;
 
 export type Account = { id: string; name: string };
@@ -39,14 +41,15 @@ export function relayOpener(env = process.env.PASEO_SLACK_CLOUDFLARE): ((url: st
 type Form = { set(name: string, value: unknown, file?: string): void };
 const { FormData: NewForm, Blob: NewBlob, AbortSignal: Signal } = globalThis as unknown as { FormData: new () => Form; Blob: new (parts: string[], o: { type: string }) => unknown; AbortSignal: { timeout(ms: number): AbortSignal } };
 type Said = { status: number; ok: boolean; result: any; words: string };
-function api(token: string, base: string, where = "") {
+/** `secret`: what was uploaded, should Cloudflare's own words ever quote it. */
+function api(token: string, base: string, where = "", secret: string[] = []) {
   if (!CLOUDFLARE_TOKEN.test(token)) throw new CloudflareError("That isn't a Cloudflare token.", "Copy the token Cloudflare shows after Create Token. It is shown only once.");
   return async (method: string, path: string, body?: unknown): Promise<Said> => {
     const form = body instanceof NewForm;
     let r: Response;
     try { r = await fetch(`${base}${path}`, { method, headers: { authorization: `Bearer ${token}`, "user-agent": "paseo-slack", ...(body && !form ? { "content-type": "application/json" } : {}) }, body: body === undefined ? undefined : form ? body as never : JSON.stringify(body), signal: Signal.timeout(TIMEOUT_MS) }); } catch { throw new CloudflareError("Cloudflare can't be reached.", "Try again in a moment."); }
     const said = await r.json().catch(() => null) as { success?: boolean; result?: unknown; errors?: { message?: unknown }[] } | null;
-    const words = redactAll(String(said?.errors?.[0]?.message ?? `HTTP ${r.status}`), [token]).replace(/\p{C}/gu, "").slice(0, 200);
+    const words = redactAll(String(said?.errors?.[0]?.message ?? `HTTP ${r.status}`), [token, ...secret]).replace(/\p{C}/gu, "").slice(0, 200);
     if (r.status === 401) throw new CloudflareError("Cloudflare doesn't accept this token.", "Create a new one with the link above and paste it.");
     if (r.status === 403) throw new CloudflareError("This token may not do that.", `Create it with the link above${where}, which has the right permissions filled in.`);
     if (r.status === 429 || r.status >= 500) throw new CloudflareError("Cloudflare is busy or has a problem.", "Try again in a moment.");
@@ -60,10 +63,10 @@ const ID = /^[0-9a-f]{32}$/, LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 export type RelayEnv = { ADDRESS: string; DOOR: string; KEY: string; OWNER: string };
 const GIVEN = ["ADDRESS", "DOOR", "KEY", "OWNER"] as const satisfies (keyof RelayEnv)[];
 const THERE = ", in the account that has the relay";
-/** What is uploaded: the relay's files and what goes with them. */
+/** What is uploaded: the relay's files and what goes with them. No logs are kept: a request's address would be in them. */
 function upload(bindings: Record<string, unknown>[], more: Record<string, unknown>): Form {
   const body = new NewForm();
-  body.set("metadata", new NewBlob([JSON.stringify({ main_module: RELAY_MAIN, compatibility_date: COMPATIBLE, annotations: { "workers/message": `Slack relay for Paseo ${CURRENT}` }, ...more,
+  body.set("metadata", new NewBlob([JSON.stringify({ main_module: RELAY_MAIN, compatibility_date: COMPATIBLE, observability: { enabled: false }, logpush: false, annotations: { "workers/message": `Slack relay for Paseo ${CURRENT}` }, ...more,
     bindings: [{ type: "durable_object_namespace", name: "RELAY", class_name: "RelayObject" }, { type: "plain_text", name: "VERSION", text: CURRENT }, ...bindings] })], { type: "application/json" }));
   for (const m of RELAY_MODULES) body.set(m.name, new NewBlob([m.text], { type: "application/javascript+module" }), m.name);
   return body;
@@ -71,7 +74,7 @@ function upload(bindings: Record<string, unknown>[], more: Record<string, unknow
 export type Placed = { account: string; script: string; host: string };
 
 export async function place(o: { token: string; account: string | null; env: RelayEnv; base?: string }): Promise<Placed> {
-  const call = api(o.token, o.base ?? cloudflareBase());
+  const call = api(o.token, o.base ?? cloudflareBase(), "", [o.env.ADDRESS, o.env.DOOR, o.env.KEY, (JSON.parse(o.env.KEY) as { d?: string }).d ?? ""]);
   const accounts = (must(await call("GET", "/accounts?per_page=50")) as unknown[] ?? []).flatMap(a => { const { id, name } = (a ?? {}) as Partial<Account>; return typeof id === "string" && ID.test(id) ? [{ id, name: String(name ?? id).slice(0, 100) }] : []; });
   const mine = o.account ? accounts.filter(a => a.id === o.account) : accounts;
   if (!accounts.length) throw new CloudflareError("This token sees no Cloudflare account.", "Create it with the link above, and leave all accounts selected.");

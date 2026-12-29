@@ -21,6 +21,7 @@ export const sha256 = async (b: Bytes | string): Promise<string> => hex(new Uint
 export const random = (bytes: number): string => hex(globalThis.crypto.getRandomValues(new Uint8Array(bytes)));
 /** The same time whatever differs. */
 export function sameText(a: string, b: string): boolean {
+  if (typeof a !== "string" || typeof b !== "string") return false;
   let d = a.length ^ b.length;
   for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ (b.charCodeAt(i) || 0);
   return d === 0;
@@ -100,9 +101,13 @@ export type Ask =
   | { do: "leave" }
   /** The owner's computer only. `app`: the key the app posts with. */
   | { do: "app"; bot: string }
+  /** The key was changed: only a line with this door joins from now on. */
+  | { do: "door"; door: string }
   | { do: "people" } | { do: "approve"; device: string; user: string } | { do: "remove"; device: string };
 export type Refused = { code: string; status: number; retryAfterS: number | null };
 export type FromPaseo =
+  /** Said at once, before anything is proved: a computer that is already in keeps its place while many others knock. */
+  | { t: "here"; device: string }
   | { t: "hello"; v: number; nonce: string; proof: string; device: string; join?: { door: string; keys: PublicKeys; name: string; half: string } }
   | { t: "have"; n: number }
   /** The answer to a live question, for Slack as it is. `failed`: there is none. */
@@ -147,3 +152,7 @@ export function readLine(pasted: string): TeamLine | null {
 }
 /** `K7M2QX4T`: the first half finds the computer, the second is known to nobody until the person sends it. */
 export const CODE_HALF = 4;
+/** Half a code has two digits and a letter at least, so nothing a person writes to an agent looks like one. */
+export const isHalf = (s: unknown): s is string => typeof s === "string" && /^[2-9A-HJKMNP-Z]{4}$/.test(s) && s.replace(/\D/g, "").length >= 2 && /[A-Z]/.test(s);
+/** Any one computer asks for so many files at once. */
+export const FILES_AT_ONCE = 4;

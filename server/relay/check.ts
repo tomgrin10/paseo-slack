@@ -2,7 +2,8 @@ import type { Envelope } from "../slack-socket.ts";
 import { fromBase64, sameText, sha256, slackSignature, text, type Request } from "../../shared/relay/protocol.ts";
 import { rm } from "node:fs/promises";
 import { readJson, writeFileAtomic } from "../files-atomic.ts";
-import { tsMs } from "../ts.ts";
+import { compareTs, tsMs } from "../ts.ts";
+import { EMOJI } from "./emoji.ts";
 
 /**
  * Whether what the relay brought really came from Slack, from this computer's own person, now, and once (docs/relay.md).
@@ -14,8 +15,8 @@ export const LIVE_MS = 5 * 60_000;
 const LIVE = new Set(["message_action", "view_submission", "view_closed", "block_suggestion"]);
 /** Why it was thrown away. Never with a word of it. */
 export type Why = "damaged" | "signature" | "time" | "kind" | "app" | "person" | "old" | "question";
-export type Checked = { ok: true; envelope: Envelope; number: string; happened: number } | { ok: false; why: Why } | { ok: "again" };
-export type Whose = { secret: string; /** Null: the owner's, before the first signed message said which app it is. */ app: string | null; team: string; /** Null while joining: anybody's message passes, only to compare its code. */ user: string | null };
+export type Checked = { ok: true; envelope: Envelope; number: string; happened: number } | { ok: false; why: Why; /** A press that Slack signed for this person, under a question that isn't this computer's. */ press?: Envelope } | { ok: "again" };
+export type Whose = { secret: string; /** Null: the owner's, before the first signed message said which app it is. */ app: string | null; team: string; /** Null while joining: anybody's message passes, only to compare its code. */ user: string | null; /** When the code was written that made it theirs: nothing from before counts, whatever this computer has forgotten since. */ since?: string | null };
 type Raw = Record<string, any>;
 
 const object = (v: unknown): v is Raw => !!v && typeof v === "object" && !Array.isArray(v);
@@ -35,27 +36,51 @@ export function kindOf(body: string, live = false): Envelope | null {
   return object(p) && object(p.user) && (live ? LIVE.has(p.type) || p.type === "block_actions" && p.container?.type === "view" : p.type === "block_actions") ? { type: "interactive", payload: p } : null;
 }
 
-const emoji = /:[a-z0-9_+'-]+:(?::skin-tone-\d:)?|\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\ufe0f|\u200d\p{Extended_Pictographic})*/giu;
-const plain = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(emoji, "\u25a1").replace(/[<>\s]+/g, " ").trim();
+let names: Map<string, string> | null = null;
+/** Slack's names for emoji, read from their list the first time one is looked for. */
+const signOf = (name: string): string | undefined => (names ??= new Map(EMOJI.split("\n").flatMap(line => { const [code, ...all] = line.split(" "), sign = String.fromCodePoint(...code!.split("-").map(c => parseInt(c, 16))); return all.map(n => [n, sign] as const); }))).get(name);
+/** One way to write each emoji: `:+1::skin-tone-2:` and the sign itself are the same. A name that isn't on the list is only itself. */
+function emoji(s: string): string {
+  let out = "", at = 0;
+  for (const name = /:([a-z0-9_+'-]{1,80}):/g, all = s; ;) {
+    const m = name.exec(all);
+    if (!m) break;
+    const sign = signOf(m[1]!) ?? (/^skin-tone-[2-6]$/.test(m[1]!) ? String.fromCodePoint(0x1f3f9 + Number(m[1]!.at(-1))) : undefined);
+    // Its last colon may be the first one of the next name.
+    if (sign === undefined) { name.lastIndex = m.index + m[0].length - 1; continue; }
+    out += s.slice(at, m.index) + sign; at = m.index + m[0].length;
+  }
+  return (out + s.slice(at)).replace(/\ufe0f/g, "").replace(/\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\u200d\p{Extended_Pictographic})*/gu, e => e.replace(/\p{Emoji_Modifier}/gu, "") + (e.match(/\p{Emoji_Modifier}/gu) ?? []).join(""));
+}
+const entities = (s: string) => s.replace(/&(lt|gt|amp);/g, (_, e: string) => e === "lt" ? "<" : e === "gt" ? ">" : "&");
+const lines = (s: string) => s.replace(/\r\n?/g, "\n").replace(/\s+/g, w => w.includes("\n") ? "\n" : " ").trim();
+/** Words with markup: what is escaped stays apart from what isn't, and a link that shows its own address is that address, since Slack makes one of it. */
+const marked = (s: string) => s.split(/(<[^<>\n]+>)/).map((part, n) => {
+  if (n % 2 === 0) return part.replace(/&(?!(?:lt|gt|amp);)/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const [, to, label] = /^<((?:https?:\/\/|mailto:)[^|]+)(?:\|(.*))?>$/s.exec(part) ?? [], own = to && [to, to.replace(/^(?:http:\/\/|mailto:)/, "")];
+  return own && (label === undefined || own.includes(label)) ? (label ?? to!).replace(/&(?!(?:lt|gt|amp);)/g, "&amp;") : part;
+}).join("");
+/** Slack adds these by itself. None changes what a person sees or presses. */
+const SLACKS = new Set(["block_id", "emoji", "verbatim", "dispatch_action_config"]);
 /**
- * What a person sees and can press in a message, as one text. Slack writes blocks back with ids of its own, emoji as names
- * and `&` as `&amp;`, so the words, the kinds and what a button carries are compared, in their order, and of an emoji only that there is one.
+ * What a person sees and can press in a message, as one text. Slack writes blocks back with ids of its own, defaults, emoji as
+ * names and `&` as `&amp;`: exactly that is evened out, and every other field counts as it is. One that nobody here knows
+ * makes it another question, and then a press doesn't count.
  */
 export function shown(blocks: unknown): string {
-  const out: string[] = [];
-  const walk = (v: unknown, name: string) => {
-    if (typeof v === "string") { if (["type", "text", "value", "action_id", "url", "alt_text", "image_url", "style"].includes(name)) out.push(`${name}=${plain(v)}`); return; }
-    if (Array.isArray(v)) { out.push(`[${v.length}`); for (const x of v) walk(x, name); return; }
-    if (object(v)) for (const k of Object.keys(v).sort()) walk(v[k], k);
+  const even = (v: unknown, name = "", of: Raw = {}): unknown => {
+    if (typeof v === "string") return name !== "text" ? entities(v) : of.type === "mrkdwn" ? lines(emoji(marked(v))) : of.type === "plain_text" ? lines(emoji(entities(v))) : entities(v);
+    if (Array.isArray(v)) return v.map(x => even(x));
+    // As pairs: a name like __proto__ is a name like any other.
+    return object(v) ? Object.keys(v).filter(k => !SLACKS.has(k) && v[k] !== null && v[k] !== undefined && v[k] !== false).sort().map(k => [k, even(v[k], k, v)]) : v;
   };
-  walk(Array.isArray(blocks) ? blocks : [], "blocks");
-  return JSON.stringify(out);
+  return JSON.stringify(Array.isArray(blocks) ? even(blocks) : []);
 }
 
 /** A pop-up as the person sees it, and what comes back with it unseen. */
 export function shownView(v: unknown): string {
-  const p: Raw = object(v) ? v : {}, words = (x: unknown) => plain(object(x) ? String(x.text ?? "") : "");
-  return JSON.stringify([p.type ?? "", p.callback_id ?? "", p.private_metadata ?? "", words(p.title), words(p.submit), words(p.close), shown(p.blocks)]);
+  const p: Raw = object(v) ? v : {};
+  return JSON.stringify([p.type ?? "", p.callback_id ?? "", p.private_metadata ?? "", ...[p.title, p.submit, p.close].map(x => shown(object(x) ? [x] : [])), shown(p.blocks)]);
 }
 
 type File = { version: 1; seen: Record<string, number>; asked: Record<string, { hash: string; at: number }> };
@@ -104,13 +129,14 @@ export async function check(r: Request, who: Whose, seen: Seen, now: number, liv
   if (typeof (press ? p.user.id : e.user) !== "string" || who.user !== null && (press ? p.user.id : e.user) !== who.user) return no("person");
   const happened = live ? signed : press ? tsMs(String(p.actions?.[0]?.action_ts ?? "0")) : tsMs(String(e.ts ?? "0"));
   if (!(now - happened <= HAPPENED_MS)) return no("old");
+  if (who.since && (live ? signed + 1000 <= tsMs(who.since) : compareTs(String(press ? p.actions[0].action_ts : e.ts), who.since) <= 0)) return no("old");
   const number = press ? `b:${await sha256(body)}` : `e:${p.event_id}`;
   if (await seen.has(number)) return { ok: "again" };
   // A pop-up this computer didn't send: the relay can show one as the app, with other words over the same button.
   if (live) { if (p.type !== "message_action" && !await seen.askedView(p.view)) return no("question"); }
   else if (press) {
     const m: Raw = p.message ?? {};
-    if (p.container?.type !== "message" || p.container.message_ts !== m.ts || m.attachments?.length || !await seen.asked(String(m.ts), m.blocks)) return no("question");
+    if (p.container?.type !== "message" || p.container.message_ts !== m.ts || m.attachments?.length || !await seen.asked(String(m.ts), m.blocks)) return { ok: false, why: "question", press: envelope };
   }
   return { ok: true, envelope, number, happened };
 }

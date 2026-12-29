@@ -13,11 +13,25 @@ Settings pages in `client/team.tsx`.
 | A teammate's Paseo | no | yes | **never** | its own |
 
 Whoever has both the secret and the address can write as anybody. So the relay refuses every message in which it would get
-the secret, and the address (a long random part) is in no answer, log or error. The person who made the Slack app has both
-halves, and the join page says so.
+the secret, and the address (a long random part) is in no answer, log or error.
+
+Both halves are with everybody who may manage the Slack app, because its page shows them, and with everybody on the
+Cloudflare account who also has the line. So the join page says: "Whoever runs the app can read what you write to it, and can
+write to your agents in your name. Join only if you would let them use your computer."
 
 **The line for the team** goes from the owner to the people directly: the relay's address for Paseos, the relay's public
 key, the app's and the workspace's id, the signing secret. It is not Slack's request address.
+
+Somebody may paste the line, or the key, into the app's own chat. Then the relay has seen it. The computer doesn't pass such a
+message on, and says in the chat that the key has to be changed.
+
+## Changing the key
+
+Whoever was removed still has the line. So the owner can change the key: they make a new signing secret on the app's page and
+paste it in Settings ("Change the key", or `do: share-key`). The owner's computer makes a new door too and tells the relay,
+which from then on lets only lines with that door ask to join, and drops everybody who was still asking. The relay's address,
+its key and the list of who is in stay. Everybody else pastes the new line once and stays in: a line for the same app only
+changes the key. Until then their computer throws away what Slack signs with the new key, and says so in the chat once.
 
 ## From Slack to a Paseo
 
@@ -41,6 +55,14 @@ What fails a check is thrown away and counted, and the person is told in Paseo. 
 
 **A press** counts only if the message it is under is one this computer sent, and the question and buttons in Slack's signed
 copy are the ones it sent. The relay can post as the app, so it could put a harmless question over a dangerous button.
+Slack writes a message back a little differently: `block_id`, `emoji` and `verbatim` of its own, emoji as names
+(`server/relay/emoji.ts` has them all), `&` as `&amp;`, a bare link in `<` `>`. Only that is evened out (`shown` in
+`server/relay/check.ts`). Everything else counts as it is, and a field nobody here knows makes the press not count. The chat
+then says to write the answer instead.
+
+A press from more than ten minutes ago isn't passed on either: "Yes" may not be the answer any more. The chat says so, and the
+buttons are still there. **A message from before the code** that made this computer theirs never counts, so nothing
+comes a second time after leaving and joining again.
 
 ## From a Paseo to Slack
 
@@ -64,24 +86,32 @@ Without an answer Slack says itself that it didn't work. Whoever runs the relay 
 ## The connection
 
 A WebSocket, opened by the Paseo. TLS protects it. Then both prove who they are, over the same words: both nonces, the
-computer's id and the relay's key. The computer checks the relay against the key in the line, so a different program at the
-same address gets nothing. Signatures: ECDSA P-256. Seal: an ECDH P-256 key made for this one message, HKDF-SHA256,
+computer's id and the relay's key. The computer checks the relay against the key in the line. A different program at the
+same address learns the computer's name, the door and half a code, and no more. Of what a relay says when it closes, only five
+fixed words are taken over, and of its list of people only ids and short names. Signatures: ECDSA P-256. Seal: an ECDH P-256 key made for this one message, HKDF-SHA256,
 AES-256-GCM, bound to the computer and the message's number. All of it is WebCrypto, the same code in Node and Cloudflare.
 
 Every half minute without a word the computer sends `ping` and hears `pong`; without it, it connects again. A closed laptop
 doesn't say that it is gone, so a message nobody confirmed for a minute counts as waiting, also when that computer looks
-connected. A file comes in parts of 256 KB, at most sixteen before the computer says it has room for more.
+connected. A file comes in parts of 256 KB, at most sixteen before the computer says it has room for more, and at most four
+files at once for one computer.
+
+A computer that is in says its id as soon as it is connected, and keeps its place while it proves itself. Of the others only so
+many may be in the middle of that, or wait with a code: then the one that has waited longest goes, from wherever most of them
+come. So many connections from one place don't keep anybody else out.
 
 ## Joining
 
 1. Paste the line. Paseo makes its keys and shows a code, `K7M2-QX4T`, good once and for ten minutes. The relay is told only
-   the first half, to know which computer the code is for.
+   the first half, to know which computer the code is for. Each half has two digits and a letter at least, so it never looks like
+   a word. When a code comes, the app says in that person's chat which computer it connects, and a computer they already have
+   there gets the message too.
 2. The person sends the code to the app. The relay passes on the signed message; Paseo checks it as above and compares both
    halves (five tries). Now it knows an account.
 3. **Paseo asks "Is this you?"** and shows that account, with a link to its page in Slack. The relay sees the code when it
    is sent. It could hold it back and let somebody else send the same one. Until the person says yes, nothing reaches an agent.
-4. The owner approves in their own Paseo, or with a button in Slack that their own Paseo checks. The relay takes an approval
-   only from the owner's computer: it can't check a signature, so a press alone proves nothing to it.
+4. The owner approves in their own Paseo, which also shows the computer that this one would replace. The relay takes an approval
+   only from the owner's computer.
 
 The owner's computer joins the same way, so Slack's signed message says who the owner is too. The relay knows that computer by
 its id from the start: it needs nobody's OK, and it alone brings the key the app posts with. That key comes over this
@@ -100,7 +130,10 @@ same. What differs:
 - on the Settings page a computer that isn't the owner's is warned when the chosen agent runs commands without asking first.
   Paseo marks such modes for some agents only, so they are known by name too (`runsFree` in `server/paseo.ts`)
 - an agent can join (the line comes from an attached secret), open a new code while nobody is connected, remove a computer
-  and leave. **Only a person** sees the code, says "that's me" and lets somebody in
+  and leave, and change the key (it asks first). No agent tool shows the code, says "that's me" or lets somebody in. That is a
+  rule for agents that keep to their tools, not a wall: the page's buttons are ordinary calls to the Paseo on this computer, and
+  a program that runs as the same user can make them too, or read `relay.json`. So an agent that runs commands without asking
+  can do what its person can do here
 
 ## On Cloudflare
 
@@ -114,7 +147,10 @@ permissions filled in (Workers Scripts, and reading the account's name), and pas
 relay, switches its address on, and forgets the token. If a step fails, what was made is deleted again. The relay comes first,
 because the Slack app's settings hold its address. Then the person makes the app, and pastes its signing secret, which stays
 here, and its bot token, which goes to the relay. The app's id isn't asked: the first message with the right signature says
-it. Once the owner has joined, the request address is deleted here. Taking it down needs a token again.
+it. Once the owner has joined, the request address is deleted here, also at the next start if Paseo stopped in between. Taking
+it down needs a token again. A token doesn't end by itself, so the page says to delete it at Cloudflare, with a link.
+
+Cloudflare's logs are switched off in the upload: a request's address would be in them.
 
 What it is given when it is put there: the address, the door, its own private key, the id of the owner's computer and which
 version it is.
@@ -144,7 +180,12 @@ script, and a test fails while it is old. `tests/cloudflare.test.ts` runs them i
 ## What a relay that was taken over can still do
 
 - read what is written to the app, the answers, and the messages the menu is used on
-- hold messages back, or bring them up to a day late and in another order. A late one is marked
+- hold messages back or drop them, or bring them up to a day late and in another order. A late one is marked, a late press isn't
+  passed on
+- let computers in, put them out, and show the owner any list of who is in
+- use the bot token for everything the app may do in Slack
+- write as anybody, as soon as it also learns the signing secret. Everybody with the line has it, also somebody who was removed,
+  until the key is changed
 - write to people **as the app**. If it asks a made-up question and the person answers "yes" in words, that "yes" is real
   and signed. So words from Slack never approve a command; that is done in Paseo
 - change pictures, files and voice clips: Slack signs only their name and size. They arrive marked as not checked, and so do
