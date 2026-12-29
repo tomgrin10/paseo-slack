@@ -137,6 +137,8 @@ export class AgentChat {
   private readonly watching: Loop;
   /** Agents to look at, and when. */
   private readonly watched = new Map<string, { at: number; tries: number }>();
+  /** How often in a row the turns of an idle agent couldn't be read. Not being able to ask Paseo at all doesn't count. */
+  private readonly unread = new Map<string, number>();
   /** Turns that were found over, and not yet believed. */
   private readonly once = new Set<string>();
   /** Permissions an agent waits for: since when, and whether it was said. */
@@ -288,7 +290,7 @@ export class AgentChat {
   async turnEnded(agent: string, turnId: string | null, outcome: Outcome): Promise<void> {
     if (!this.on) return;
     if (await this.has(agent)) {
-      const turn = turnId ? (await this.o.agents.turns(agent).catch(error => { this.log("reading a turn", error); return []; })).find(t => t.id === turnId) : undefined;
+      const turn = turnId ? (await this.read(agent).catch(error => { this.log("reading a turn", error); return []; })).find(t => t.id === turnId) : undefined;
       if (turn) await this.settle(agent, turn, outcome);
       if (await this.has(agent)) this.watch(agent, this.now() + (turn ? this.o.lostMs ?? LOST_MS : 0));
     }
@@ -337,23 +339,27 @@ export class AgentChat {
       if (!this.on) return null;
       if (w.at > this.now()) continue;
       this.watched.delete(agent);
-      try { const next = await this.look(agent, w.tries); if (next !== null) this.watch(agent, next); } catch (error) {
+      try { const next = await this.look(agent); if (next !== null) this.watch(agent, next); } catch (error) {
         this.log("looking at an agent", error);
         this.watched.set(agent, { at: this.now() + backoffMs(w.tries + 1, this.o.backoff), tries: w.tries + 1 });
       }
     }
     return this.watched.size ? Math.max(0, Math.min(...[...this.watched.values()].map(w => w.at)) - this.now()) : null;
   }
+  private async read(agent: string): Promise<Turn[]> { const turns = await this.o.agents.turns(agent); this.unread.delete(agent); return turns; }
   /** Returns when to look again, null when only news from Paseo can change something. */
-  private async look(agent: string, tries: number): Promise<number | null> {
+  private async look(agent: string): Promise<number | null> {
     if (!await this.has(agent)) return null;
     const a = await this.o.agents.get(agent);
     if (!a || a.archived) { await this.over(agent, b => !!b.sent, "gone"); return null; }
     const works = a.status === "running" || a.status === "initializing";
     let next = await this.asks(a);
     let turns: Turn[] = [];
-    try { turns = await this.o.agents.turns(agent); } catch (error) {
-      if (works || tries + 1 < UNREADABLE) throw error;
+    try { turns = await this.read(agent); } catch (error) {
+      const failed = works ? 0 : (this.unread.get(agent) ?? 0) + 1;
+      this.unread.set(agent, failed);
+      if (failed < UNREADABLE) throw error;
+      this.unread.delete(agent);
       await this.over(agent, b => !!b.sent, "lost");
       return next;
     }
