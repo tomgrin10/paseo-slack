@@ -9,7 +9,7 @@ import { SlackService, type ServiceOptions } from "../server/service.ts";
 import { LINES, readable, split, reasonOf } from "../server/agent-chat.ts";
 import { readPrompt, RULES } from "../shared/message.ts";
 import type { PostedRow } from "../shared/chat.ts";
-import { turnsOf } from "../server/paseo.ts";
+import { PaseoLink, turnsOf } from "../server/paseo.ts";
 import { agentTools, slackTools } from "../server/tools.ts";
 import { cutAt, hear } from "../server/voice.ts";
 import type { PluginCallResult } from "../server/call-plugin/index.ts";
@@ -148,6 +148,14 @@ test("a turn that can't be read, or that no turn shows: a line that it is over, 
   c.agents.all.get(ONE)!.status = "idle"; await until("said", () => c.posts().length === 1); assert.equal(c.posts()[0]!.text, LINES.lost);
   c.agents.unreadable = false; c.slack.say("two"); await c.sent(2); await until("said again", () => c.posts().length === 2); await c.quiet();
   assert.equal(c.posts()[1]!.text, LINES.lost);
+});
+test("after a time in which Paseo couldn't be asked, one failed look at its turns doesn't end it: the answer still comes", async t => {
+  const c = await chosen(t, { lostMs: 80 }); c.agents.all.get(ONE)!.status = "running";
+  c.slack.say("one"); await c.sent(1); const turn = c.agents.turn(ONE, [c.agents.sent[0]!.id], "the answer");
+  c.agents.down = true; await c.ends(turn); const before = c.agents.asked; await until("asked often", () => c.agents.asked > before + 8);
+  const read = c.agents.turns; let failed = 0; c.agents.turns = async id => { if (!failed++) throw new Error("no timeline"); return read(id); };
+  c.agents.all.get(ONE)!.status = "idle"; c.agents.down = false;
+  await until("answered", () => c.posts().length === 1); await c.quiet(); assert.ok(failed > 1); assert.deepEqual(c.posts().map(p => p.text), ["the answer"]);
 });
 test("a turn whose end nobody told: its answer comes all the same, once", async t => {
   const c = await chosen(t, { lostMs: 80 }); c.agents.all.get(ONE)!.status = "running";
@@ -469,6 +477,21 @@ test("a plugin's thread: its replies wait for it without holding up anybody else
   c.slack.say("for Site"); await c.sent(1); assert.equal(words(c.agents.sent[0]!), "for Site"); assert.equal((await c.s.setup()).waiting.count, 1);
   await c.sent(2); assert.equal(words(c.agents.sent[1]!), "Acme, there?"); await until("said", () => c.posts().some(p => p.text === "Acme isn't there any more. Site answers in this thread from now on."));
   mode = "no"; c.slack.say("once more", { thread_ts: started }); await c.sent(3); await until("said too", () => c.posts().some(p => p.text === "Acme doesn't take messages from this thread any more. Site answers here from now on." && p.thread_ts === started));
+});
+test("a plugin that stops, or a connection that closes, in the middle of a call hasn't refused: the thread stays with it", async t => {
+  const got: string[] = [], tried: string[] = []; let error: Error | null = null;
+  const link = new PaseoLink("/nowhere"); t.after(() => link.close());
+  Object.assign(link, { client: { close: async () => undefined, invokePluginRpc: async (p: string, m: string, d: any) => { if (p !== "acme") throw new Error(`Plugin is not available: ${p}`); void m; tried.push(d.text); if (error) throw error; got.push(d.text); return { saved: true }; } } });
+  const c = await chosen(t, { call: link.call });
+  await c.s.take("acme", { label: "Acme", chat: "acme.in", menu: null }); await c.s.act({ do: "chat", plugin: "acme" });
+  const root = c.slack.say("for Acme"); await until("taken", () => got.length === 1); await c.s.act({ do: "chat", plugin: null, agent: ONE });
+  for (const e of [new Error("Request failed: Plugin stopped: acme requestType=plugin.rpc.invoke.request code=handler_error"), new Error("Request failed: Plugin process exited: acme"), new Error("Request failed: Plugin RPC timed out: acme.acme.in"), Object.assign(new Error("Daemon client closed"), { code: "DAEMON_CONNECTION_LOST" }), new Error("Daemon client closed")]) {
+    const words = `private ${tried.length}`, n = got.length; error = e; c.slack.say(words, { thread_ts: root });
+    await until("tried often", () => tried.filter(x => x === words).length > 4); assert.equal(c.agents.sent.length, 0, e.message);
+    error = null; await until("taken once it is back", () => got.length === n + 1); assert.equal(got.at(-1), words);
+  }
+  assert.deepEqual(c.posts().filter(p => /any more/.test(p.text)), []);
+  error = new Error("Request failed: not for me requestType=plugin.rpc.invoke.request code=handler_error"); c.slack.say("refused", { thread_ts: root }); await c.sent(1);
 });
 test("away is counted from when this run found the plugin away: neither an old message nor a computer that slept gives its thread away", async t => {
   let away = false, slept = 0; const got: string[] = [];

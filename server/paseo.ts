@@ -30,6 +30,16 @@ export type Row = { provider?: string; turnId?: string | null; timestamp: string
 const ASKED = /^paseo-(agent-message|system|change-request):/;
 const IDLE_MS = 60_000, CONNECT_MS = 10_000;
 
+/** The call ended before the plugin answered: Paseo's own words for it, or the connection closed. Never the plugin's "no". */
+const cutOff = (error: unknown, plugin: string, method: string): boolean => {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  // "Request failed: Plugin stopped: acme", and in 0.22 " requestType=... code=..." after it.
+  const said = String(message).replace(/^Request failed: /, "").replace(/ requestType=\S+(?: code=\S+)?$/, "");
+  return code === "DAEMON_CONNECTION_LOST" || said === "Daemon client closed" || [`Plugin stopped: ${plugin}`, `Plugin process exited: ${plugin}`, `Plugin RPC timed out: ${plugin}.${method}`].includes(said);
+};
+/** Without it Paseo (0.22 and later) says that an agent whose workspace has no project doesn't exist. */
+const CAN = { projectless_workspaces: true };
+
 export class PaseoLink {
   private client: Client | null = null;
   private opening: Promise<Client> | null = null;
@@ -41,7 +51,10 @@ export class PaseoLink {
   constructor(home = process.env.PASEO_HOME ?? join(homedir(), ".paseo")) {
     this.home = home;
     // Never remembered: a plugin that comes back gets what waits for it at once.
-    this.caller = pluginCaller(async (plugin, method, input) => (await this.get()).invokePluginRpc(plugin, method, input), { absentTtlMs: 0, isConnected: () => this.up() });
+    this.caller = pluginCaller(async (plugin, method, input) => {
+      const client = await this.get();
+      try { return await client.invokePluginRpc(plugin, method, input); } catch (error) { throw cutOff(error, plugin, method) ? new PluginUnreachableError(String((error as Error).message)) : error; }
+    }, { absentTtlMs: 0, isConnected: () => this.up() });
   }
   call = (plugin: string, rpc: string, input: unknown, timeoutMs: number) => this.caller(plugin, rpc, input, { timeoutMs });
   async running(): Promise<ReadonlySet<string> | null> {
@@ -91,7 +104,7 @@ export class PaseoLink {
     // Paseo's own socket for this user, or the password or credential it wants (the kit's daemonAccess), asked again for every connect.
     let access: DaemonAccess;
     try { access = daemonAccess(ws, { home: this.home, endpoint }); } catch (error) { throw new PluginUnreachableError(describeConnectFailure(endpoint, error)); }
-    const client = new DaemonClient({ ...access, clientId: "slack-plugin", clientType: "cli", reconnect: { enabled: false }, connectTimeoutMs: CONNECT_MS, suppressSendErrors: true });
+    const client = new DaemonClient({ ...access, clientId: "slack-plugin", clientType: "cli", capabilities: CAN, reconnect: { enabled: false }, connectTimeoutMs: CONNECT_MS, suppressSendErrors: true });
     try { await client.connect(); } catch (error) { await client.close().catch(() => undefined); throw new PluginUnreachableError(describeConnectFailure(endpoint, error)); }
     if (this.closed) { await client.close().catch(() => undefined); throw new PluginUnreachableError("stopping"); }
     return this.client = client;
