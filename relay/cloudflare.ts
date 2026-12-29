@@ -69,9 +69,9 @@ export class RelayObject {
       await this.setting;
       return new Response(a.body, { status: a.status, headers: { "content-type": a.json ? "application/json" : "text/plain" } });
     }
-    const { 0: theirs, 1: ours } = new WebSocketPair();
+    const heard = await this.relay.heard().catch(() => undefined), { 0: theirs, 1: ours } = new WebSocketPair();
     this.state.acceptWebSocket(ours);
-    this.on.set(ours, this.relay.connect(this.wire(ours), undefined, r.headers.get("cf-connecting-ip") ?? undefined));
+    this.on.set(ours, this.relay.connect(this.wire(ours), undefined, r.headers.get("cf-connecting-ip") ?? undefined, heard));
     return new Response(null, { status: 101, webSocket: theirs } as ResponseInit);
   }
   async webSocketMessage(s: Socket, data: string | ArrayBuffer): Promise<void> {

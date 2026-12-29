@@ -38,6 +38,9 @@ export const shareView = z.object({
   /** To choose from, when the token is for several. */ accounts: z.array(z.object({ id: z.string(), name: z.string() })),
   /** The app's link and settings, with the address Slack posts to in it: whoever has that and the signing secret can write as anybody. */
   createLink: z.string().nullable(), manifest: z.string().nullable(),
+  /** starting for longer than usual: why, and what to do. */ late: words.nullable(), /** starting, and it answers here: Slack gets a minute to find it too. */ answered: z.boolean(),
+  /** app: whether Slack asked for the address, and what came since the code is shown that wasn't it. Null: the relay doesn't say. */
+  slack: z.object({ asked: z.boolean(), came: z.enum(["nothing", "message", "code"]) }).nullable(), /** The code is shown for a while, and it hasn't come. */ quiet: z.boolean(),
   /** old: this plugin brings a newer relay. settling: the newer one is there, and Cloudflare hasn't switched to it yet. */
   update: z.enum(["old", "settling"]).nullable(),
 });

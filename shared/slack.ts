@@ -40,3 +40,6 @@ export const createLink = (name: string | null, menu: boolean, address: string |
 /** The DM with the app, as a link that works in the browser and in Slack. */
 export const dmUrl = (team: string | null | undefined, app: string | null | undefined): string | null =>
   team && app && TEAM_ID.test(team) && APP_ID.test(app) ? `https://slack.com/app_redirect?app=${app}&team=${team}` : null;
+/** The same by the app's own account, while its id isn't known. Slack's page names only channels here, so the words beside it say where the app is too. */
+export const botDmUrl = (team: string | null | undefined, bot: string | null | undefined): string | null =>
+  team && bot && TEAM_ID.test(team) && MEMBER_ID.test(bot) ? `https://slack.com/app_redirect?channel=${bot}&team=${team}` : null;

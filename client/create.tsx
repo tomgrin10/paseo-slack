@@ -7,7 +7,7 @@ import { actRpc, type SetupView } from "../shared/setup.ts";
 import { PRODUCT } from "../shared/slack.ts";
 import { nameNote, noNameAsk, slackName } from "../shared/slack-setup/index.mjs";
 import { Button, errorText } from "./kit";
-import { codeText, fieldStyle, open, row, type Kit } from "./parts";
+import { codeText, fieldStyle, open, row, Warning, type Kit } from "./parts";
 
 const NAME_MS = 400;
 const ASK = noNameAsk(PRODUCT);
@@ -45,6 +45,7 @@ export function Create({ kit, v, onView, onGone, team = false }: { kit: Kit; v: 
       <Button theme={theme} compact={compact} kind="ghost" icon={text ? "ChevronDown" : "ChevronRight"} title="Paste it into Slack instead" onPress={() => setText(!text)} testID="slack-manifest-fold" />
       <Button theme={theme} compact={compact} kind="ghost" title="I made it already" onPress={onGone} testID="slack-made" />
     </View>
+    {text && nameless && <Warning kit={kit} testID="slack-text-nameless" words={`Without a name the app is called just ${PRODUCT}, also an app that you have already. Add one above.`} />}
     {text && <Manifest kit={kit} text={v.manifest} ready={saved} hint="In Slack: Create New App, From a manifest. Paste this there." />}
   </>;
 }

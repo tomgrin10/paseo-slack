@@ -115,8 +115,11 @@ export type FromPaseo =
   /** Room for more parts of a file. */
   | { t: "more"; id: number }
   | { t: "ask"; id: number; ask: Ask };
+/** When something last came from Slack, for whoever sets the app up, and never what: Slack asking whether the address is there, a message that is no code, a code that nobody waits for. */
+export type Heard = { asked?: number; message?: number; code?: number };
 export type FromRelay =
-  | { t: "hello"; v: number; nonce: string }
+  /** `heard`: only until the owner has joined. A relay from before that doesn't say it. */
+  | { t: "hello"; v: number; nonce: string; heard?: Heard }
   | { t: "ready"; proof: string; state: "joined" | "waiting"; owner: boolean }
   | Item
   | { t: "joined" }

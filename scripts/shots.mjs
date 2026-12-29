@@ -37,10 +37,16 @@ await fs.writeFile(join(root, "host.cjs"), 'const os = require("node:os"); os.ho
 await fs.writeFile(join(home, "config.json"), JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}`, ...(hashed ? { auth: { password: hashed } } : {}), relay: { enabled: false }, mcp: { enabled: true, injectIntoAgents: true }, browserTools: { enabled: false } }, features: { webUi: { enabled: true } }, agents: { providers: { claude: { enabled: false }, codex: { enabled: false }, echo: { extends: "acp", label: "Echo", command: [process.execPath, join(repo, "tests/support/echo-agent.mjs")], env: { ECHO_LOG: join(root, "echo.log"), ECHO_GO: join(root, "go"), ECHO_SCRIPT: join(root, "script.json"), ECHO_FREE: join(root, "free") } } } } }));
 // Nothing of the caller's session but its PATH: no agent id, password, sign-in or home.
 const env = { PATH: process.env.PATH, LANG: "C.UTF-8", TMPDIR: tmpdir(), HOME: user, XDG_CONFIG_HOME: join(user, ".config"), CLAUDE_CONFIG_DIR: join(user, ".claude"), CODEX_HOME: join(user, ".codex"), PASEO_HOME: home, PASEO_SERVER_ID: "srv_slackshots", PASEO_RELAY_ENABLED: "false", PASEO_WEB_UI_ENABLED: "true",
-  PASEO_DICTATION_ENABLED: "false", PASEO_VOICE_MODE_ENABLED: "false", DBUS_SESSION_BUS_ADDRESS: "disabled:", PASEO_SLACK_API: slack.base, ...(cf ? { PASEO_SLACK_CLOUDFLARE: cf.base } : {}), NODE_OPTIONS: `--require ${join(root, "host.cjs")}` };
+  PASEO_DICTATION_ENABLED: "false", PASEO_VOICE_MODE_ENABLED: "false", DBUS_SESSION_BUS_ADDRESS: "disabled:", PASEO_SLACK_API: slack.base, ...(cf ? { PASEO_SLACK_CLOUDFLARE: cf.base, PASEO_SLACK_STEADY_MS: "20000" } : {}), NODE_OPTIONS: `--require ${join(root, "host.cjs")}` };
 const log = openSync(join(out, "daemon.log"), "w");
 const daemon = spawn("paseo", ["daemon", "run", "--home", home], { env, stdio: ["ignore", log, log], detached: true });
 const kill = signal => { try { process.kill(-daemon.pid, signal); } catch { /* gone */ } };
+/** This Paseo and everything it started, each plugin too, stands still or goes on. */
+const freeze = async signal => {
+  const parent = new Map(); for (const p of (await fs.readdir("/proc")).filter(p => /^\d+$/.test(p))) { const s = await fs.readFile(`/proc/${p}/stat`, "utf8").catch(() => ""); if (s) parent.set(Number(p), Number(s.slice(s.lastIndexOf(")") + 2).split(" ")[1])); }
+  const mine = [daemon.pid]; for (const p of mine) for (const [c, of] of parent) if (of === p) mine.push(c);
+  for (const p of mine) try { process.kill(p, signal); } catch { /* gone */ }
+};
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => process.exit(1));
 process.on("exit", () => kill("SIGKILL"));
 const cli = async (...a) => (await exec("paseo", ["--home", home, "--json", ...a], { env, timeout: 120_000 })).stdout;
@@ -139,7 +145,7 @@ try {
 
   states: {
   if (chat) { await chatShots({ slack, call, act, setup, until, sleep, check, results, pages, client, cli, root, home, port, out, exec }); break states; }
-  if (team) { await teamShots({ out, slack, cf, act, setup, until, sleep, check, shot, keys, client, cli, root, home, exec, pages }); break states; }
+  if (team) { await teamShots({ out, slack, cf, act, setup, until, sleep, check, shot, keys, client, cli, root, home, exec, pages, still: freeze }); break states; }
   // A new app.
   { const p = await pages[0].page.context().newPage(); await p.setContent('<body style="margin:0;width:900px;height:640px;background:linear-gradient(120deg,#f4b860,#c83e4d)"><div style="position:absolute;left:290px;top:160px;width:320px;height:320px;border-radius:50%;background:#fff"></div></body>'); await fs.writeFile(join(root, "mine.png"), await p.screenshot({ clip: { x: 0, y: 0, width: 900, height: 640 } })); await p.close(); }
   check("nothing set up: no call to Slack, no connection, no files", slack.calls.length === 0 && !(await fs.readdir(join(home, "plugin-data", "slack")).catch(() => [])).some(f => /token|lock|inbox/.test(f)));

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { homedir, hostname } from "node:os";
 import { readIfThere, readJson, writeFileAtomic } from "./files-atomic.ts";
-import { readLine } from "../shared/relay/protocol.ts";
+import { readLine, type Heard } from "../shared/relay/protocol.ts";
 import { backoffMs, settled, sleep } from "./backoff.ts";
 import { LineOwner } from "./line-owner/index.ts";
 import { WorkerLock } from "./worker-lock.ts";
@@ -28,7 +28,7 @@ import type { PostedRow } from "../shared/chat.ts";
 import { MENU_TAKERS, menuAnswerSchema, PLUGIN_ID, type ChatDelivery, savedSchema, type MenuCall } from "../shared/contract.ts";
 import type { SendInput } from "./out.ts";
 import { relayPeople, type ActInput, type PasteAnswer, type RelayView, type SetupView } from "../shared/setup.ts";
-import { BOT_TOKEN_SHAPE, createLink, dmUrl, manifestText, MENU_SCOPE, SLACK_BOT_TOKEN } from "../shared/slack.ts";
+import { BOT_TOKEN_SHAPE, botDmUrl, createLink, dmUrl, manifestText, MENU_SCOPE, SLACK_BOT_TOKEN } from "../shared/slack.ts";
 import { appPages, explainSlackError, readToken } from "../shared/slack-setup/index.mjs";
 
 /**
@@ -68,6 +68,8 @@ const FILE_MAX = 50 * 1024 * 1024, NO_AGENTS = async (): Promise<never> => { thr
 const GONE_MS = 10 * 60_000, TRIED_MS = 3 * 60_000;
 const SCOPES_MS = 10_000, OFFER_MS = 1_000, OFFERS_MS = 60_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3, LINK_MS = 3_000;
 
+/** A code that was sent is here in a second or two. After this the page says what is missing. */
+const QUIET_MS = 20_000;
 export class SlackService {
   private readonly o: ServiceOptions;
   readonly directory: string;
@@ -310,7 +312,7 @@ export class SlackService {
     if (!await this.takeLock()) throw new Error("Paseo is restarting this plugin. Try again in a moment.");
     this.o.keepWarm?.(true);
     await this.agentChat.start(); this.inbox.start();
-    await this.link.own({ url: to.url, relayKey: to.relayKey, door: to.door, app: "", team: auth.team_id, secret: secret.trim().toLowerCase(), name: String(auth.team ?? "").slice(0, 80) || auth.team_id, home: homeOf(auth.url) }, to.keys);
+    await this.link.own({ url: to.url, relayKey: to.relayKey, door: to.door, app: "", team: auth.team_id, secret: secret.trim().toLowerCase(), name: String(auth.team ?? "").slice(0, 80) || auth.team_id, home: homeOf(auth.url) }, to.keys, auth.user_id);
     try {
       for (const end = Date.now() + BRING_MS; this.link.status().state === "connecting" && Date.now() < end;) await sleep(50);
       await this.link.bringApp(token);
@@ -552,14 +554,19 @@ export class SlackService {
     const pages = appPages(b.appId ?? i.app), sh = await this.share.view();
     return {
       connected: on, state: on ? t.state : "off", reason: t.reason, lastError: t.lastError, others: this.others >= 2,
-      team: on || i.relay ? i.team?.name ?? null : null, app: on ? i.app : null, dmUrl: on || i.relay ? dmUrl(i.team?.id, i.app) : null,
+      team: on || i.relay ? i.team?.name ?? null : null, app: on ? i.app : null, dmUrl: on || i.relay ? dmUrl(i.team?.id, i.app) ?? (i.relay ? botDmUrl(i.team?.id, this.link.bot()) : null) : null,
       pages: { app: manifestPage(b.appId ?? i.app), appLevelTokens: pages.appLevelTokens, oauth: pages.oauth, install: pages.install },
       name, manifest: manifestText(name, wantsMenu), createLink: createLink(name, wantsMenu),
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
         why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
       code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, menu: there(p?.menu ?? null), offers: list,
-      relay, share: { state: sh.state, tokenLink: TOKEN_LINK, tokensPage: TOKENS_PAGE, host: sh.host, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], createLink: sh.address && createLink(name, true, sh.address), manifest: sh.address && manifestText(name, true, sh.address), update: await this.share.newer(this.asking.version) }, menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
+      relay, share: { state: sh.state, tokenLink: TOKEN_LINK, tokensPage: TOKENS_PAGE, host: sh.host, late: sh.late, answered: sh.answered, slack: this.fromSlack(sh.heard), quiet: sh.state === "app" && relay?.state === "joining" && !!this.link.codeAt() && (this.o.now ?? Date.now)() - this.link.codeAt()! > QUIET_MS, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], createLink: sh.address && createLink(name, true, sh.address), manifest: sh.address && manifestText(name, true, sh.address), update: await this.share.newer(this.asking.version) }, menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
     };
+  }
+  /** What the relay had from Slack since this code is shown. */
+  private fromSlack(h: Heard | null): SetupView["share"]["slack"] {
+    const since = this.link.codeAt() ?? 0, message = h?.message ?? 0, code = h?.code ?? 0;
+    return h && { asked: !!h.asked, came: Math.max(message, code) <= since ? "nothing" : code >= message ? "code" : "message" };
   }
   /** Who it waits for, when that is whoever is in its thread and not the chosen one. */
   private async elsewhere(e: Entry): Promise<string | null> { const { who, chosen } = await this.whose(e); return same(who, chosen) ? null : this.chatOf(who); }

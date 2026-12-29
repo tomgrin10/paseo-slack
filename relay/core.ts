@@ -1,4 +1,4 @@
-import { aboutItem, aboutLive, deviceId, FILES_AT_ONCE, isHalf, PARTS_AT_ONCE, PARTS_MORE, proof, PROTOCOL, publicKeys, random, sameText, seal, sha256, sign, text, toBase64, verify, type Ask, type Bytes, type FromPaseo, type FromRelay, type Jwk, type PublicKeys, type Refused, type Request, type Sealed } from "../shared/relay/protocol.ts";
+import { aboutItem, aboutLive, deviceId, FILES_AT_ONCE, isHalf, PARTS_AT_ONCE, PARTS_MORE, proof, PROTOCOL, publicKeys, random, sameText, seal, sha256, sign, text, toBase64, verify, type Ask, type Bytes, type FromPaseo, type FromRelay, type Heard, type Jwk, type PublicKeys, type Refused, type Request, type Sealed } from "../shared/relay/protocol.ts";
 import { notSent, popup } from "../shared/relay/popup.ts";
 
 /**
@@ -128,11 +128,12 @@ export class Relay {
   async intake(path: string, headers: { timestamp: string | null; signature: string | null }, body: Bytes): Promise<Said> {
     if (!sameText(path, this.o.address)) return { status: 404, body: "" };
     if (body.length > MAX_BODY) return { status: 413, body: "" };
-    if (!headers.timestamp || !headers.signature || headers.timestamp.length > 20 || headers.signature.length > 100) return { status: 400, body: "" };
     let words: string, route: Route | null, menu: Raw | null;
     try {
       words = text(body);
-      if (words.startsWith("{")) { const p = JSON.parse(words) as Raw; if (p.type === "url_verification" && typeof p.challenge === "string") return { status: 200, body: p.challenge.slice(0, 200) }; }
+      // Before anything else is looked at: Slack doesn't say that this one is signed.
+      if (words.startsWith("{")) { const p = JSON.parse(words) as Raw; if (p.type === "url_verification" && typeof p.challenge === "string") { void this.one(() => this.hears("asked")).catch(() => undefined); return { status: 200, body: p.challenge.slice(0, 200) }; } }
+      if (!headers.timestamp || !headers.signature || headers.timestamp.length > 20 || headers.signature.length > 100) return { status: 400, body: "" };
       menu = liveOf(words);
       route = menu ? null : routeOf(words, await sha256(body));
     } catch { return { status: 400, body: "" }; }
@@ -148,6 +149,10 @@ export class Relay {
       return { status: 200, body: "" };
     } catch (error) { this.say(`a message wasn't saved: ${(error as Error).name}`); return { status: 500, body: "" }; }
   }
+
+  /** Only until the owner has joined: afterwards nobody has to know, and it would be one more write for each stranger's message. */
+  private async hears(what: keyof Heard): Promise<void> { const was = await this.heard(); if (was) await this.o.store.write({ heard: { ...was, [what]: this.now() } }); }
+  async heard(): Promise<Heard | undefined> { return await this.device(this.o.owner) ? undefined : await this.o.store.get<Heard>("heard") ?? {}; }
 
   private async save(r: Route, request: Request): Promise<"saved" | "again" | "nobody" | "full" | "line" | { /** Whose code it is. */ code: string }> {
     if (await this.o.store.get(`seen:${r.id}`)) return "again";
@@ -165,7 +170,7 @@ export class Relay {
     if (d && r.dm === d.dm) to.push(d);
     // A computer that is in says it itself.
     if (!to.length && r.line && r.dm) { await this.o.store.write({ [`seen:${r.id}`]: now }); this.soon(HOUR); return "line"; }
-    if (!to.length) return "nobody";
+    if (!to.length) { if (r.dm && r.id.startsWith("e:")) await this.hears(r.half ? "code" : "message"); return "nobody"; }
     const size = request.body.length, came: [string, number][] = [];
     for (const c of to) {
       const waiting = await this.o.store.list<Kept>(`item:${c.id}:`);
@@ -257,8 +262,8 @@ export class Relay {
     if (!this.greeting.has(c) || !await this.device(device) || !this.greeting.delete(c)) return;
     this.kept.get(device)?.bye("busy"); this.kept.set(device, c);
   }
-  /** `was`: the computer that proved itself on this connection before the program slept. `address`: where it calls from. Only to tell apart who knocks how often: it stays in memory, and beside a code that waits there is only a hash of it. */
-  connect(wire: Wire, was?: string, address?: string): { receive(m: unknown): Promise<void>; closed(): void } {
+  /** `was`: the computer that proved itself on this connection before the program slept. `address`: where it calls from. Only to tell apart who knocks how often: it stays in memory, and beside a code that waits there is only a hash of it. `heard`: said with the hello. */
+  connect(wire: Wire, was?: string, address?: string, heard?: Heard): { receive(m: unknown): Promise<void>; closed(): void } {
     const from = address && placeOf(address);
     const c = new Connection(wire, from, {
       here: (c, device) => this.here(c, device),
@@ -269,7 +274,7 @@ export class Relay {
     const on = { receive: (m: unknown) => c.receive(m), closed: () => c.closed() };
     if (was) { c.resume(was); this.live.set(was, c); return on; }
     this.crowd([...this.greeting], MAX_HELLOS, from)?.bye("busy");
-    this.greeting.add(c); c.greet();
+    this.greeting.add(c); c.greet(heard);
     return on;
   }
   private readonly kept = new Map<string, Connection>();
@@ -321,7 +326,7 @@ export class Relay {
       if (d && d.user === a.user) return { joined: true };
       const j = await store.get<Joining>(`joining:${me}`);
       if (!j || typeof a.user !== "string" || !MEMBER.test(a.user) || !Object.hasOwn(j.seen, a.user)) throw new No("no_code_from_them");
-      if (me === this.o.owner) { await this.letIn(j, a.user, true); return { joined: true }; }
+      if (me === this.o.owner) { await this.letIn(j, a.user, true); await store.write({}, ["heard"]); return { joined: true }; }
       await store.write({ [`joining:${me}`]: { ...j, claimed: a.user } satisfies Joining });
       this.soon(j.until + DAY - this.now());
       return { joined: false };
@@ -471,7 +476,7 @@ class Connection {
   private readonly rooms = new Map<number, { left: number; more: (() => void) | null }>();
   readonly from: string | undefined;
   constructor(wire: Wire, from: string | undefined, h: Handlers) { this.wire = wire; this.from = from; this.h = h; }
-  greet(): void { this.timer = setTimeout(() => this.bye("refused"), HELLO_MS); (this.timer as { unref?: () => void }).unref?.(); this.send({ t: "hello", v: PROTOCOL, nonce: this.nonce }); }
+  greet(heard?: Heard): void { this.timer = setTimeout(() => this.bye("refused"), HELLO_MS); (this.timer as { unref?: () => void }).unref?.(); this.send({ t: "hello", v: PROTOCOL, nonce: this.nonce, ...(heard ? { heard } : {}) }); }
   resume(device: string): void { this.device = device; this.asked = this.isReady = true; }
   send(m: FromRelay): void { if (this.open) try { this.wire.send(m); } catch { this.closed(); } }
   /** One after the other, each read from the store only when it is its turn. */

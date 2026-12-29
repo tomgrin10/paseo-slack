@@ -9,7 +9,7 @@ import { ACCOUNT, OTHER, TOKEN } from "../tests/support/fake-cloudflare.ts";
 import { dmEvent } from "../tests/support/fake-slack.ts";
 import { DANA, OWNER, SAM, SECRET } from "../tests/support/team.ts";
 
-export async function teamShots({ out, slack, cf, act, setup, until, sleep, check, shot, keys, cli, root, home, exec, client, pages }) {
+export async function teamShots({ out, slack, cf, act, setup, until, sleep, check, shot, keys, cli, root, home, exec, client, pages, still }) {
   const others = [];
   /** Somebody else's Paseo. */
   const paseo = async computer => {
@@ -28,6 +28,14 @@ export async function teamShots({ out, slack, cf, act, setup, until, sleep, chec
   const isIn = async (s, state) => until(state, async () => (await s()).relay?.state === state), here = () => setup(), of = s => () => s.setup();
   const box = (page, id) => page.getByTestId(id).filter({ visible: true }).first();
   keys.push(TOKEN, SECRET);
+  /** Pressed while Paseo stands still, so what the page shows meanwhile can be looked at. The buttons that turn, and the ones that wait. */
+  const held = async (page, name, button, all) => {
+    await button.scrollIntoViewIfNeeded(); await still("SIGSTOP");
+    try {
+      await button.click(); await page.waitForTimeout(400); await page.screenshot({ path: join(out, `${name}.png`) });
+      return await all.evaluateAll(bs => bs.map(b => b.querySelector('[aria-label="Working"]') ? "turns" : b.getAttribute("aria-disabled") === "true" || b.disabled ? "waits" : "free"));
+    } finally { await still("SIGCONT"); }
+  };
   const back = async (page, id) => { await id("slack-team-back").click(); await id("slack-steps").waitFor(); };
   try {
     await shot("ways", "slack-steps", ["slack-join-line", "slack-share-open"], async page => { await box(page, "slack-share-open").scrollIntoViewIfNeeded(); }, true);
@@ -48,19 +56,37 @@ export async function teamShots({ out, slack, cf, act, setup, until, sleep, chec
     });
     { // One of them chooses: the token is still there for it, and nowhere else.
       const page = pages[0].page, left = await box(page, "slack-cf-token").inputValue(); check("the token's box is empty once it is sent", left === "");
-      await box(page, `slack-cf-account-${ACCOUNT}`).click();
+      const row = page.getByTestId(/^slack-cf-account-/).filter({ visible: true }), now = await held(page, "share-accounts-pressed", box(page, `slack-cf-account-${ACCOUNT}`), row);
+      check(`only the pressed account turns, the other one waits (${now})`, now.join() === "turns,waits");
     }
     await until("making", async () => (await setup()).share.state === "making");
     await shot("share-making", "slack-share", ["slack-share-1"]);
     let_(); await until("starting", async () => (await setup()).share.state === "starting");
     await shot("share-starting", "slack-share", ["slack-share-1"]);
-    cf.quiet = false; await until("there", async () => (await setup()).share.state === "app");
+    { // The same, five minutes later.
+      const place = join(home, "plugin-data", "slack", "relay-place.json"), f = JSON.parse(await fs.readFile(place, "utf8")); await fs.writeFile(place, JSON.stringify({ ...f, put: f.put - 5 * 60_000 }));
+      await cli("plugin", "reload", "slack"); await until("late", async () => (await setup().catch(() => null))?.share.late, 60_000);
+      await shot("share-late", "slack-share-late", ["slack-share-late"], undefined, true);
+    }
+    cf.quiet = false; await until("answers", async () => (await setup()).share.answered); await shot("share-answers", "slack-share", ["slack-share-1"]);
+    await until("there", async () => (await setup()).share.state === "app");
     await shot("share-2", "slack-share", ["slack-share-2"], undefined, true);
+    const named = (await setup()).name; await act({ do: "name", name: "" });
+    await shot("share-2-nameless", "slack-share", ["slack-text-nameless"], async (_page, id) => { await id("slack-manifest-fold").click(); await id("slack-text-nameless").waitFor(); }); await act({ do: "name", name: named });
     const app = JSON.parse((await setup()).share.manifest); address = app.settings.event_subscriptions.request_url;
     check("the team's app has the relay's address and no Socket Mode", app.settings.socket_mode_enabled === false && address.startsWith("https://"));
     const made = async (page, id) => { if (await id("slack-made").isVisible().catch(() => false)) await id("slack-made").click(); await id("slack-share-bot").waitFor(); };
     await shot("share-3", "slack-share", ["slack-share-3"], async (page, id) => { await made(page, id); await id("slack-share-app-back").click(); const [opened] = await Promise.all([page.waitForEvent("popup"), id("slack-create").click()]); await opened.close(); await id("slack-share-bot").waitFor(); }, true);
+    await until("asked by nobody", async () => (await setup()).share.slack?.asked === false); await shot("share-not-found", "slack-share", ["slack-share-not-found"], made, true);
+    const verify = async () => { const r = await fetch(cf.here(address), { method: "POST", body: JSON.stringify({ type: "url_verification", challenge: "abc" }) }); if (await r.text() !== "abc") throw new Error("the address isn't verified"); };
     await shot("share-3-wrong", "slack-share", ["slack-share-wrong"], async (page, id) => { await made(page, id); await id("slack-share-bot").fill(`xoxb-1111111111-${"n".repeat(24)}`); await id("slack-share-signing").fill("not a secret"); await id("slack-share-connect").click(); await id("slack-share-wrong").waitFor(); });
+    // The code doesn't come: what the page says is missing.
+    await act({ do: "share-app", secret: SECRET, bot: slack.botToken }); await isIn(here, "joining"); check("the chat has a link before the app's id is known", /app_redirect\?channel=U/.test((await setup()).dmUrl ?? ""));
+    await until("quiet", async () => (await setup()).share.quiet); await shot("hello-not-found", "slack-share", ["slack-hello-missing"], undefined, true);
+    await verify(); await until("found", async () => (await setup()).share.slack?.asked); await shot("hello-nothing", "slack-share", ["slack-hello-missing"], undefined, true);
+    await post("Hi", OWNER); await until("a message", async () => (await setup()).share.slack?.came === "message"); await shot("hello-message", "slack-share", ["slack-hello-missing"]);
+    await post("A2B3-C4D5", OWNER); await until("a code", async () => (await setup()).share.slack?.came === "code"); await shot("hello-code", "slack-share", ["slack-hello-missing"]);
+    await shot("share-found", "slack-share", ["slack-share-found"], async (page, id) => { await id("slack-share-keys-again").click(); await id("slack-share-found").waitFor(); });
     // The wrong secret first: the first message says so.
     await act({ do: "share-app", secret: "f".repeat(32), bot: slack.botToken }); await isIn(here, "joining");
     await shot("share-4", "slack-code", ["slack-share-4"], undefined, true);
@@ -80,7 +106,7 @@ export async function teamShots({ out, slack, cf, act, setup, until, sleep, chec
     const claims = async (s, who) => { await s.act({ do: "join", line }); await isIn(of(s), "joining"); await post((await s.setup()).relay.code, who); await isIn(of(s), "is-this-you"); await s.act({ do: "that-is-me", yes: true }); };
     await claims(dana, DANA); await claims(sam, SAM); await until("both ask", async () => (await setup()).relay.team?.asking.length === 2);
     await shot("asking", "slack-asking", ["slack-asking"], undefined, true);
-    await first.waitForTimeout(300); await box(first, "slack-person-" + (await setup()).relay.team.asking.find(a => a.user === DANA.user).device).getByTestId("slack-approve").click(); await isIn(of(dana), "connected");
+    await first.waitForTimeout(300); { const row = box(first, "slack-person-" + (await setup()).relay.team.asking.find(a => a.user === DANA.user).device), now = await held(first, "asking-pressed", row.getByTestId("slack-approve"), first.getByTestId("slack-asking").getByRole("button").filter({ visible: true, hasText: /Let them in|Not now/ })); check(`only the pressed row's button turns, the others wait (${now})`, now.filter(x => x === "turns").length === 1 && now.filter(x => x === "waits").length === 3); } await isIn(of(dana), "connected");
     check("Let them in lets Dana in, and Sam still waits", (await sam.setup()).relay.state === "waiting-for-ok");
     const s = (await setup()).relay.team?.asking.find(a => a.user === SAM.user) ?? await until("Sam", async () => (await setup()).relay.team?.asking[0]); await act({ do: "approve", device: s.device, user: s.user }); await isIn(of(sam), "connected");
     await sam.stop(); await until("Sam's is away", async () => (await setup()).relay.team?.people.some(p => p.user === SAM.user && !p.connected));

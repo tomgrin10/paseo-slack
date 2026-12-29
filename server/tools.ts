@@ -48,8 +48,9 @@ function sharing(s: SetupView["share"]): string | null {
   switch (s.state) {
     case "none": return why ? `The relay for the team wasn't made. ${why}${which}` : null;
     case "making": return "The relay for the team is being made.";
-    case "starting": return `The relay is at ${s.host}, and its address doesn't answer yet. That can take a few minutes. Look again.`;
-    case "app": return `The relay runs at ${s.host}. Next the user makes the Slack app with the link in ${WHERE}, installs it, and turns on Delayed Events on its Event Subscriptions page. Then its signing secret (Basic Information) and its bot token (Install App) go into ${WHERE}, or are attached as secrets for do: share-app.`;
+    case "starting": if (s.answered) return `The relay is at ${s.host} and answers. One more minute, so Slack finds it too. Look again.`;
+      return `The relay is at ${s.host}, and its address doesn't answer yet. ${s.late ? `This takes longer than usual. ${s.late.problem} ${s.late.fix}` : "That usually takes 1 to 2 minutes. Look again."}`;
+    case "app": return `The relay runs at ${s.host}. Next the user makes the Slack app with the link in ${WHERE}, and installs it. On its Event Subscriptions page the Request URL has to say Verified (if not: Retry), and Enable Events and Delayed Events have to be on and saved.${s.slack ? s.slack.asked ? " Slack found the relay already." : " Slack hasn't found the relay yet." : ""}${s.slack && s.slack.came !== "nothing" ? ` Since the code is shown, ${s.slack.came === "code" ? "another code" : "a message without the code"} came.` : ""} Then its signing secret (Basic Information) and its bot token (Install App) go into ${WHERE}, or are attached as secrets for do: share-app.`;
     default: return `The team's relay runs from here, at ${s.host}. The user copies the line for the team in ${WHERE} and sends it to people directly. It holds a key, so it never belongs in a chat with an agent.`;
   }
 }
@@ -84,7 +85,7 @@ export function describe(v: SetupView): string {
   return lines.filter(Boolean).join("\n");
 }
 /** What an agent gets as data: the page without the long manifest, links to make an app, and the code itself. */
-const data = ({ manifest: _m, createLink: _c, code, relay, share, ...v }: SetupView) => ({ ...v, share: { state: share.state, host: share.host, tokenLink: share.tokenLink, tokensPage: share.tokensPage, update: share.update, trouble: share.trouble, accounts: share.accounts }, relay: relay && { ...relay, code: relay.code && "shown in Settings" }, code: code && { state: code.state, expiresAt: code.expiresAt } });
+const data = ({ manifest: _m, createLink: _c, code, relay, share, ...v }: SetupView) => ({ ...v, share: { state: share.state, host: share.host, tokenLink: share.tokenLink, tokensPage: share.tokensPage, update: share.update, late: share.late, slack: share.slack, trouble: share.trouble, accounts: share.accounts }, relay: relay && { ...relay, code: relay.code && "shown in Settings" }, code: code && { state: code.state, expiresAt: code.expiresAt } });
 
 const LEAVES = "This takes this computer out of the team's Slack app and forgets who it answers. Messages that still wait to be passed on are dropped. To come back, the user needs the line for the team, a new code and another OK.";
 /** What can't simply be pressed again: told first, done with `confirm`. */

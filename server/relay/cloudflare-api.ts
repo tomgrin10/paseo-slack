@@ -37,6 +37,9 @@ export function relayOpener(env = process.env.PASEO_SLACK_CLOUDFLARE): ((url: st
   return base === CLOUDFLARE_API ? undefined : url => { const u = new URL(url); return new WebSocket(u.hostname.endsWith(".workers.dev") ? `${base.replace(/^http/, "ws")}${u.pathname}` : url) as unknown as SocketLike; };
 }
 
+/** The relay's own page, to see why it doesn't answer. Beside a stand-in: that one. */
+export const relayFront = (host: string, base = cloudflareBase()): string => base === CLOUDFLARE_API ? `https://${host}/` : `${base}/`;
+
 /** As Node has them: the types here are React Native's. */
 type Form = { set(name: string, value: unknown, file?: string): void };
 const { FormData: NewForm, Blob: NewBlob, AbortSignal: Signal } = globalThis as unknown as { FormData: new () => Form; Blob: new (parts: string[], o: { type: string }) => unknown; AbortSignal: { timeout(ms: number): AbortSignal } };

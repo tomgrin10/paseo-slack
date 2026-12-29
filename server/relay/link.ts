@@ -13,7 +13,7 @@ import { check, named, namedView, Seen, type Why } from "./check.ts";
  * This computer's line to a relay (docs/relay.md): it takes the place of the Socket Mode connection and of Slack's Web API.
  * Everything the relay brings goes through `check` first, and is acked only once it is saved.
  */
-type Kept = { version: 1; line: TeamLine; keys: Keys; name: string; /** The account that is this person's, after they said so. */ user: string | null; /** Their chat with the app. */ dm: string | null; /** The relay lets this computer in. */ joined: boolean; /** When they wrote the code, as Slack signed it. */ since?: string; /** The relay was made from here. */ owner?: true };
+type Kept = { version: 1; /** The owner's: the app's own account in Slack, to open the chat with before the app's id is known. */ bot?: string; line: TeamLine; keys: Keys; name: string; /** The account that is this person's, after they said so. */ user: string | null; /** Their chat with the app. */ dm: string | null; /** The relay lets this computer in. */ joined: boolean; /** When they wrote the code, as Slack signed it. */ since?: string; /** The relay was made from here. */ owner?: true };
 export type LinkState = {
   state: "off" | "connecting" | "joining" | "is-this-you" | "waiting-for-ok" | "connected" | "removed" | "refused";
   code: string | null; /** Whose code came: shown with a link to that account's page, before anything else happens. */ account: string | null;
@@ -87,7 +87,7 @@ export class RelayLink {
     return true;
   }
   /** The owner's computer, whose id the relay was made with. It shows a code like the others: Slack's signed answer says who the owner is. */
-  async own(line: TeamLine, keys: Keys): Promise<void> { await this.stop(); await this.keep({ version: 1, line, keys, name: this.o.name, user: null, dm: null, joined: false, owner: true }); this.fresh(); this.run(); }
+  async own(line: TeamLine, keys: Keys, bot?: string): Promise<void> { await this.stop(); await this.keep({ version: 1, line, keys, name: this.o.name, user: null, dm: null, joined: false, owner: true, ...(bot ? { bot } : {}) }); this.fresh(); this.run(); }
   /** Whether a pasted line is this app's own, with another key: then only the key is taken from it. */
   sameApp(l: TeamLine): "same" | "new-key" | null {
     const mine = this.me?.user && !this.out() ? this.me.line : null;
@@ -100,6 +100,9 @@ export class RelayLink {
   isKey(secret: string): boolean { return !!this.me && sameText(this.me.line.secret, secret); }
   /** Whether a text has the key in it, or a line for a team. */
   hasKey(words: string): boolean { return /paseo-slack-team:[\w-]{40}/.test(words) || !!this.me && words.includes(this.me.line.secret); }
+  /** Since when this code is shown. */
+  codeAt(): number | null { return this.code && this.code.until - CODE_MS; }
+  bot(): string | null { return this.me?.bot ?? null; }
   joined(): boolean { return !!this.me?.joined; }
   /** The owner's: the key the app posts with. */
   async bringApp(bot: string): Promise<void> { await this.ask({ do: "app", bot }); }

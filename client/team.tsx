@@ -7,6 +7,7 @@ import { appName } from "../shared/slack.ts";
 import { Create } from "./create";
 import { Button, errorText } from "./kit";
 import { Busy, Card, Code, fieldStyle, Lines, Link, open, row, Step, Warning, type Kit } from "./parts";
+import { pressed } from "./press";
 import type { Page } from "./settings";
 
 /** One Slack app for a whole team, behind a relay (docs/relay.md): joining somebody's, or sharing one. */
@@ -22,13 +23,13 @@ export function thrownWords(r: RelayView): string {
 
 /**
  * Sends something with a key in it: with a plain call, because React Query would keep it. True: it was taken. What went
- * wrong is said beside the boxes.
+ * wrong is said beside the boxes. `id`: the button it came from, which alone turns meanwhile.
  */
-function useSend(p: Page): { busy: boolean; wrong: string | null; send: (a: ActInput) => Promise<boolean>; clear: () => void } {
-  const act = useRpc(actRpc), [busy, setBusy] = useState(false), [wrong, setWrong] = useState<string | null>(null);
-  return { busy, wrong, clear: () => setWrong(null), send: async a => {
-    setBusy(true); setWrong(null);
-    try { p.onView(await act(a)); return true; } catch (error) { setWrong(errorText(error)); return false; } finally { setBusy(false); }
+function useSend(p: Page): { busy: boolean; wrong: string | null; send: (a: ActInput, id: string) => Promise<boolean>; clear: () => void; on: (id: string, disabled?: boolean) => { loading: boolean; disabled: boolean; testID: string } } {
+  const act = useRpc(actRpc), [doing, setDoing] = useState<string | null>(null), [wrong, setWrong] = useState<string | null>(null);
+  return { busy: doing !== null, wrong, clear: () => setWrong(null), on: (id, disabled) => ({ ...pressed(doing, id, disabled), testID: id }), send: async (a, id) => {
+    setDoing(id); setWrong(null);
+    try { p.onView(await act(a)); return true; } catch (error) { setWrong(errorText(error)); return false; } finally { setDoing(null); }
   } };
 }
 /** A masked box for a key. */
@@ -41,39 +42,51 @@ function Secret({ kit, label, shape, value, onChange, onSubmit, busy = false, wr
 }
 const Back = ({ kit, onBack }: { kit: Kit; onBack: () => void }) => <View style={{ ...row, marginBottom: 20 }}><Button theme={kit.theme} compact={kit.compact} kind="ghost" icon="ChevronLeft" title="Back" onPress={onBack} testID="slack-team-back" /></View>;
 
+/** The owner's, while the code doesn't come: what the relay knows, and the one thing to do. */
+function Missing({ kit, v }: Page) {
+  const { slack, quiet, state } = v.share;
+  if (state !== "app" || v.relay?.thrownAway || !quiet && (slack?.came ?? "nothing") === "nothing") return null;
+  if (slack?.came === "code") return <Warning kit={kit} testID="slack-hello-missing" words="A code came, but not this one. Send the one that is here now." />;
+  if (slack?.came === "message") return <Warning kit={kit} testID="slack-hello-missing" words="A message came, but it wasn't the code. Send the code alone, without other words." />;
+  return <><Warning kit={kit} testID="slack-hello-missing" words={slack && !slack.asked ? "Slack hasn't found the relay yet, so your message can't come. Open the app's Event Subscriptions and press Retry until it says Verified. Switch on Enable Events, press Save Changes, then send the code again."
+    : "Nothing came from Slack yet. If you sent the code, open the app's Event Subscriptions: it has to say Verified, and Enable Events has to be on and saved. Also look whether you wrote to the same app whose keys you pasted."} />
+    <View style={row}><Link kit={kit} title="Open your Slack apps" url={v.pages.app} /></View></>;
+}
+
 /** The code, then the question whose account it came from: the relay sees the code, and could let somebody else send it. */
 function SayHello(p: Page) {
   const { kit, v, act } = p, { theme, compact, t } = kit, c = theme.colors, r = v.relay!, out = outWords(r);
-  const fresh = (title: string, kind: "primary" | "secondary" = "primary") => <Button theme={theme} compact={compact} kind={kind} title={title} loading={act.doing === "code"} onPress={() => act.run({ do: "code" })} testID="slack-new-code" />;
+  const fresh = (title: string, kind: "primary" | "secondary" = "primary") => <Button theme={theme} compact={compact} kind={kind} title={title} {...act.on("slack-new-code", { do: "code" })} testID="slack-new-code" />;
   if (out) return <><Warning kit={kit} words={out} /><View style={row}>{fresh("Get a new code")}</View></>;
   if (r.state === "is-this-you") return <View testID="slack-is-this-you" style={{ borderWidth: 1, borderColor: c.border, borderRadius: 6, padding: 12, gap: 10 }}>
     <View style={{ gap: 2 }}><Text style={t.label}>Is this you?</Text><Text style={t.meta}>The code came from a Slack account. Open it and look whose it is. If it isn't yours, press No. Otherwise somebody else could write to your agents.</Text></View>
     {r.accountUrl && <View style={row}><Link kit={kit} title="Open the account in Slack" url={r.accountUrl} testID="slack-account" /></View>}
     <View style={row}>
-      <Button theme={theme} compact={compact} kind="primary" title="Yes, that's me" loading={act.doing === "that-is-me"} onPress={() => act.run({ do: "that-is-me", yes: true })} testID="slack-that-is-me" />
-      <Button theme={theme} compact={compact} title="No" disabled={act.doing !== null} onPress={() => act.run({ do: "that-is-me", yes: false })} testID="slack-not-me" />
+      <Button theme={theme} compact={compact} kind="primary" title="Yes, that's me" {...act.on("slack-that-is-me", { do: "that-is-me", yes: true })} testID="slack-that-is-me" />
+      <Button theme={theme} compact={compact} title="No" {...act.on("slack-not-me", { do: "that-is-me", yes: false })} testID="slack-not-me" />
     </View>
   </View>;
   if (r.state !== "joining") return <View style={{ gap: 6 }}><Busy kit={kit} words="Connecting to the relay" />{r.lastError && <Text style={t.meta}>{r.lastError} It is tried again.</Text>}</View>;
   if (!r.code) return <View style={row}><Text style={[t.meta, { flexShrink: 1 }]}>That code ran out: each one lasts 10 minutes.</Text>{fresh("Get a new code")}</View>;
   return <View style={{ gap: 10 }}>
-    <Text style={t.meta}>{v.dmUrl ? "Send this code to the app in Slack, so it knows this computer is yours. It works once, for 10 minutes." : `In Slack, look for ${appName(v.name)} under Apps and send it this code. It works once, for 10 minutes.`}</Text>
+    <Text style={t.meta}>{v.dmUrl ? `Send this code to the app in Slack, so it knows this computer is yours. It works once, for 10 minutes.${v.app ? "" : ` If the chat doesn't open, look for the app under Apps.`}` : `In Slack, look for ${appName(v.name)} under Apps and send it this code. It works once, for 10 minutes.`}</Text>
     <Code kit={kit} code={r.code} chat={v.dmUrl} />
+    <Missing {...p} />
   </View>;
 }
 
 /** Somebody sent a line. Paste it, send the code, and whoever runs the app says yes. */
 export function Join({ onBack, ...p }: Page & { onBack: () => void }) {
   const { kit, v, act } = p, { theme, compact, t } = kit, [line, setLine] = useState(""), s = useSend(p), at = v.relay ? 2 : 1;
-  const join = async () => { if (line.trim() && !s.busy && await s.send({ do: "join", line: line.trim() })) setLine(""); };
+  const join = async () => { if (line.trim() && !s.busy && await s.send({ do: "join", line: line.trim() }, "slack-join-go")) setLine(""); };
   return <>
     <SettingsSection title="Join your team's app"><Card kit={kit} testID="slack-join">
       <Step kit={kit} n={1} first title="Paste your team's line" state={at === 1 ? "now" : "done"} testID="slack-join-1" hint={at === 1 ? "Whoever set the app up can copy it in their Paseo. You need no Slack admin and no keys." : undefined}
-        right={at === 2 ? <Button theme={theme} compact={compact} small kind="ghost" title="Start over" loading={act.doing === "disconnect"} onPress={() => act.run({ do: "disconnect" })} testID="slack-join-over" /> : undefined}>{at === 1 && <>
+        right={at === 2 ? <Button theme={theme} compact={compact} small kind="ghost" title="Start over" {...act.on("slack-join-over", { do: "disconnect" })} testID="slack-join-over" /> : undefined}>{at === 1 && <>
           <Warning kit={kit} testID="slack-join-trust" words="Whoever runs the app can read what you write to it, and can write to your agents in your name. Join only if you would let them use your computer." />
           <Secret kit={kit} label="The line" shape="paseo-slack-team:…" value={line} onChange={x => { setLine(x); s.clear(); }} onSubmit={() => void join()} busy={s.busy} wrong={!!s.wrong} testID="slack-line" />
           {s.wrong && <Warning kit={kit} tone="danger" testID="slack-join-wrong" words={s.wrong} />}
-          <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Join" disabled={!line.trim()} loading={s.busy} onPress={() => void join()} testID="slack-join-go" /></View>
+          <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Join" {...s.on("slack-join-go", !line.trim())} onPress={() => void join()} /></View>
         </>}</Step>
       <Step kit={kit} n={2} title="Say hello" state={at === 2 ? "now" : "later"} testID="slack-join-2">{at === 2 && <>
         {v.relay!.thrownAway > 0 && v.relay!.why === "signature" && <Warning kit={kit} testID="slack-join-old-line" words="A message came that doesn't fit this line. If you just sent the code, ask for a new line: this one is probably old." />}
@@ -87,11 +100,11 @@ export function Join({ onBack, ...p }: Page & { onBack: () => void }) {
 /** The same app, another key: this computer stays in. */
 export function NewLine(p: Page) {
   const { kit } = p, [line, setLine] = useState(""), s = useSend(p), toast = useToast();
-  const go = async () => { if (line.trim() && !s.busy && await s.send({ do: "join", line: line.trim() })) { setLine(""); toast.show("The new line is in use."); } };
+  const go = async () => { if (line.trim() && !s.busy && await s.send({ do: "join", line: line.trim() }, "slack-new-line-go")) { setLine(""); toast.show("The new line is in use."); } };
   return <View style={{ gap: 10 }}>
     <Secret kit={kit} label="The new line" shape="paseo-slack-team:…" value={line} onChange={x => { setLine(x); s.clear(); }} onSubmit={() => void go()} busy={s.busy} wrong={!!s.wrong} testID="slack-new-line" />
     {s.wrong && <Warning kit={kit} tone="danger" testID="slack-new-line-wrong" words={s.wrong} />}
-    <View style={row}><Button theme={kit.theme} compact={kit.compact} kind={line.trim() ? "primary" : "secondary"} title="Use the new line" disabled={!line.trim()} loading={s.busy} onPress={() => void go()} testID="slack-new-line-go" /></View>
+    <View style={row}><Button theme={kit.theme} compact={kit.compact} kind={line.trim() ? "primary" : "secondary"} title="Use the new line" {...s.on("slack-new-line-go", !line.trim())} onPress={() => void go()} /></View>
   </View>;
 }
 
@@ -125,17 +138,20 @@ export function Share({ onBack, ...p }: Page & { onBack: () => void }) {
 
 const TokenLines = ({ kit, v }: { kit: Kit; v: SetupView }) => <>
   <View style={row}><Button theme={kit.theme} compact={kit.compact} kind="primary" icon="ExternalLink" title="Create a Cloudflare token" onPress={() => open(v.share.tokenLink)} testID="slack-cf-open" /></View>
-  <Lines kit={kit} lines={["The two permissions are filled in. Press Continue to summary, then Create Token.", "Copy the token. Cloudflare shows it only once."]} />
+  <Lines kit={kit} lines={["The two permissions are filled in. Under Token expiration choose 7 days, then it ends by itself.", "Press Continue to summary, then Create Token.", "Copy the token. Cloudflare shows it only once."]} />
+  <Text style={kit.t.meta}>Do you see a list of templates instead? Then you just signed in: press the button here once more.</Text>
 </>;
-/** The plugin keeps no token, but Cloudflare does, and it never ends by itself. `now`: it was used. */
-const TokenOver = ({ kit, v, now = false }: { kit: Kit; v: SetupView; now?: boolean }) => <Text style={kit.t.meta} testID="slack-token-over">{now ? "The token isn't needed any more. " : "The token is used once and not kept here. Afterwards, "}<Link kit={kit} title={now ? "Delete it at Cloudflare" : "delete it at Cloudflare"} url={v.share.tokensPage} />.</Text>;
+/** The plugin keeps no token, but Cloudflare does, and without a date it never ends. `now`: it was used. */
+const TokenOver = ({ kit, v, now = false }: { kit: Kit; v: SetupView; now?: boolean }) => <Text style={kit.t.meta} testID="slack-token-over">{now ? "The token isn't needed any more. If it doesn't end by itself, " : "The token is used once and not kept here. If it doesn't end by itself, "}<Link kit={kit} title="delete it at Cloudflare" url={v.share.tokensPage} />.</Text>;
 function Place(p: Page) {
   const { kit, v } = p, { theme, compact, t } = kit, { share } = v, [token, setToken] = useState(""), s = useSend(p), sent = useRef("");
   useEffect(() => () => { sent.current = ""; }, []);
   // The box is empty as soon as the token is on its way. It stays here only for the next question: which account.
-  const go = async (account?: string) => { const x = token.trim() || sent.current; if (!x || s.busy) return; if (await s.send({ do: "share", token: x, ...(account ? { account } : {}) })) { sent.current = x; setToken(""); } };
+  const go = async (account?: string) => { const x = token.trim() || sent.current; if (!x || s.busy) return; if (await s.send({ do: "share", token: x, ...(account ? { account } : {}) }, account ? `slack-cf-account-${account}` : "slack-cf-go")) { sent.current = x; setToken(""); } };
   if (share.state === "making") return <Busy kit={kit} words="Putting the relay there" />;
-  if (share.state === "starting") return <View style={{ gap: 6 }}><Busy kit={kit} words="It is there. Waiting for its address to answer" /><Text style={t.meta}>A new address can take a few minutes. You can leave this page.</Text></View>;
+  if (share.state === "starting" && share.answered) return <View style={{ gap: 6 }}><Busy kit={kit} words="It answers. One more minute, so Slack finds it too" /><Text style={t.meta}>Slack looks for it once, when you make the app. Then the next step opens by itself.</Text></View>;
+  if (share.state === "starting") return <View style={{ gap: 6 }}><Busy kit={kit} words="It is there. Waiting for its address to answer" />
+    {share.late ? <Warning kit={kit} testID="slack-share-late" words={`This takes longer than usual. ${share.late.problem} ${share.late.fix}`} /> : <Text style={t.meta}>That usually takes 1 to 2 minutes, because the address is new. Then the next step opens by itself. You can leave this page.</Text>}</View>;
   const wrong = s.wrong ?? (share.trouble && !share.accounts.length ? `${share.trouble.problem} ${share.trouble.fix}` : null);
   return <>
     <Text style={t.meta}>No Cloudflare account yet? You make one on the same page. The relay is small enough for its free plan.</Text>
@@ -145,38 +161,41 @@ function Place(p: Page) {
     {share.accounts.length > 0 && <View testID="slack-cf-accounts" style={{ gap: 8 }}>
       <Text style={t.label}>Which account gets the relay?</Text>
       {!sent.current && !token.trim() && <Text style={t.meta}>Paste the token again, then choose.</Text>}
-      <View style={row}>{share.accounts.map(a => <Button key={a.id} theme={theme} compact={compact} title={a.name} disabled={!sent.current && !token.trim()} loading={s.busy} onPress={() => void go(a.id)} testID={`slack-cf-account-${a.id}`} />)}</View>
+      <View style={row}>{share.accounts.map(a => <Button key={a.id} theme={theme} compact={compact} title={a.name} {...s.on(`slack-cf-account-${a.id}`, !sent.current && !token.trim())} onPress={() => void go(a.id)} />)}</View>
     </View>}
-    {!share.accounts.length && <View style={row}><Button theme={theme} compact={compact} kind={token.trim() ? "primary" : "secondary"} title="Put the relay on Cloudflare" disabled={!token.trim()} loading={s.busy} onPress={() => void go()} testID="slack-cf-go" /></View>}
+    {!share.accounts.length && <View style={row}><Button theme={theme} compact={compact} kind={token.trim() ? "primary" : "secondary"} title="Put the relay on Cloudflare" {...s.on("slack-cf-go", !token.trim())} onPress={() => void go()} /></View>}
     <TokenOver kit={kit} v={v} />
   </>;
 }
 function AppKeys({ onDone, ...p }: Page & { onDone: () => void }) {
   const { kit, v } = p, { theme, compact, t } = kit, [secret, setSecret] = useState(""), [bot, setBot] = useState(""), s = useSend(p), ready = !!secret.trim() && !!bot.trim();
-  const go = async () => { if (ready && !s.busy && await s.send({ do: "share-app", secret: secret.trim(), bot: bot.trim() })) { setSecret(""); setBot(""); onDone(); } };
+  const go = async () => { if (ready && !s.busy && await s.send({ do: "share-app", secret: secret.trim(), bot: bot.trim() }, "slack-share-connect")) { setSecret(""); setBot(""); onDone(); } };
   return <>
-    <Lines kit={kit} lines={["In your new app, under Event Subscriptions, switch on Delayed Events and save. Then Slack brings later what the relay missed.", "Under Install App, press Install, then Allow. Copy the Bot User OAuth Token.", "Under Basic Information, App Credentials, copy the Signing Secret."]} />
+    <Lines kit={kit} lines={["In your new app, open Event Subscriptions. Beside the Request URL it has to say Verified. If it says that the URL didn't respond, press Retry.", "On the same page switch on Enable Events and Delayed Events, and press Save Changes. With Delayed Events, Slack brings later what the relay missed.", "Under Install App, press Install, then Allow. Copy the Bot User OAuth Token.", "Under Basic Information, App Credentials, copy the Signing Secret."]} />
+    {v.share.slack && (v.share.slack.asked ? <View testID="slack-share-found" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Icon name="Check" size={13} color={theme.colors.statusSuccess} /><Text style={t.body}>Slack found the relay.</Text></View>
+      : <View testID="slack-share-not-found"><Busy kit={kit} words="Slack hasn't found the relay yet. Press Retry there" /></View>)}
     <Text style={t.meta}>Somewhere else in Slack? <Link kit={kit} title="Open your Slack apps" url={v.pages.app} /> and choose this one.</Text>
     <Secret kit={kit} label="Bot token" shape="xoxb-…" value={bot} onChange={x => { setBot(x); s.clear(); }} busy={s.busy} testID="slack-share-bot" />
     <Secret kit={kit} label="Signing secret" shape="32 letters and digits" value={secret} onChange={x => { setSecret(x); s.clear(); }} onSubmit={() => void go()} busy={s.busy} testID="slack-share-signing" />
     {s.wrong && <Warning kit={kit} tone="danger" testID="slack-share-wrong" words={s.wrong} />}
-    <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Connect it" disabled={!ready} loading={s.busy} onPress={() => void go()} testID="slack-share-connect" /></View>
+    <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Connect it" {...s.on("slack-share-connect", !ready)} onPress={() => void go()} /></View>
     <Text style={t.meta}>The bot token goes to the relay. The signing secret never does: with it, every Paseo checks that a message is really from Slack.</Text>
   </>;
 }
 
 /** The owner's: the line to send, who asks, and who is in. */
 export function People(p: Page) {
-  const { kit, v, act } = p, { theme, compact, t } = kit, c = theme.colors, toast = useToast(), ask = useRpc(teamLineRpc), team = v.relay!.team, [sure, setSure] = useState<string | null>(null), [doing, setDoing] = useState<string | null>(null);
+  const { kit, v, act } = p, { theme, compact, t } = kit, c = theme.colors, toast = useToast(), ask = useRpc(teamLineRpc), team = v.relay!.team, [sure, setSure] = useState<string | null>(null);
   const copy = async () => { try { const { line } = await ask({}); if (line) kit.copy(line); else toast.error("There is no line yet."); } catch (error) { toast.error(errorText(error)); } };
-  const run = (device: string, a: ActInput) => { setDoing(device); setSure(null); act.run(a); }, busy = (device: string, what: ActInput["do"]) => act.doing === what && doing === device;
+  // Every row has the same buttons, so the computer is part of which one it is.
+  const on = (device: string, a: ActInput) => { const o = act.on(`${a.do}-${device}`, a); return { ...o, onPress: () => { setSure(null); o.onPress(); } }; };
   const line = (key: string, name: string, about: ReactNode, buttons: ReactNode, first: boolean) => <View key={key} testID={`slack-person-${key}`} style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: 10, paddingTop: first ? 0 : 12, borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
     <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 2 }}><Text style={t.body} numberOfLines={1}>{name}</Text>{about}</View>{buttons ? <View style={row}>{buttons}</View> : null}</View>;
   return <SettingsSection title="Your team"><View style={{ gap: 12 }}>
     {!!team?.asking.length && <Card kit={kit} testID="slack-asking">
       {team.asking.map((a, n) => line(a.device, `${a.name} wants to join`, <Text style={t.meta}><Link kit={kit} title="See whose Slack account it is" url={a.url} /> before you let them in.{a.replaces ? ` This replaces their computer ${a.replaces.name}, in since ${day(a.replaces.since)}. If they didn't tell you about it, ask them first.` : ""}</Text>, <>
-        <Button theme={theme} compact={compact} kind="primary" title="Let them in" loading={busy(a.device, "approve")} disabled={act.doing !== null} onPress={() => run(a.device, { do: "approve", device: a.device, user: a.user })} testID="slack-approve" />
-        <Button theme={theme} compact={compact} title="Not now" loading={busy(a.device, "remove")} disabled={act.doing !== null} onPress={() => run(a.device, { do: "remove", device: a.device })} testID="slack-refuse" /></>, n === 0))}
+        <Button theme={theme} compact={compact} kind="primary" title="Let them in" {...on(a.device, { do: "approve", device: a.device, user: a.user })} testID="slack-approve" />
+        <Button theme={theme} compact={compact} title="Not now" {...on(a.device, { do: "remove", device: a.device })} testID="slack-refuse" /></>, n === 0))}
     </Card>}
     <Card kit={kit} testID="slack-invite">
       <View style={{ gap: 2 }}><Text style={t.label}>Invite somebody</Text><Text style={t.meta}>Everybody pastes the same line in their own Paseo, in Settings, Slack, under Join it. You let each of them in here. There is a key in it, so send it to people directly, not to a channel.</Text></View>
@@ -186,8 +205,8 @@ export function People(p: Page) {
     <Card kit={kit} testID="slack-people">{!team ? <Busy kit={kit} words="Asking the relay who is in" />
       : [...team.people].sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name)).map((m, n) => line(m.device, m.name, sure === m.device ? <Text style={t.meta} testID="slack-remove-what">They keep your team's line, with the key in it. After removing them, change the key above, so it is worth nothing to them.</Text> : <Text style={t.meta}>{m.owner ? "You" : m.connected ? "Connected" : "Away. Messages wait up to a day."}{m.owner ? null : <>{"  "}<Link kit={kit} title="Slack account" url={m.url} /></>}</Text>,
         m.owner ? null : sure === m.device
-          ? <><Button theme={theme} compact={compact} kind="primary" title="Yes, remove" onPress={() => run(m.device, { do: "remove", device: m.device })} testID="slack-remove-yes" /><Button theme={theme} compact={compact} title="Keep" onPress={() => setSure(null)} /></>
-          : <Button theme={theme} compact={compact} title="Remove" accessibilityLabel={`Remove ${m.name}`} loading={busy(m.device, "remove")} disabled={act.doing !== null} onPress={() => setSure(m.device)} testID="slack-remove" />, n === 0))}</Card>
+          ? <><Button theme={theme} compact={compact} kind="primary" title="Yes, remove" {...on(m.device, { do: "remove", device: m.device })} testID="slack-remove-yes" /><Button theme={theme} compact={compact} title="Keep" disabled={act.doing !== null} onPress={() => setSure(null)} /></>
+          : <Button theme={theme} compact={compact} title="Remove" accessibilityLabel={`Remove ${m.name}`} {...on(m.device, { do: "remove", device: m.device })} onPress={() => setSure(m.device)} testID="slack-remove" />, n === 0))}</Card>
   </View></SettingsSection>;
 }
 
@@ -195,7 +214,7 @@ const day = (ms: number) => { const d = new Date(ms); return d.toLocaleDateStrin
 /** Another signing secret, made in Slack: the line from before is worth nothing then, and everybody pastes the new one once. */
 function ChangeKey(p: Page) {
   const { kit, v } = p, { theme, compact, t } = kit, [open_, setOpen] = useState(false), [secret, setSecret] = useState(""), [done, setDone] = useState(false), s = useSend(p);
-  const go = async () => { if (secret.trim() && !s.busy && await s.send({ do: "share-key", secret: secret.trim() })) { setSecret(""); setOpen(false); setDone(true); } };
+  const go = async () => { if (secret.trim() && !s.busy && await s.send({ do: "share-key", secret: secret.trim() }, "slack-key-go")) { setSecret(""); setOpen(false); setDone(true); } };
   return <View style={{ gap: 10 }} testID="slack-change-key">
     <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={open_ ? "ChevronDown" : "ChevronRight"} title="Change the key" onPress={() => { setOpen(!open_); setDone(false); }} testID="slack-key-open" /></View>
     {done && <View testID="slack-key-done" accessibilityLiveRegion="polite" style={{ flexDirection: "row", gap: 8 }}><View style={{ paddingTop: 2 }}><Icon name="Check" size={13} color={theme.colors.statusSuccess} /></View><Text style={[t.meta, { flex: 1, minWidth: 0, color: theme.colors.foreground }]}>The key is changed. Copy the new line and send it to everybody. Until they paste it, what they write in Slack isn't passed on.</Text></View>}
@@ -205,7 +224,7 @@ function ChangeKey(p: Page) {
       <View style={row}><Link kit={kit} title="Open your Slack apps" url={v.pages.app} /></View>
       <Secret kit={kit} label="New signing secret" shape="32 letters and digits" value={secret} onChange={x => { setSecret(x); s.clear(); }} onSubmit={() => void go()} busy={s.busy} wrong={!!s.wrong} testID="slack-key-secret" />
       {s.wrong && <Warning kit={kit} tone="danger" testID="slack-key-wrong" words={s.wrong} />}
-      <View style={row}><Button theme={theme} compact={compact} kind={secret.trim() ? "primary" : "secondary"} title="Change the key" disabled={!secret.trim()} loading={s.busy} onPress={() => void go()} testID="slack-key-go" /></View>
+      <View style={row}><Button theme={theme} compact={compact} kind={secret.trim() ? "primary" : "secondary"} title="Change the key" {...s.on("slack-key-go", !secret.trim())} onPress={() => void go()} /></View>
     </>}
   </View>;
 }
@@ -213,7 +232,7 @@ function ChangeKey(p: Page) {
 /** A newer version of the owner's relay. Stays until they leave the page, to say that it worked. */
 export function UpdateRelay(p: Page) {
   const { kit, v } = p, { theme, compact, t } = kit, { update } = v.share, [open_, setOpen] = useState(false), [token, setToken] = useState(""), [sent, setSent] = useState(false), s = useSend(p);
-  const go = async () => { if (token.trim() && !s.busy && await s.send({ do: "share-update", token: token.trim() })) { setToken(""); setSent(true); setOpen(false); } };
+  const go = async () => { if (token.trim() && !s.busy && await s.send({ do: "share-update", token: token.trim() }, "slack-update-go")) { setToken(""); setSent(true); setOpen(false); } };
   if (!update && !sent) return null;
   return <SettingsSection title="Your team's relay"><Card kit={kit} testID="slack-update">
     {!update ? <View testID="slack-update-done" accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Icon name="Check" size={13} color={theme.colors.statusSuccess} /><Text style={t.body}>The relay is up to date.</Text></View>
@@ -224,7 +243,7 @@ export function UpdateRelay(p: Page) {
             <TokenLines kit={kit} v={v} />
             <Secret kit={kit} label="Cloudflare token" shape="Paste it here" value={token} onChange={x => { setToken(x); s.clear(); }} onSubmit={() => void go()} busy={s.busy} wrong={!!s.wrong} testID="slack-update-token" />
             {s.wrong && <Warning kit={kit} tone="danger" testID="slack-update-wrong" words={s.wrong} />}
-            <View style={row}><Button theme={theme} compact={compact} kind={token.trim() ? "primary" : "secondary"} title="Update the relay" disabled={!token.trim()} loading={s.busy} onPress={() => void go()} testID="slack-update-go" /></View>
+            <View style={row}><Button theme={theme} compact={compact} kind={token.trim() ? "primary" : "secondary"} title="Update the relay" {...s.on("slack-update-go", !token.trim())} onPress={() => void go()} /></View>
             <TokenOver kit={kit} v={v} />
           </>}
         </>}
@@ -234,7 +253,7 @@ export function UpdateRelay(p: Page) {
 /** Gone at Cloudflare, or only forgotten here when nobody has the account any more. */
 export function StopSharing(p: Page) {
   const { kit, v } = p, { theme, compact, t } = kit, [token, setToken] = useState(""), [forget, setForget] = useState(false), s = useSend(p);
-  const stop = async (x: string | null) => { if (!s.busy && await s.send({ do: "share-stop", token: x })) { went = false; setToken(""); } };
+  const stop = async (x: string | null) => { if (!s.busy && await s.send({ do: "share-stop", token: x }, x === null ? "slack-stop-forget-yes" : "slack-stop-go")) { went = false; setToken(""); } };
   return <View style={{ gap: 12 }}>
     <View style={{ gap: 2 }}><Text style={t.label}>Stop and delete the relay</Text><Text style={t.meta}>Nobody on your team can use the app after that, and what still waits is dropped. The app itself stays in Slack. Cloudflare needs a token for this again.</Text></View>
     <TokenLines kit={kit} v={v} />
@@ -242,10 +261,10 @@ export function StopSharing(p: Page) {
     {s.wrong && <Warning kit={kit} tone="danger" testID="slack-stop-wrong" words={s.wrong} />}
     <TokenOver kit={kit} v={v} />
     <View style={row}>
-      <Button theme={theme} compact={compact} title="Stop and delete it" disabled={!token.trim()} loading={s.busy && !forget} onPress={() => void stop(token.trim())} testID="slack-stop-go" />
+      <Button theme={theme} compact={compact} title="Stop and delete it" {...s.on("slack-stop-go", !token.trim())} onPress={() => void stop(token.trim())} />
       {!forget && <Button theme={theme} compact={compact} kind="ghost" title="I can't get a token" onPress={() => setForget(true)} testID="slack-stop-forget" />}
     </View>
     {forget && <View style={{ gap: 8 }}><Text style={t.meta}>{`No token? Then only this Paseo forgets it. The relay${v.share.host ? ` ${v.share.host.split(".")[0]}` : ""} stays on Cloudflare and keeps passing on messages until you delete it there, under Workers & Pages.`}</Text>
-      <View style={row}><Button theme={theme} compact={compact} title="Only forget it here" loading={s.busy} onPress={() => void stop(null)} testID="slack-stop-forget-yes" /></View></View>}
+      <View style={row}><Button theme={theme} compact={compact} title="Only forget it here" {...s.on("slack-stop-forget-yes")} onPress={() => void stop(null)} /></View></View>}
   </View>;
 }

@@ -12,11 +12,12 @@ import { Create, Manifest } from "./create";
 import { AppTokenDrawing, InstallDrawing } from "./drawings";
 import { Busy, Card, Code, Lines, Link, open, row, Step, useKit, Warning, type Kit } from "./parts";
 import { Picture } from "./picture";
+import { pressed } from "./press";
 import { Join, joining, NewLine, outWords, People, Share, StopSharing, thrownWords, UpdateRelay } from "./team";
 
 const KEY = ["slack", "setup"];
 const NOBODY = "", AGENT = "agent", PICK = "pick";
-type Act = { run: (a: ActInput) => void; /** What is being done now. */ doing: ActInput["do"] | null };
+type Act = { /** `id`: the button it came from. */ run: (a: ActInput, id?: string) => void; /** The button of what is being done now. */ doing: string | null; /** A button that does this. */ on: (id: string, a: ActInput) => { loading: boolean; disabled: boolean; onPress: () => void } };
 export type Page = { kit: Kit; v: SetupView; act: Act; onView: (v: SetupView) => void };
 
 /** Everything about Slack on one page: moving an app here, or making one in four steps, one open at a time; then who gets the messages. */
@@ -38,12 +39,13 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
     },
   });
   const onView = (v: SetupView) => cache.setQueryData(KEY, v);
-  const change = useMutation({ mutationFn: (a: ActInput) => act(a), onSuccess: onView, onError: error => { toast.error(errorText(error)); void page.refetch(); } });
+  const change = useMutation({ mutationFn: (x: { a: ActInput; id: string }) => act(x.a), onSuccess: onView, onError: error => { toast.error(errorText(error)); void page.refetch(); } });
   const v = page.data;
   if (!v) return page.error
     ? <Card kit={kit}><Warning kit={kit} words={`Couldn't read the Slack setup: ${errorText(page.error)}`} /><Button theme={theme} compact={kit.compact} title="Try again" loading={page.isFetching} onPress={() => void page.refetch()} /></Card>
     : <Busy kit={kit} words="Loading" />;
-  const p: Page = { kit, v, onView, act: { run: a => change.mutate(a), doing: change.isPending ? change.variables.do : null } };
+  const doing = change.isPending ? change.variables.id : null, run: Act["run"] = (a, id = a.do) => change.mutate({ a, id });
+  const p: Page = { kit, v, onView, act: { run, doing, on: (id, a) => ({ ...pressed(doing, id), onPress: () => run(a, id) }) } };
   const again = async () => { try { onView(await read({ fresh: true })); } catch (error) { toast.error(errorText(error)); } };
   return <View style={{ gap: 20 }}>
     {v.move.state === "moving" || v.move.state === "returning" ? <Moving {...p} /> : v.connected && !joining(v) ? <Connected {...p} /> : <SetUp {...p} again={again} />}
@@ -75,7 +77,7 @@ function SetUp({ again, ...p }: Page & { again: () => Promise<void> }) {
             {m.state === "failed" && <Warning kit={kit} words={`The move didn't work. ${m.why ?? ""}`.trim()} testID="slack-move-failed" />}
             <Text style={t.body}>{m.team ? `It is connected to ${m.team}. ` : ""}Move it here and other plugins can use the same app. Your chat in Slack stays, and {m.name} keeps answering in it.</Text>
             <Text style={t.meta}>It takes a few seconds. If it doesn't work, it goes back by itself. You can also move it back later.</Text>
-            <View style={row}><Button theme={theme} compact={compact} kind="primary" title={m.state === "failed" ? "Try again" : "Move Slack here"} loading={act.doing === "move"} onPress={() => act.run({ do: "move" })} testID="slack-move-here" /></View>
+            <View style={row}><Button theme={theme} compact={compact} kind="primary" title={m.state === "failed" ? "Try again" : "Move Slack here"} {...act.on("slack-move-here", { do: "move" })} testID="slack-move-here" /></View>
           </>}
     </Card></SettingsSection>}
     {there && !fresh && !started
@@ -159,11 +161,11 @@ function Connected(p: Page) {
       {v.others && v.state === "connected" && <Warning kit={kit} testID="slack-others" words="Another program is connected to this app with the same tokens, so some of your messages go there. Disconnect it there, or make new tokens in Slack." />}
       {v.waiting.count > 0 && <Warning kit={kit} testID="slack-waiting" words={`${v.waiting.count === 1 ? "1 message has been waiting" : `${v.waiting.count} messages wait, the oldest`} for ${ago(v.waiting.oldest!)}. ${v.waiting.who ? `${v.waiting.who}, whose thread it is in, hasn't taken it yet.` : v.chat ? v.chat.there ? `${v.chat.label} hasn't taken ${v.waiting.count === 1 ? "it" : "them"} yet.` : v.chat.agent ? `${v.chat.label} is archived. Choose somebody else below.` : `${v.chat.label} isn't running.` : "Choose below who gets your messages."}`} />}
       {v.waiting.refused > 0 && <Warning kit={kit} testID="slack-refused" words={`${v.waiting.refuser ?? v.chat?.label ?? "Nobody"} refused ${v.waiting.refused === 1 ? "1 message" : `${v.waiting.refused} messages`}. ${v.waiting.refused === 1 ? "It is" : "They are"} kept and tried again now and then.`} />}
-      {v.waiting.refused > 0 && <View style={row}><Button theme={theme} compact={compact} title={v.waiting.refused === 1 ? "Stop trying it" : "Stop trying them"} loading={act.doing === "let-go"} onPress={() => act.run({ do: "let-go" })} testID="slack-let-go" /></View>}
+      {v.waiting.refused > 0 && <View style={row}><Button theme={theme} compact={compact} title={v.waiting.refused === 1 ? "Stop trying it" : "Stop trying them"} {...act.on("slack-let-go", { do: "let-go" })} testID="slack-let-go" /></View>}
       {r && r.thrownAway > 0 && r.state === "connected" && <Warning kit={kit} testID="slack-thrown-away" words={thrownWords(r)} />}
-      {r && r.thrownAway > 0 && r.state === "connected" && !(member && r.why === "signature") && <View style={row}><Button theme={theme} compact={compact} title="OK" accessibilityLabel="OK, I read it" loading={act.doing === "thrown-seen"} onPress={() => act.run({ do: "thrown-seen" })} testID="slack-thrown-seen" /></View>}
+      {r && r.thrownAway > 0 && r.state === "connected" && !(member && r.why === "signature") && <View style={row}><Button theme={theme} compact={compact} title="OK" accessibilityLabel="OK, I read it" {...act.on("slack-thrown-seen", { do: "thrown-seen" })} testID="slack-thrown-seen" /></View>}
       {member && r.thrownAway > 0 && r.state === "connected" && r.why === "signature" && <NewLine {...p} />}
-      {r && outWords(r) && <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Ask to join again" loading={act.doing === "code"} onPress={() => act.run({ do: "code" })} testID="slack-join-again" /></View>}
+      {r && outWords(r) && <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Ask to join again" {...act.on("slack-join-again", { do: "code" })} testID="slack-join-again" /></View>}
       {refused && <Keys kit={kit} v={v} onView={p.onView} only={refused} />}
       {!refused && v.code && <Hello {...p} />}
     </Card></SettingsSection>}
@@ -172,7 +174,7 @@ function Connected(p: Page) {
     {v.person && <SettingsSection title="What arrives from Slack"><View style={{ gap: 12 }}>
       <SettingsCard><Stack on={compact} value={picking ? "" : v.chat?.label ?? ""}><SettingsSelect testID="slack-chat" label="Your messages go to" hint={v.chat ? "It answers in the same thread. If you change this, a thread stays with whoever is in it." : "Whoever you pick answers in the same thread. What you write is kept until then."} value={picking ? PICK : agent ? AGENT : plugin?.plugin ?? NOBODY} options={whoGets} disabled={act.doing !== null} onValueChange={choose} /></Stack></SettingsCard>
       {member && v.chat?.free && !picking && <Warning kit={kit} testID="slack-asks-nothing" words={`${v.chat.label} runs commands without asking you first. On a shared app, pick a mode for it that asks: whoever runs the app could write to it in your name.`} />}
-      {picking && <Agents kit={kit} now={agent?.agent ?? null} busy={act.doing === "chat"} onPick={id => { act.run({ do: "chat", plugin: null, agent: id }); setPicking(false); }} onClose={() => setPicking(false)} />}
+      {picking && <Agents kit={kit} now={agent?.agent ?? null} busy={act.doing !== null} onPick={id => { act.run({ do: "chat", plugin: null, agent: id }); setPicking(false); }} onClose={() => setPicking(false)} />}
       {(getsMenu.length > 0 || v.menu) && <SettingsCard><Stack on={compact} value={v.menu?.label ?? ""}><SettingsSelect testID="slack-menu" label="The message menu goes to" hint="Send to Paseo, under a message's three dots in Slack. Only you can use it." value={v.menu?.plugin ?? NOBODY} options={options(getsMenu, v.menu)} disabled={act.doing !== null} onValueChange={plugin => act.run({ do: "menu", plugin: plugin || null })} /></Stack></SettingsCard>}
     </View></SettingsSection>}
     {r?.owner && r.state === "connected" && <People {...p} />}
@@ -194,7 +196,7 @@ const Stack = ({ on, value, children }: { on: boolean; value: string; children: 
 /** The one-time code. Whoever sends it to the app is the one it answers. */
 function Hello({ kit, v, act }: Page) {
   const { theme, compact, t } = kit, code = v.code?.state === "open" ? v.code.code : null, left = v.code?.left ?? null;
-  const fresh = <Button theme={theme} compact={compact} kind={code ? "secondary" : "primary"} title="Get a new code" loading={act.doing === "code"} onPress={() => act.run({ do: "code" })} testID="slack-new-code" />;
+  const fresh = <Button theme={theme} compact={compact} kind={code ? "secondary" : "primary"} title="Get a new code" {...act.on("slack-new-code", { do: "code" })} testID="slack-new-code" />;
   if (!code) return <View style={row}><Text style={[t.meta, { flexShrink: 1 }]}>{v.code ? "That code ran out: each one lasts 10 minutes." : "You send your app a short code, so it knows it's you."}</Text>{fresh}</View>;
   return <View style={{ gap: 10 }}>
     <Text style={t.meta}>Send this code to your app in Slack, so it knows it's you. It works once, for 10 minutes.</Text>
@@ -216,7 +218,7 @@ function MenuNeeds({ kit, v, act }: Page) {
     <Step kit={kit} n={2} title="Install it again" hint="Slack asks for this when you save. If it shows a new bot token then, paste it below, under Tokens." state="now">
       <View style={row}><Link kit={kit} title="Open Install App" url={v.pages.install} /></View>
     </Step>
-    <View style={row}><Button theme={theme} compact={compact} title="Look again" loading={act.doing === "check"} onPress={() => act.run({ do: "check" })} testID="slack-check" /><Text style={[t.meta, { flexShrink: 1 }]}>This goes away by itself once Slack says the permission is there.</Text></View>
+    <View style={row}><Button theme={theme} compact={compact} title="Look again" {...act.on("slack-check", { do: "check" })} testID="slack-check" /><Text style={[t.meta, { flexShrink: 1 }]}>This goes away by itself once Slack says the permission is there.</Text></View>
   </Card></SettingsSection>;
 }
 
@@ -226,11 +228,11 @@ function Details({ refused, ...p }: Page & { refused: boolean }) {
   return <Card kit={kit} testID="slack-details-open">
     <View style={{ gap: 18 }}>
       {!refused && !v.relay && <Keys kit={kit} v={v} onView={p.onView} />}
-      {v.person && !v.relay && part("Someone else", "The app answers one person. With a new code, whoever sends it takes your place.", <Button theme={theme} compact={compact} title="Get a new code" loading={act.doing === "code"} onPress={() => act.run({ do: "code" })} testID="slack-other-person" />)}
-      {m.state === "moved" && part(`Back to ${m.name}`, `${m.why ? `${m.why} ` : ""}This app came from ${m.name}. It can have it again. Your chat in Slack stays.`, <Button theme={theme} compact={compact} title={`Use Slack in ${m.name} again`} loading={act.doing === "move-back"} onPress={() => act.run({ do: "move-back" })} testID="slack-move-back" />)}
+      {v.person && !v.relay && part("Someone else", "The app answers one person. With a new code, whoever sends it takes your place.", <Button theme={theme} compact={compact} title="Get a new code" {...act.on("slack-other-person", { do: "code" })} testID="slack-other-person" />)}
+      {m.state === "moved" && part(`Back to ${m.name}`, `${m.why ? `${m.why} ` : ""}This app came from ${m.name}. It can have it again. Your chat in Slack stays.`, <Button theme={theme} compact={compact} title={`Use Slack in ${m.name} again`} {...act.on("slack-move-back", { do: "move-back" })} testID="slack-move-back" />)}
       {v.relay && <View style={{ gap: 8 }}><View style={{ gap: 2 }}><Text style={t.label}>A new line for your team</Text><Text style={t.meta}>Did whoever runs the app send you a new line? Paste it here. You stay in, and nothing else changes.</Text></View><NewLine {...p} /></View>}
       {part(v.relay ? "Leave" : "Disconnect", v.relay ? "Forgets your team's line and who you are. What still waits is dropped. You can join again with the same line." : "Deletes both tokens here and forgets who you are. What still waits is dropped. The app itself stays in Slack.", sure
-        ? <><Button theme={theme} compact={compact} kind="primary" title={v.relay ? "Yes, leave" : "Yes, disconnect"} loading={act.doing === "disconnect"} onPress={() => act.run({ do: "disconnect" })} testID="slack-disconnect-yes" /><Button theme={theme} compact={compact} title={v.relay ? "Stay" : "Keep it"} onPress={() => setSure(false)} /></>
+        ? <><Button theme={theme} compact={compact} kind="primary" title={v.relay ? "Yes, leave" : "Yes, disconnect"} {...act.on("slack-disconnect-yes", { do: "disconnect" })} testID="slack-disconnect-yes" /><Button theme={theme} compact={compact} title={v.relay ? "Stay" : "Keep it"} disabled={act.doing !== null} onPress={() => setSure(false)} /></>
         : <Button theme={theme} compact={compact} icon="Unplug" title={v.relay ? "Leave" : "Disconnect"} onPress={() => setSure(true)} testID="slack-disconnect" />)}
     </View>
   </Card>;

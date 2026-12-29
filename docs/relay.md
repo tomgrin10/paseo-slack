@@ -152,6 +152,18 @@ here, and its bot token, which goes to the relay. The app's id isn't asked: the 
 it. Once the owner has joined, the request address is deleted here, also at the next start if Paseo stopped in between. Taking
 it down needs a token again. A token doesn't end by itself, so the page says to delete it at Cloudflare, with a link.
 
+A new address took one to two minutes to answer on the real Cloudflare. The page says so while it waits. After four minutes it
+asks the relay's own page why (`reach.ts`): no name yet, no certificate yet, blocked by the network, too many requests, or only
+slow; and says what to do.
+
+**Slack has to find it too.** Slack asks a new address once, when the app is made, and may not know it yet although this
+computer does. Then Event Subscriptions says that the URL didn't respond, and no event ever comes. So Paseo waits until the
+address has answered for a minute, step 3 begins with Verified and Retry, and the relay keeps when Slack last asked for the
+address, when a message came that was no code, and when a code came that nobody waits for: three times, never what or from
+whom, and only until the owner has joined. It says them in its hello, and step 4 tells what is missing. Slack's question is
+answered before its signature headers are looked at, because Slack's pages don't say that it has them. The address is long and
+random, and the answer repeats only what was sent.
+
 Cloudflare's logs are switched off in the upload: a request's address would be in them.
 
 What it is given when it is put there: the address, the door, its own private key, the id of the owner's computer and which
@@ -210,5 +222,6 @@ Slack's "Delayed Events" (every hour, for a day; a switch on the app's page, not
 
 ## Not in this draft
 
-Later: moving to another address, two computers for one person. Not tried yet: a real Cloudflare account, and Slack's real
-servers: whether they send questions and pop-ups back just as `shown` in `server/relay/check.ts` compares them.
+Later: moving to another address, two computers for one person. Tried on a real Cloudflare account so far: putting the
+relay there. Not tried yet: updating and deleting it there, and whether Slack's real servers send questions and pop-ups back
+just as `shown` in `server/relay/check.ts` compares them.

@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import { CODE, relayCode } from "../scripts/relay-modules.mjs";
 import { runsFree } from "../server/paseo.ts";
 import { cloudflareBase, CURRENT, isOlder, relayOpener, TOKEN_LINK } from "../server/relay/cloudflare-api.ts";
+import { Share } from "../server/relay/share.ts";
 import { SlackService } from "../server/service.ts";
 import { slackTools } from "../server/tools.ts";
 import { readLine, slackSignature, utf8 } from "../shared/relay/protocol.ts";
@@ -109,6 +110,37 @@ test("a restart in the middle: the address and this computer's keys are still th
   await x.app(); await x.me();
   await x.s.stop(); x.s = await x.paseo("dev-box", x.s.home); await x.s.start();
   await until("connected again", async () => (await x.s.setup()).relay?.state === "connected"); assert.equal((await x.s.setup()).relay!.owner, true);
+});
+test("while the address doesn't answer: nothing is wrong at first, later the page says why, and the reason goes away", async t => {
+  const x = await owner(t), asked: string[] = []; let ahead = 0, up = false;
+  const s = new Share({ directory: x.s.folder, base: x.cf.base, now: () => Date.now() + ahead, open: u => new WebSocket(up ? x.cf.here(u) : "http://127.0.0.1:9/") as never, why: async u => { asked.push(u); return { problem: "Not found yet.", fix: "Wait." }; } });
+  await s.make(TOKEN, null); await s.idle();
+  assert.deepEqual([(await s.view()).state, (await s.view()).late, asked], ["starting", null, []]);
+  ahead = 3 * 60_000; assert.equal((await s.view()).late, null); assert.equal(asked.length, 0, "not late yet");
+  ahead = 5 * 60_000; await s.view(); await until("a reason", async () => (await s.view()).late?.problem === "Not found yet.");
+  assert.deepEqual(asked, [`${x.cf.base}/`], "asked once, not at every look");
+  up = true; await until("it answers", async () => (await s.view()).state === "app", 15_000); assert.equal((await s.view()).late, null);
+});
+test("Slack is sent there only once the address has answered for a while, and a miss starts that anew", async t => {
+  const x = await owner(t); let ahead = 0, up = true;
+  const s = new Share({ directory: x.s.folder, base: x.cf.base, steadyMs: 60_000, now: () => Date.now() + ahead, open: u => new WebSocket(up ? x.cf.here(u) : "http://127.0.0.1:9/") as never });
+  await s.make(TOKEN, null); await s.idle();
+  const is = (state: string, answered: boolean) => until(`${state} ${answered}`, async () => { const v = await s.view(); return v.state === state && v.answered === answered; });
+  assert.equal((await s.view()).address, null); await is("starting", true);
+  up = false; await is("starting", false); ahead = 70_000; up = true; await is("starting", true); assert.equal((await s.view()).address, null, "the minute began anew");
+  ahead = 140_000; await is("app", false); assert.match((await s.view()).address!, /workers\.dev\/slack\//);
+});
+test("while the code doesn't come, the page knows whether Slack found the relay and what came instead; nothing of it stays", async t => {
+  const x = await owner(t); await x.made(); await until("the relay says so", async () => (await x.share()).slack?.asked === false);
+  await x.app(); assert.deepEqual([(await x.share()).slack, (await x.share()).quiet], [{ asked: false, came: "nothing" }, false]);
+  assert.match((await x.s.setup()).dmUrl!, /app_redirect\?channel=[UW]\w+&team=/);
+  // As Slack's own page shows it: no word about a signature.
+  const r = await fetch(x.cf.here(x.address), { method: "POST", body: JSON.stringify({ type: "url_verification", challenge: "abc" }) }); assert.equal(await r.text(), "abc");
+  await until("found", async () => (await x.share()).slack?.asked === true);
+  await x.post("Hi", OWNER); await until("a message", async () => (await x.share()).slack?.came === "message");
+  await x.post("A2B3-C4D5", OWNER); await until("another code", async () => (await x.share()).slack?.came === "code");
+  await x.s.act({ do: "code" }); await until("a new code", async () => (await x.s.setup()).relay?.state === "joining"); assert.equal((await x.share()).slack!.came, "nothing", "only what came since this code");
+  await x.me(); await until("done", async () => (await x.share()).state === "done"); assert.equal((await x.share()).slack, null);
 });
 test("what Cloudflare refuses is said in words, never with the token, and leaves nothing behind", async t => {
   const x = await owner(t), trouble = async (token = TOKEN, account?: string) => { await x.s.act({ do: "share", token, ...(account ? { account } : {}) }); await x.s.share.idle(); return (await x.share()); };
