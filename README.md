@@ -3,7 +3,7 @@
 One Slack app for your Paseo. Write to it from any device, and the agent or plugin you choose gets the message and
 answers in the thread. Plugins share the one app, so you set it up once.
 
-- **Set up in Settings, Slack**: Slack opens with the app filled in, you paste its two tokens, and send it a short code.
+- **Set up in Settings, Slack**: Slack opens with the app filled in, you copy two tokens with one step open at a time, and send it a short code. It can have a picture too.
 - **It answers only you.** Everyone else who writes to it is ignored.
 - **Nothing is lost** while Paseo restarts or your computer sleeps: what you wrote in the last day is read when it is back.
 - **Already use Slack in Follow-up?** Move the app here with one press, and back.

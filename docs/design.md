@@ -118,6 +118,17 @@ During the trial messages already go to Follow-up's inbox through its RPC, so on
 lost. The way back is the same with the sides changed. Plugins without the handover are only asked whether they are
 connected; then Settings says to update them first. "It didn't answer" is never read as "it has none".
 
+## The setup page
+
+Four steps in one card, one open at a time: make the app, the app-level token, install it and the bot token, say hello.
+Pressing Create opens Slack and step 2 at once; nothing here can know whether the app was made, so step 1 gets its tick
+with the first token. The app-level token comes first because it carries the app's id: from then on every button opens that
+app's own page. The bot token is copied from Install App, where Slack shows it after installing. A token pasted in the other
+step's box is still taken for what it is.
+
+The app's picture is optional and comes after all that. Slack has a call for it (`apps.icon.set`), but only for an app
+configuration token, which is copied by hand and lives 12 hours. So the page saves the picture and opens the app's page.
+
 ## Keys and people
 
 Two files, 0600, read by `server/line.ts` alone. A key is never returned, logged, or put in an error, and is cut out of
