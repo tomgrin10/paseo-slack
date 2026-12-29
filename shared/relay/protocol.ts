@@ -93,6 +93,8 @@ export type Ask =
   | { do: "file"; file: string }
   /** While joining: the account that sent the code, after the person said it is theirs. */
   | { do: "claim"; user: string }
+  /** This computer isn't one of the team's any more. */
+  | { do: "leave" }
   /** The owner's computer only. `app`: the key the app posts with. */
   | { do: "app"; bot: string }
   | { do: "people" } | { do: "approve"; device: string; user: string } | { do: "remove"; device: string };
@@ -118,9 +120,9 @@ export const PING = "ping", PONG = "pong";
 export const PARTS_AT_ONCE = 16, PARTS_MORE = 8;
 
 /** The line for the team. It holds the signing secret: from person to person, never to the relay. */
-export type TeamLine = { url: string; relayKey: string; door: string; app: string; team: string; secret: string };
+export type TeamLine = { url: string; relayKey: string; door: string; app: string; team: string; secret: string; /** The workspace's name and its address, for links. */ name?: string; home?: string | null };
 const LINE = "paseo-slack-team:";
-export const writeLine = (l: TeamLine): string => LINE + toBase64(utf8(JSON.stringify([1, l.url, l.relayKey, l.door, l.app, l.team, l.secret]))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+export const writeLine = (l: TeamLine): string => LINE + toBase64(utf8(JSON.stringify([1, l.url, l.relayKey, l.door, l.app, l.team, l.secret, l.name ?? "", l.home ?? ""]))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 /** Null for anything else. Only wss, or this very computer for tests. */
 export function readLine(pasted: string): TeamLine | null {
   const s = pasted.trim();
@@ -132,7 +134,8 @@ export function readLine(pasted: string): TeamLine | null {
     if (u.protocol !== "wss:" && !(u.protocol === "ws:" && u.hostname === "127.0.0.1")) return null;
     if (!/^A[A-Z0-9]{6,}$/.test(app) || !/^T[A-Z0-9]{6,}$/.test(team) || secret.length < 16) return null;
     jwkOf(relayKey);
-    return { url, relayKey, door, app, team, secret };
+    const [name, home] = a.slice(7, 9).map(x => typeof x === "string" ? x : "");
+    return { url, relayKey, door, app, team, secret, name: name?.replace(/[\p{C}]/gu, "").trim().slice(0, 80) || team, home: home && home.length <= 200 && /^https:\/\/[\w-]+(?:\.enterprise)?\.slack\.com\/$/.test(home) ? home : null };
   } catch { return null; }
 }
 /** `K7M2QX4T`: the first half finds the computer, the second is known to nobody until the person sends it. */

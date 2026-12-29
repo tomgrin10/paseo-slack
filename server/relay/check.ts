@@ -1,5 +1,6 @@
 import type { Envelope } from "../slack-socket.ts";
 import { fromBase64, sameText, sha256, slackSignature, text, type Request } from "../../shared/relay/protocol.ts";
+import { rm } from "node:fs/promises";
 import { readJson, writeFileAtomic } from "../files-atomic.ts";
 import { tsMs } from "../ts.ts";
 
@@ -62,6 +63,7 @@ export class Seen {
     this.lock = run.catch(() => undefined);
     return run;
   }
+  async forget(): Promise<void> { await this.lock; await rm(this.path, { force: true }); this.file = null; }
   async has(number: string): Promise<boolean> { return number in (await this.read()).seen; }
   /** Dropped by age only, never by how many there are: pushing old ones out would let them in again. */
   add(number: string): Promise<void> { const now = this.now(); return this.change(f => ({ ...f, seen: { ...Object.fromEntries(Object.entries(f.seen).filter(([, at]) => now - at < KEPT_MS)), [number]: now } })); }

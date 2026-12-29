@@ -45,7 +45,7 @@ type Kept = { n: number; size: number; at: number; dm: string; thread: string | 
 type Known = { url: string; at: number };
 
 export const DAY = 24 * 60 * 60_000, HOUR = 60 * 60_000, JOIN_MS = 10 * 60_000, TELL_MS = 60_000;
-export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_WAITING_BYTES = 16 * 1024 * 1024, MAX_JOINING = 50, MAX_HELLOS = 100, MAX_SEEN = 5, HELLO_MS = 10_000;
+export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_WAITING_BYTES = 16 * 1024 * 1024, MAX_JOINING = 50, MAX_HELLOS = 100, MAX_SEEN = 5, HELLO_MS = 10_000, MAX_FILES = 50;
 const PART = 256 * 1024, MAX_FILE = 50 * 1024 * 1024, ROOM_MS = 30_000;
 export const LINES = {
   waiting: "Your computer isn't connected right now. I'll pass this on when it is back.",
@@ -66,7 +66,9 @@ export function routeOf(body: string, hash: string): Route | null {
   if (body.startsWith("{")) {
     const p = JSON.parse(body) as Raw, e: Raw = p.event ?? {};
     if (p.type !== "event_callback" || e.type !== "message" || e.channel_type !== "im" || typeof e.user !== "string" || typeof e.channel !== "string" || e.bot_id) return null;
-    const files = (Array.isArray(e.files) ? e.files as Raw[] : []).flatMap(f => { const url = f?.url_private_download ?? f?.url_private; return typeof f?.id === "string" && typeof url === "string" ? [{ id: f.id, url }] : []; });
+    // A forwarded message has its pictures in itself.
+    const list = (v: unknown): Raw[] => Array.isArray(v) ? v.filter(x => x && typeof x === "object") : [];
+    const files = [...list(e.files), ...list(e.attachments).flatMap(a => [...list(a.files), ...list(a.message_blocks).flatMap(m => list(m.message?.files))])].slice(0, MAX_FILES).flatMap(f => { const url = f?.url_private_download ?? f?.url_private; return typeof f?.id === "string" && typeof url === "string" ? [{ id: f.id, url }] : []; });
     return { user: e.user, dm: e.channel, ts: String(e.ts), thread: typeof e.thread_ts === "string" ? e.thread_ts : null, id: `e:${String(p.event_id)}`, half: halfOf(e.text), files };
   }
   if (!body.startsWith("payload=")) return null;
@@ -233,6 +235,8 @@ export class Relay {
   private async answer(c: Connection, id: number, a: Ask): Promise<unknown> {
     const store = this.o.store, me = c.device!, d = await this.device(me);
     if (a.do === "claim") return this.one(async () => {
+      // Said before, and the answer didn't arrive.
+      if (d && d.user === a.user) return { joined: true };
       const j = await store.get<Joining>(`joining:${me}`);
       if (!j || !j.seen[a.user]) throw new No("no_code_from_them");
       if (me === this.o.owner) { await this.letIn(j, a.user, true); return { joined: true }; }
@@ -247,6 +251,12 @@ export class Relay {
       await this.one(() => store.write({ bot: a.bot }));
       return {};
     }
+    if (a.do === "leave") return this.one(async () => {
+      const now = await this.device(me);
+      if (now?.owner) throw new No("is_the_owner");
+      await store.write({}, [...await this.traces(me), ...(now ? [`person:${now.user}`] : [])]);
+      return {};
+    });
     // Everything else only for a computer the owner let in.
     if (!d) throw new No("not_joined");
     switch (a.do) {

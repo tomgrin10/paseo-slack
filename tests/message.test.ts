@@ -25,6 +25,11 @@ test("everything a message can hold is read back", () => {
   assert.deepEqual([m!.clip, m!.missing, m!.late], [{ length: "0:12", theirs: false, said: "Call Dana back", why: null }, "a file (notes.pdf)", true]);
   assert.deepEqual(readPrompt(one(parts.forward({ by: null, where: null, at: null, text: "x" })))![0]!.forwards[0]!.by, null);
 });
+test("files nobody could check are said, and that is read back", () => {
+  const [m] = readPrompt(one("Look", parts.picture("a.png", { path: `/x/files/p/${file}.png` }), parts.clip({ ms: 1_000 }, { said: "Do it" }), parts.unchecked(true, true), parts.missing(["a file (notes.pdf)"])))!;
+  assert.deepEqual([m!.words, m!.unchecked, m!.pictures.length, m!.clip!.said, m!.missing], ["Look", true, 1, "Do it", "a file (notes.pdf)"]);
+  assert.doesNotMatch(parts.unchecked(true, false), /voice/); assert.doesNotMatch(parts.unchecked(false, true), /pictures/);
+});
 test("several messages, a pressed button, and a message that would start a command", () => {
   const two = readPrompt(promptOf([`one\n\n${parts.from(link, ts)}`, `two\n\n${parts.from(null, "1700000001.000200")}`], false))!;
   assert.deepEqual(two.map(m => [m.words, m.link, m.ts]), [["one", link, ts], ["two", null, "1700000001.000200"]]);

@@ -52,7 +52,7 @@ export class Out {
     const dm = to.dm;
     try {
       const text = await this.o.clean(i.text), blocks = await this.blocks(i.blocks);
-      const posted = await this.o.api(api => api.postMessage({ channel: dm, text, ...(i.plain ? { mrkdwn: false as const } : {}), ...(i.thread ? { thread_ts: i.thread } : {}), ...(blocks ? { blocks } : {}) }));
+      const posted = await this.o.api(api => api.postMessage({ key: i.key, channel: dm, text, ...(i.plain ? { mrkdwn: false as const } : {}), ...(i.thread ? { thread_ts: i.thread } : {}), ...(blocks ? { blocks } : {}) }));
       if (!posted) return refuse(no("off", "Slack isn't connected."));
       await this.keep({ key: i.key, person: to.id, dm, ts: posted.ts });
       return { sent: true, ts: posted.ts, dm };

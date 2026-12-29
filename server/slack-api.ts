@@ -59,11 +59,17 @@ export function redactAll(text: string, secrets: readonly (string | null | undef
   return secrets.reduce<string>((t, s) => s ? t.split(s).join("<token>") : t, text);
 }
 
+/** The workspace's own address, as auth.test says it. */
+export const homeOf = (url: unknown): string | null => typeof url === "string" && url.length <= 200 && /^https:\/\/[\w.-]+\/$/.test(url) ? url : null;
+/** A message's address as Slack writes it, built from the workspace's: nobody waits for Slack to say it. */
+export const addressOf = (home: string | null, dm: string, ts: string, thread: string | null): string | null =>
+  home && /^[A-Z0-9]+$/.test(dm) && /^\d+\.\d+$/.test(ts) ? `${home}archives/${dm}/p${ts.replace(".", "")}${thread && thread !== ts && /^\d+\.\d+$/.test(thread) ? `?thread_ts=${thread}&cid=${dm}` : ""}` : null;
+
 /** `scopes`: what the token may do, from the answer's x-oauth-scopes header (null when Slack didn't say). */
 export type SlackAuth = { team: string; team_id: string; user_id: string; bot_id?: string; scopes?: string[] | null };
 export type SlackPosted = { channel: string; ts: string };
 export type SlackBlock = Record<string, unknown>;
-export type PostArgs = { channel: string; text: string; /** False: `text` (the notification) is read as it is, without markup. */ mrkdwn?: false; thread_ts?: string; blocks?: SlackBlock[]; unfurl_links?: boolean; unfurl_media?: boolean };
+export type PostArgs = { /** The same key is posted once. For a relay: Slack knows no such thing and never gets it. */ key?: string; channel: string; text: string; /** False: `text` (the notification) is read as it is, without markup. */ mrkdwn?: false; thread_ts?: string; blocks?: SlackBlock[]; unfurl_links?: boolean; unfurl_media?: boolean };
 
 export type SlackApi = {
   /** The bot token's workspace and bot user. */
@@ -142,7 +148,7 @@ export function slackApi({ token, base = SLACK_API, fetch = globalThis.fetch, ti
       if (!r.url || !/^wss?:\/\//.test(r.url)) throw new SlackError(200, "no_socket_url");
       return r.url;
     },
-    postMessage: async (args, signal) => { const r = await call<{ channel: string; ts: string }>("chat.postMessage", { unfurl_links: false, unfurl_media: false, ...args }, signal); return { channel: r.channel, ts: r.ts }; },
+    postMessage: async ({ key: _key, ...args }, signal) => { const r = await call<{ channel: string; ts: string }>("chat.postMessage", { unfurl_links: false, unfurl_media: false, ...args }, signal); return { channel: r.channel, ts: r.ts }; },
     update: async (args, signal) => { const r = await call<{ channel: string; ts: string }>("chat.update", args, signal); return { channel: r.channel, ts: r.ts }; },
   };
 }

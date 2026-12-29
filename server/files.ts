@@ -3,7 +3,7 @@ import { copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat } from
 import { join } from "node:path";
 import { readJson, writeFileAtomic } from "./files-atomic.ts";
 import { sleep } from "./backoff.ts";
-import { redactAll } from "./slack-api.ts";
+import { redactAll, SlackError, worthRetry } from "./slack-api.ts";
 import type { ChatDelivery, FileSource, Refusal } from "../shared/contract.ts";
 
 /**
@@ -19,6 +19,9 @@ const DRAWN_MAX = 6 * 1024 * 1024;
 /** What a picture is, by its first bytes: only kinds every app draws, and nothing that can hold a script. */
 const kindOf = (b: Buffer): string | null => b.subarray(0, 4).toString("hex") === "89504e47" ? "image/png" : b.subarray(0, 3).toString("hex") === "ffd8ff" ? "image/jpeg" : /^GIF8/.test(b.subarray(0, 4).toString("latin1")) ? "image/gif" : b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP" ? "image/webp" : null;
 
+/** A file's own id, from its address: `https://files.slack.com/files-pri/T0ACME-F0PLAN/plan.png`. */
+export const fileIdIn = (url: string): string | null => /^https:\/\/files\.slack\.com\/files-pri\/[TE][A-Z0-9]+-(F[A-Z0-9]+)\//.exec(url)?.[1] ?? null;
+
 class Refused extends Error { readonly code: string; readonly retry: boolean; constructor(code: string, words: string, retry = false) { super(words); this.code = code; this.retry = retry; } }
 
 export class Files {
@@ -29,7 +32,10 @@ export class Files {
   private known: Record<string, Known> | null = null;
   private lock: Promise<unknown> = Promise.resolve();
   private readonly loading = new Map<string, Promise<FileAnswer>>();
-  constructor(o: { directory: string; token: () => Promise<string | null>; base: string }) {
+  private readonly relay: () => Promise<((file: string) => Promise<Uint8Array>) | null>;
+  /** `relay`: how a file comes while the app is behind one. The key is there, not here. */
+  constructor(o: { directory: string; token: () => Promise<string | null>; base: string; relay?: () => Promise<((file: string) => Promise<Uint8Array>) | null> }) {
+    this.relay = o.relay ?? (async () => null);
     this.directory = join(o.directory, "files"); this.index = join(o.directory, "files.json"); this.token = o.token; this.base = o.base;
   }
 
@@ -104,6 +110,8 @@ export class Files {
   private async download(f: Known, max: number, to: string): Promise<number> {
     const tooLarge = () => new Refused("too_large", `The file is larger than ${Math.round(max / 1024 / 1024)} MB.`);
     if (f.bytes > max) throw tooLarge();
+    const relay = await this.relay();
+    if (relay) return this.byRelay(relay, f.url, max, to);
     const token = await this.token();
     if (!token) throw new Refused("off", "Slack isn't connected.");
     const own = new URL(this.base), local = ["127.0.0.1", "localhost", "[::1]"].includes(own.hostname);
@@ -129,6 +137,20 @@ export class Files {
       for await (const piece of res.body as unknown as AsyncIterable<Uint8Array>) { total += piece.length; if (total > max) throw tooLarge(); await file.writeFile(piece); }
       return total;
     } finally { await file.close(); }
+  }
+
+  private async byRelay(ask: (file: string) => Promise<Uint8Array>, url: string, max: number, to: string): Promise<number> {
+    const id = fileIdIn(url);
+    if (!id) throw new Refused("not_slack", "It isn't a file in Slack.");
+    let bytes: Uint8Array;
+    try { bytes = await ask(id); } catch (error) {
+      if (error instanceof SlackError && error.code === "file_too_big") throw new Refused("too_large", "The file is too large for your team's relay.");
+      if (error instanceof SlackError && error.code === "file_not_found") throw new Refused("no_access", "Your team's relay doesn't have that file any more.");
+      throw new Refused("relay", "Your team's relay didn't send the file.", worthRetry(error));
+    }
+    if (bytes.length > max) throw new Refused("too_large", `The file is larger than ${Math.round(max / 1024 / 1024)} MB.`);
+    const file = await open(to, "wx", 0o600);
+    try { await file.writeFile(bytes); return bytes.length; } finally { await file.close(); }
   }
 
   private async sweep(): Promise<void> {

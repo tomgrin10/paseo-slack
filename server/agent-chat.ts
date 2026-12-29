@@ -521,6 +521,8 @@ export class AgentChat {
       const f = await this.first(d.clip.sources, d.clip.name, d.clip.type), said = "why" in f ? null : await this.o.hear(f.path).catch(error => { this.log("a voice clip", error); return null; });
       out.push(parts.clip(d.clip, "why" in f ? f : said ? { said } : { path: f.path, ...said === "" ? { silent: true } : {} }));
     }
+    const doubt = d.pictures.some(p => p.unchecked), heard = !!d.clip?.unchecked;
+    if (doubt || heard) out.push(parts.unchecked(doubt, heard));
     if (d.undelivered.length) out.push(parts.missing(d.undelivered));
     if (d.late) out.push(parts.late(d.at));
     return out;

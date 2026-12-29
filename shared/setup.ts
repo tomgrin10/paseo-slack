@@ -12,6 +12,17 @@ export const moveView = z.object({
   plugin: z.string().nullable(), name: z.string().nullable(), team: z.string().nullable(), until: z.number().nullable(), why: z.string().nullable(),
 });
 export type MoveView = z.infer<typeof moveView>;
+/** This computer in a team's app, behind a relay (docs/relay.md). `why`: the last message that was thrown away, and why. */
+export const relayView = z.object({
+  state: z.enum(["off", "connecting", "joining", "is-this-you", "waiting-for-ok", "connected", "removed", "refused"]), host: z.string(), owner: z.boolean(),
+  code: z.string().nullable(), account: z.string().nullable(), accountUrl: z.string().nullable(), thrownAway: z.number(), why: z.string().nullable(), lastError: z.string().nullable(),
+  /** The owner's computer only. Null: not the owner's, or the relay didn't say. */
+  team: z.object({
+    people: z.array(z.object({ device: z.string(), name: z.string(), user: z.string(), owner: z.boolean(), connected: z.boolean() })),
+    asking: z.array(z.object({ device: z.string(), name: z.string(), user: z.string() })),
+  }).nullable(),
+});
+export type RelayView = z.infer<typeof relayView>;
 export const setupView = z.object({
   connected: z.boolean(), state: z.enum(["off", "held", "connected", "backoff", "unauthorized"]), reason: z.string().nullable(), lastError: z.string().nullable(), others: z.boolean(),
   team: z.string().nullable(), app: z.string().nullable(), dmUrl: z.string().nullable(), pages: z.object({ app: z.string(), appLevelTokens: z.string(), oauth: z.string(), install: z.string() }),
@@ -28,6 +39,8 @@ export const setupView = z.object({
   waiting: z.object({ count: z.number(), oldest: z.number().nullable(), /** Set aside: whoever gets the messages is there and refuses them. */ refused: z.number(),
     /** Who the oldest waits for, and who refused the first, when that is whoever is in its thread and not the chosen one. */ who: z.string().nullable(), refuser: z.string().nullable() }),
   move: moveView,
+  /** Null: the app is one's own. */
+  relay: relayView.nullable(),
 });
 export type SetupView = z.infer<typeof setupView>;
 export const setupRpc = defineRpc({ name: "slack.setup", input: z.object({ fresh: z.boolean().optional() }), output: setupView });
@@ -45,6 +58,11 @@ export const actInput = z.discriminatedUnion("do", [
   /** Let go of the messages that whoever gets them refuses. */
   z.object({ do: z.literal("let-go") }),
   z.object({ do: z.literal("disconnect") }),
+  // A team's app. `join`: the line somebody sent. The next three are only a person's: no agent tool has them.
+  z.object({ do: z.literal("join"), line: z.string().max(4000) }),
+  z.object({ do: z.literal("that-is-me"), yes: z.boolean() }),
+  z.object({ do: z.literal("approve"), device: z.string().max(100), user: z.string().max(40) }),
+  z.object({ do: z.literal("remove"), device: z.string().max(100) }),
 ]);
 export type ActInput = z.infer<typeof actInput>;
 export const actRpc = defineRpc({ name: "slack.act", input: actInput, output: setupView });

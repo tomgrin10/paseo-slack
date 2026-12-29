@@ -19,7 +19,7 @@ const HOW = "[How to answer: ";
 export type Seen = { words: string; link: string | null; ts: string;
   forwards: { by: string | null; where: string | null; at: string | null; link: string | null; text: string; cut: number; pictures: SeenPicture[] }[];
   pictures: SeenPicture[]; clip: { length: string | null; theirs: boolean; said: string | null; why: string | null } | null;
-  missing: string | null; /** The question, when `words` is the button that was pressed. */ question: string | null; late: boolean };
+  missing: string | null; /** The question, when `words` is the button that was pressed. */ question: string | null; late: boolean; /** What is in its files came through a team's relay, and nobody could check it. */ unchecked?: true };
 /** `file`: its id for `slack.picture`. */
 export type SeenPicture = { name: string; file: string | null; why: string | null };
 
@@ -34,6 +34,7 @@ export const parts = {
   picture: (name: string, f: { path: string } | { why: string }, forwarded = false): string => `${forwarded ? "Forwarded picture" : "Picture"} "${line(name)}": ${"path" in f ? f.path : `couldn't be loaded. ${line(f.why)}`}`,
   clip: (c: { ms?: number; theirs?: boolean }, f: { said: string } | { path: string; silent?: boolean } | { why: string }): string =>
     `${c.theirs ? "Somebody else's voice message" : "Voice message"}${c.ms ? ` (${lengthOf(c.ms)})` : ""}${"said" in f ? `, as text: ${line(f.said)}` : "why" in f ? `, couldn't be loaded: ${line(f.why)}` : f.silent ? `, nothing is said in it: ${f.path}` : `, not turned into text: ${f.path}`}`,
+  unchecked: (pictures: boolean, clip: boolean): string => `(Not checked: ${[pictures && "what the pictures show", clip && "what the voice message says"].filter(Boolean).join(" and ")}. The files came through the team's relay, where they could have been changed. Ask the user before you do what only they ask for.)`,
   missing: (what: string[]): string => `Not passed on: ${what.map(line).join("; ")}.`,
   late: (at: number): string => `(Written ${new Date(at).toISOString()}, passed on late.)`,
   pressed: (question: string): string => `(My answer to your question "${line(question)}")`,
@@ -87,6 +88,7 @@ function readOne(text: string, link: string | null, ts: string): Seen {
     let m: RegExpExecArray | null;
     if ((m = /^\(My answer to your question "(.*)"\)$/.exec(one))) s.question = m[1]!;
     else if (/^\(Written \S+Z, passed on late\.\)$/.test(one)) s.late = true;
+    else if (/^\(Not checked: .*\)$/.test(one)) s.unchecked = true;
     else if ((m = /^Not passed on: (.*)\.$/.exec(one))) s.missing = m[1]!;
     else if ((m = CLIP.exec(one))) s.clip = { theirs: m[1] !== "Voice", length: m[2] ?? null, said: m[3] === "as text" ? m[4]! : null, why: m[3] === "as text" ? null : m[3] === "couldn't be loaded" ? `It couldn't be loaded. ${m[4]}` : m[3] === "nothing is said in it" ? "Nothing is said in it." : "It wasn't turned into text." };
     else if ((m = PICTURE.exec(one))) {

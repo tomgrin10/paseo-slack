@@ -30,24 +30,38 @@ function notYet(v: SetupView): string {
   if (m.state === "unasked") return `Slack isn't set up here. ${m.name} may have a Slack app, but it didn't answer. Look again in a moment.`;
   return `Slack isn't set up here. To set it up:\n${own}`;
 }
+/** This computer in a team's app. */
+function inTeam(r: NonNullable<SetupView["relay"]>): string {
+  const own = `Only the user can do that, in ${WHERE}.`;
+  switch (r.state) {
+    case "connected": return `Connected to the team's Slack app through the relay at ${r.host}.`;
+    case "joining": return r.code ? `${WHERE} shows a one-time code. The user sends it to the app in Slack. ${own}` : `The one-time code ran out. Open a new one with do: code; it shows in ${WHERE}.`;
+    case "is-this-you": return `The code came. ${WHERE} now asks the user whether the Slack account is theirs. ${own}`;
+    case "waiting-for-ok": return "Whoever runs the relay has to let this computer in. They see it in their own Paseo, in Settings, Slack.";
+    case "removed": case "refused": return `The team's relay doesn't let this computer in. do: code starts over with a new code, or disconnect.`;
+    default: return `Not connected to the team's relay at ${r.host}, trying again. ${r.lastError ?? ""}`.trim();
+  }
+}
 /** Settings in a few lines of text. Never a key. */
 export function describe(v: SetupView): string {
   const at = (n: number) => new Date(n).toISOString();
   const m = v.move;
   const lines = [
-    !v.connected ? notYet(v)
+    v.relay ? inTeam(v.relay) : !v.connected ? notYet(v)
       : v.state === "connected" ? `Connected to ${v.team} as app ${v.app}.`
         : v.state === "unauthorized" ? `Slack refused a key. ${v.boxes.why ? `${v.boxes.why.problem} ${v.boxes.why.fix}` : ""}`.trim()
           : v.state === "held" ? "Not connected: another plugin has this app at the moment." : `Not connected yet, trying again. ${v.lastError ?? v.reason ?? ""}`.trim(),
+    v.relay?.thrownAway ? `${v.relay.thrownAway} from the relay thrown away, because it didn't pass the check that it came from Slack and from the user (${v.relay.why}). Tell the user if this goes on.` : null,
+    v.relay?.team ? [`In the team: ${v.relay.team.people.map(p => `${p.name} (${p.user}, ${p.device})${p.connected ? "" : ", not connected"}`).join("; ")}.`, v.relay.team.asking.length ? `Asking to join: ${v.relay.team.asking.map(p => `${p.name} (${p.user})`).join("; ")}. Only the user can let them in, in ${WHERE}.` : ""].filter(Boolean).join("\n") : null,
     v.others ? "Another program also reads this app with the same keys, so some messages may go there. Only one may." : null,
-    v.connected && (v.person ? `It answers one person: ${v.person.user}. Only the user can change that, in ${WHERE}.` : "Nobody is connected yet: a person sends the one-time code to the app in Slack."),
+    v.connected && !(v.relay && !v.person) && (v.person ? `It answers one person: ${v.person.user}. Only the user can change that, in ${WHERE}.` : "Nobody is connected yet: a person sends the one-time code to the app in Slack."),
     v.code?.state === "open" ? `A one-time code is open until ${at(v.code.expiresAt)}. Only the user sees it, in ${WHERE}: whoever sends it to the app is the one it answers.` : v.code ? `The one-time code ran out. ${v.person ? `The user can get a new one in ${WHERE}.` : `Open a new one with do: code; it shows in ${WHERE}.`}` : null,
     v.connected && (v.chat ? `Messages go to ${v.chat.agent ? `the agent "${v.chat.label}" (${v.chat.agent})` : v.chat.label}${v.chat.there ? "" : v.chat.agent ? ", which isn't there any more" : ", which isn't running"}.` : "Nobody is chosen to get the messages."),
     v.menu ? `The message menu goes to ${v.menu.label}${v.menu.there ? "" : ", which isn't running"}.` : null,
     v.menuNeeds ? `The message menu needs one more permission (${MENU_SCOPE}). The person adds it in Slack (steps in Settings, Slack), and a workspace admin may have to approve it. Everything else keeps working meanwhile.` : null,
     v.waiting.count ? `${v.waiting.count} waiting to be passed on${v.waiting.who ? ` (the oldest to ${v.waiting.who}, whose thread it is in)` : ""}, the oldest from ${at(v.waiting.oldest!)}.` : null,
     v.waiting.refused ? `${v.waiting.refused} ${v.waiting.refuser ?? v.chat?.label ?? "nobody"} refuses. They are kept and tried again now and then. do: chat with another choice passes them on, do: let-go drops them.` : null,
-    v.person ? `A picture for the app: the person makes and saves one in ${WHERE}, Give it a picture, and adds it on the app's page, ${v.pages.appLevelTokens}, under Display Information.` : null,
+    v.person && !v.relay ? `A picture for the app: the person makes and saves one in ${WHERE}, Give it a picture, and adds it on the app's page, ${v.pages.appLevelTokens}, under Display Information.` : null,
     v.connected && `Can be chosen: ${[...v.offers.map(o => `${o.plugin} (${[o.chat && "chat", o.menu && "menu"].filter(Boolean).join(", ")})`), "any agent (chat)"].join("; ")}.`,
     m.state === "none" ? null : m.state === "moved" ? `This app came from ${m.name} and can go back there with do: move-back.${m.why ? ` ${m.why}` : ""}`
       : m.state === "moving" ? `Moving here from ${m.name}.` : m.state === "returning" ? `Going back to ${m.name}.` : m.state === "failed" ? `The move from ${m.name} didn't work. ${m.why ?? ""}`.trim() : null,
@@ -55,8 +69,9 @@ export function describe(v: SetupView): string {
   return lines.filter(Boolean).join("\n");
 }
 /** What an agent gets as data: the page without the long manifest, links to make an app, and the code itself. */
-const data = ({ manifest: _m, createLink: _c, code, ...v }: SetupView) => ({ ...v, code: code && { state: code.state, expiresAt: code.expiresAt } });
+const data = ({ manifest: _m, createLink: _c, code, relay, ...v }: SetupView) => ({ ...v, relay: relay && { ...relay, code: relay.code && "shown in Settings" }, code: code && { state: code.state, expiresAt: code.expiresAt } });
 
+const LEAVES = "This takes this computer out of the team's Slack app and forgets who it answers. Messages that still wait to be passed on are dropped. To come back, the user needs the line for the team, a new code and another OK.";
 /** What can't simply be pressed again: told first, done with `confirm`. */
 const ASKS = {
   disconnect: "This deletes the app's two keys here and forgets who it answers. Messages that still wait to be passed on are dropped. To connect again, the person pastes the keys and sends a new code.",
@@ -70,14 +85,16 @@ export function slackTools(service: SlackService) {
     name: "slack_setup", title: "Set up Slack",
     description: "Set up Slack for this Paseo, see how it is doing, or change it. Without `do` it only looks, and says what comes next.",
     input: z.object({
-      do: z.enum(["look", "keys", "code", "chat", "menu", "name", "check", "move", "move-back", "let-go", "disconnect"]).default("look")
-        .describe("keys: connect the app. code: a new one-time code while nobody is connected; the user sees it in Settings, you don't. chat, menu: who gets the messages, or the message menu; chat asks first when somebody is chosen already. check: ask Slack again. move, move-back, let-go and disconnect first say what will happen"),
+      do: z.enum(["look", "keys", "code", "chat", "menu", "name", "check", "move", "move-back", "let-go", "disconnect", "join", "remove"]).default("look")
+        .describe("keys: connect the app. code: a new one-time code while nobody is connected; the user sees it in Settings, you don't. chat, menu: who gets the messages, or the message menu; chat asks first when somebody is chosen already. check: ask Slack again. join: a team's app, with the line somebody sent the user. remove: a computer from the user's own team app. move, move-back, let-go, disconnect and remove first say what will happen"),
       plugin: z.string().nullable().optional().describe("For chat and menu: a plugin id, as look lists them, or null for nobody"),
       agent: z.string().max(200).optional().describe("For chat, instead of plugin: the id of the agent that gets the messages, or \"me\" for yourself"),
       name: z.string().max(80).optional().describe("For name"),
       appKeyFile: z.string().optional().describe("For keys: the path of the attached secret with the app-level token (xapp-). Never read the file."),
       botKeyFile: z.string().optional().describe("For keys: the path of the attached secret with the bot token (xoxb-). Never read the file."),
-      confirm: z.boolean().optional().describe("The user agreed. For move, move-back, let-go and disconnect, and for chat when somebody else gets the messages now"),
+      lineFile: z.string().optional().describe("For join: the path of the attached secret with the line for the team (paseo-slack-team:). Never read the file."),
+      device: z.string().max(100).optional().describe("For remove: the computer's id, as look lists it"),
+      confirm: z.boolean().optional().describe("The user agreed. For move, move-back, let-go, disconnect and remove, and for chat when somebody else gets the messages now"),
     }),
     async execute(i, { agent }) {
       const done = async (first: string | null = null, did = true) => { const v = await service.setup(true); return { text: [first, describe(v)].filter(Boolean).join("\n"), structuredContent: { ...did ? { done: true } : {}, ...data(v) } }; };
@@ -106,8 +123,18 @@ export function slackTools(service: SlackService) {
             const a = await service.connectFiles(i.appKeyFile, i.botKeyFile);
             return a.ok ? done() : no(`${a.problem ?? "Slack refused it."} ${a.fix ?? ""}`.trim());
           }
+          case "join":
+            if (!i.lineFile) return no("Ask the user to attach the line for the team as a secret, or to paste it in Settings, Slack.");
+            await service.joinFile(i.lineFile); return done();
+          case "remove": {
+            if (!i.device) return no("Say which computer, by its id.");
+            const p = (await service.setup()).relay?.team?.people.find(p => p.device === i.device);
+            if (!p) return no("No such computer in the team.");
+            if (!i.confirm) return ask(`This removes ${p.name} (${p.user}) from the team's Slack app. What they write there reaches nobody then. To come back they need a new code and the user's OK.`);
+            await service.act({ do: "remove", device: i.device }); return done();
+          }
           case "move": case "move-back": case "let-go": case "disconnect":
-            if (!i.confirm) return ask(ASKS[i.do]);
+            if (!i.confirm) return ask(i.do === "disconnect" && (await service.setup()).relay ? LEAVES : ASKS[i.do]);
             await service.act({ do: i.do }); return done();
           default: await service.act({ do: i.do }); return done();
         }

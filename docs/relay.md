@@ -1,7 +1,8 @@
 # The relay: one Slack app for a team (draft)
 
 A small program holds the one Slack app. Every teammate's Paseo calls out to it; nobody opens a port. This text is the
-protocol between the two. Nothing of it is switched on yet.
+protocol between the two. The plugin's side is there (`server/relay`, `tests/relay-service.test.ts`), but the Settings page
+doesn't show it yet.
 
 ## Who has what
 
@@ -43,8 +44,8 @@ copy are the ones it sent. The relay can post as the app, so it could put a harm
 
 ## From a Paseo to Slack
 
-A joined computer can ask for five things: its messages, a file of one of its messages, post, change what it posted, "I have
-it". It never names a channel or a person: the relay takes both from its list. Each post has a key, so asking twice posts once.
+A joined computer can ask for six things: its messages, a file of one of its messages, post, change what it posted, "I have
+it", and "I leave". It never names a channel or a person: the relay takes both from its list. Each post has a key, so asking twice posts once.
 
 ## The connection
 
@@ -71,6 +72,19 @@ connected. A file comes in parts of 256 KB, at most sixteen before the computer 
 The owner's computer joins the same way, so Slack's signed message says who the owner is too. The relay knows that computer by
 its id from the start: it needs nobody's OK, and it alone brings the key the app posts with. That key comes over this
 connection because the Slack app is made after the relay, whose address it needs.
+
+## In the plugin
+
+An app is either one's own (two keys, Socket Mode) or a team's (`relay.json`). `RelayLink` then stands in for the socket and,
+through `server/relay/api.ts`, for Slack's Web API. Everything behind it, the inbox, threads, agents and other plugins, is the
+same. What differs:
+
+- nothing is read back from the history, and the message menu isn't there yet
+- a relay's app has nothing to do with `LineOwner`: that is about two plugins on one Socket Mode app
+- pictures and voice clips are marked `unchecked`, and an agent is told so in the message
+- text on its way out loses the signing secret and any line for a team, as it loses the keys of an own app
+- an agent can join (the line comes from an attached secret), open a new code while nobody is connected, remove a computer
+  and leave. **Only a person** sees the code, says "that's me" and lets somebody in
 
 ## On Cloudflare
 
@@ -103,4 +117,4 @@ Slack's "Delayed Events" (every hour, for a day) brings what the relay missed, s
 ## Not in this draft
 
 The message menu and its pop-ups, putting it on Cloudflare from the settings, moving to another address, two computers for
-one person, the settings pages. Not tried yet: a real Cloudflare account, and Slack's real servers reaching it.
+one person, the settings pages, and a warning when the chosen agent runs commands without asking. Not tried yet: a real Cloudflare account, and Slack's real servers reaching it.

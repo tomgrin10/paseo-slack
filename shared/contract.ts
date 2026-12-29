@@ -15,8 +15,8 @@ export const V = z.literal(1);
 export type Forward = { by: string | null; where: string | null; at: number | null; /** Its address in Slack. */ url?: string; text: string; cut?: number };
 /** `at`: a file's address in Slack inside this plugin, a file id (`slack.file`) once delivered. */
 export type FileSource = { at: string; smaller?: true };
-export type Picture = { name: string; words: string; bytes: number; type: string; sources: FileSource[]; forward?: number };
-export type Clip = { name: string; bytes: number; type: string; /** How long it is. */ ms?: number; sources: FileSource[]; theirs?: true };
+export type Picture = { name: string; words: string; bytes: number; type: string; sources: FileSource[]; forward?: number; /** It came through a team's relay, and Slack signs only a file's name: somebody could have changed what is in it. */ unchecked?: true };
+export type Clip = { name: string; bytes: number; type: string; /** How long it is. */ ms?: number; sources: FileSource[]; theirs?: true; /** As for a picture: its words too aren't surely theirs. */ unchecked?: true };
 
 /** Who wrote it: `id` is stable for one Slack person in one workspace. */
 export type PersonRef = { id: string; user: string; team: string };

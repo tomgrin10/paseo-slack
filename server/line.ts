@@ -22,6 +22,7 @@ type LineFile = {
   name: string | null; people: Record<string, Person>; dropped: number;
   code: { hash: string; expiresAt: number; tries: Record<string, number>; last: string | null } | null;
   used: { hash: string; at: number } | null;
+  /** The app is a team's, behind a relay (server/relay): there are no keys of it here, and a person is one who said so there. */ relay?: true; /** The workspace's address, for links to its messages. */ home?: string | null;
 };
 const EMPTY: LineFile = { version: 1, app: null, team: null, bot: null, scopes: [], name: null, people: {}, dropped: 0, code: null, used: null };
 export const CODE_TTL_MS = 10 * 60_000, CODE_TRIES = 5;
@@ -36,7 +37,9 @@ const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(
 
 export type LineOptions = { directory: string; secrets: string; base?: string; now?: () => number;
   /** Before a pair of keys is kept: whether this app may connect here. Words when it may not. */
-  allowed: (app: string) => Promise<{ problem: string; fix: string } | null> };
+  allowed: (app: string) => Promise<{ problem: string; fix: string } | null>;
+  /** What stands in for Slack's Web API while the app is behind a relay. */
+  relayed?: () => SlackApi };
 
 /** The Web API's address. Only a test's own machine can stand in for Slack. */
 export function apiBase(env = process.env.PASEO_SLACK_API): string {
@@ -65,10 +68,11 @@ export class Line {
   }
   appToken(): Promise<string | null> { return this.kept(APP_TOKEN_FILE, APP_TOKEN_SHAPE); }
   botToken(): Promise<string | null> { return this.kept(BOT_TOKEN_FILE, BOT_TOKEN_SHAPE); }
-  async connected(): Promise<boolean> { return !!(await this.read()).team && !!await this.appToken() && !!await this.botToken(); }
+  async connected(): Promise<boolean> { const l = await this.read(); return l.relay ? !!Object.keys(l.people).length : !!l.team && !!await this.appToken() && !!await this.botToken(); }
 
   /** `fn` with the bot token's API, or null when not connected. Errors come back with both keys cut out. */
   async withApi<T>(fn: (api: SlackApi) => Promise<T>): Promise<T | null> {
+    if ((await this.read()).relay) return this.o.relayed ? fn(this.o.relayed()) : null;
     const bot = await this.botToken();
     if (!bot) return null;
     try { const done = await fn(this.api(bot)); return done; } catch (error) {
@@ -82,12 +86,25 @@ export class Line {
 
   async known(): Promise<Known | null> {
     const l = await this.read();
-    return l.app && l.team && l.bot ? { app: l.app, team: l.team.id, bot: l.bot, people: new Map(Object.values(l.people).map(p => [p.user, p.id])),
+    return l.app && l.team && (l.bot || l.relay) ? { app: l.app, team: l.team.id, bot: l.bot ?? "", people: new Map(Object.values(l.people).map(p => [p.user, p.id])),
       isCode: t => [l.code?.hash, l.used?.hash].some(h => !!h && same(sha(t), h)) } : null;
   }
   async people(): Promise<Person[]> { return Object.values((await this.read()).people); }
   async person(id?: string): Promise<Person | null> { const all = await this.people(); return id === undefined ? all[0] ?? null : all.find(p => p.id === id) ?? null; }
-  async info(): Promise<Pick<LineFile, "app" | "team" | "bot" | "scopes" | "name" | "dropped">> { const { app, team, bot, scopes, name, dropped } = await this.read(); return { app, team, bot, scopes, name, dropped }; }
+  async info(): Promise<Pick<LineFile, "app" | "team" | "bot" | "scopes" | "name" | "dropped"> & { relay: boolean; home: string | null }> { const { app, team, bot, scopes, name, dropped, relay, home } = await this.read(); return { app, team, bot, scopes, name, dropped, relay: !!relay, home: home ?? null }; }
+  /**
+   * The app of a team, as its line names it, and whose this computer is there: null while nobody said so. The same app's
+   * choices stay. Returns who isn't here any more.
+   */
+  async useTeam(t: { app: string; team: string; name: string; home: string | null; user: string | null }, chat: Target | null): Promise<string[]> {
+    return this.locked(async l => {
+      const known = l.relay && l.app === t.app && l.team?.id === t.team, before = known ? l.people : {}, id = t.user && personId(t.team, t.user);
+      if (known && (!id || Object.hasOwn(before, id))) return [];
+      const people: Record<string, Person> = id ? { [id]: { id, user: t.user!, team: t.team, name: null, owner: false, pairedAt: this.now(), chat, menu: null } } : {};
+      await this.save({ ...EMPTY, name: l.name, app: t.app, team: { id: t.team, name: t.name }, home: t.home, relay: true, people });
+      return Object.keys(before);
+    });
+  }
   boxes(): { app: boolean; appId: string | null; bot: boolean; refused: string | null } { return { app: !!this.pasted.app, appId: this.pasted.app?.appId ?? null, bot: !!this.pasted.bot, refused: this.refused }; }
   async code(): Promise<{ state: "open" | "expired"; code: string | null; expiresAt: number; left: number | null } | null> {
     const { code } = await this.read();
@@ -225,11 +242,12 @@ export class Line {
     });
   }
 
-  private async secret(path: string, shape: RegExp, name: string): Promise<string> {
+  /** A secret an agent named by its file: read once, and only from Paseo's secrets folder. */
+  async secret(path: string, shape: RegExp, name: string): Promise<string> {
     const root = await realpath(this.o.secrets).catch(() => resolve(this.o.secrets)), full = await realpath(resolve(path)).catch(() => null);
     if (!full || !full.startsWith(root + sep)) throw new Error(`${name} has to be a file in Paseo's secrets folder. Ask the user to attach it as a secret.`);
-    const info = await lstat(full), token = info.isFile() && info.size <= 512 ? (await readFile(full, "utf8")).trim() : "";
-    if (!shape.test(token)) throw new Error(name === SLACK_APP_TOKEN ? "That file isn't an app-level token (xapp-...)." : "That file isn't a bot token (xoxb-...).");
+    const info = await lstat(full), token = info.isFile() && info.size <= 4096 ? (await readFile(full, "utf8")).trim() : "";
+    if (!shape.test(token)) throw new Error(name !== SLACK_APP_TOKEN && name !== SLACK_BOT_TOKEN ? "That file isn't a line for a team (paseo-slack-team:...)." : name === SLACK_APP_TOKEN ? "That file isn't an app-level token (xapp-...)." : "That file isn't a bot token (xoxb-...).");
     return token;
   }
   private locked<T>(fn: (l: LineFile) => Promise<T>): Promise<T> {

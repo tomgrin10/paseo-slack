@@ -20,6 +20,10 @@ ones behind it go on. So don't answer with an error while you only start up or a
 was read back after a gap. `source` is `slack`, and `link` the address of that very message in Slack (null when Slack
 didn't say it): keep it with the message, so a person can open what was written.
 
+`unchecked: true` on a picture or a voice clip: the app is a team's, behind a relay, and Slack signs only a file's name. So
+somebody who took over the relay could have changed what is in it, also the words of the clip. Tell whoever acts on it.
+Everything else is the same with and without a relay, except that `slack.view` refuses there.
+
 A plugin that takes the menu can also be asked to call `slack.take` again (`MENU_TAKERS` in `shared/contract.ts`): it may
 have started before this plugin was installed.
 
