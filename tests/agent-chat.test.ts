@@ -41,7 +41,10 @@ async function chosen(t: TestContext, over: Partial<ServiceOptions> = {}) {
   const quiet = async () => { await until("nothing left", async () => !JSON.parse(await readFile(join(home, "plugin-data/slack/agent-chat.json"), "utf8")).batches.some((b: any) => b.answer)); };
   const [send, ask] = agentTools(s) as any[], ctx = (id: string) => ({ agent: { id } });
   const kept = async (words: string) => (await readFile(join(home, "plugin-data/slack/agent-chat.json"), "utf8").catch(() => "")).includes(words);
-  return { slack, home, agents, rows: () => [...rows.values()], logs, kept, who, posts, sent, ends, quiet, send, ask, ctx, get s() { return s; }, restart: async () => { await s.stop(); s = make(); await s.start(); await until("connected again", async () => (await s.setup()).state === "connected"); } };
+  /** For a failure nobody can bring about: what lies where, collected for an agent or still in the inbox, and what was sent when. */
+  const lies = async (when: string) => ({ when, at: Date.now(), collected: JSON.parse(await readFile(join(home, "plugin-data/slack/agent-chat.json"), "utf8").catch(() => "null"))?.batches ?? null, inbox: JSON.parse(await readFile(join(home, "plugin-data/slack/inbox.json"), "utf8").catch(() => "null")) });
+  const saw = (...then: unknown[]) => JSON.stringify({ sent: agents.sent.map(s => ({ at: agents.times.get(s.id), ...s })), then, logs }, null, 1);
+  return { slack, home, agents, lies, saw, rows: () => [...rows.values()], logs, kept, who, posts, sent, ends, quiet, send, ask, ctx, get s() { return s; }, restart: async () => { await s.stop(); s = make(); await s.start(); await until("connected again", async () => (await s.setup()).state === "connected"); } };
 }
 
 test("what is written in one go is one prompt, its answer goes under the last of it, once", async t => {
@@ -233,7 +236,9 @@ test("an agent that is archived gets nothing: its messages wait, and go to the n
   c.agents.all.get(ONE)!.archived = true; const send = c.agents.send; c.agents.send = async (a, x, i) => { if (c.agents.all.get(a)!.archived) throw new Error("archived"); return send(a, x, i); };
   c.slack.say("after"); await until("both wait", async () => (await c.s.setup()).waiting.count === 2);
   assert.equal((await c.s.setup()).chat!.there, false); assert.equal(c.agents.sent.length, 0);
-  await c.s.act({ do: "chat", plugin: null, agent: TWO }); await until("passed on", () => c.agents.sent.flatMap(s => readPrompt(s.text)!.map(m => m.words)).join() === "collected before,after");
+  // Once, on a busy computer, the two came as two prompts. If it happens again, this says what lay where.
+  const before = await c.lies("both wait"); await c.s.act({ do: "chat", plugin: null, agent: TWO }); const chose = await c.lies("another one is chosen"); await until("passed on", () => c.agents.sent.flatMap(s => readPrompt(s.text)!.map(m => m.words)).join() === "collected before,after");
+  if (c.agents.sent.length !== 1) assert.fail(`Not one prompt: ${c.saw(before, chose, await c.lies("passed on"))}`);
   assert.deepEqual(c.agents.sent.map(s => s.agent), [TWO]);
   await assert.rejects(c.s.act({ do: "chat", plugin: null, agent: ONE }), /isn't there any more/);
 });
