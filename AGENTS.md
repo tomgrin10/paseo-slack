@@ -14,7 +14,8 @@ Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/desi
   person, and the agent didn't write there itself. Otherwise one of the fixed `LINES`, never silence and never a word of the
   agent's (`tests/agent-chat.test.ts`).
 - **The text an agent gets has one format** (`shared/message.ts`): written and read there, words first. A change to it
-  keeps reading what older versions wrote: chats hold those (`tests/message.test.ts`).
+  keeps reading what older versions wrote: chats hold those (`tests/message.test.ts`). Follow-up's
+  text for its Assistant is read too (`shared/follow-up-text.ts`, `docs/contract.md`): a change there goes into both.
 - `slack_send` and `slack_ask` only for the chosen agent, checked at every call. A change of who gets the messages asks an
   agent for `confirm` and is said in the chat.
 - A key never leaves its file: not in an answer, error, log or tool result.

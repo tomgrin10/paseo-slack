@@ -41,7 +41,7 @@ async function chosen(t: TestContext, over: Partial<ServiceOptions> = {}) {
   const quiet = async () => { await until("nothing left", async () => !JSON.parse(await readFile(join(home, "plugin-data/slack/agent-chat.json"), "utf8")).batches.some((b: any) => b.answer)); };
   const [send, ask] = agentTools(s) as any[], ctx = (id: string) => ({ agent: { id } });
   const kept = async (words: string) => (await readFile(join(home, "plugin-data/slack/agent-chat.json"), "utf8").catch(() => "")).includes(words);
-  return { slack, home, agents, rows: () => [...rows.values()], logs, kept, who, posts, sent, ends, quiet, send, ask, ctx, get s() { return s; }, restart: async () => { await s.stop(); s = make(); await s.start(); await until("connected again", async () => (await s.setup()).state === "connected"); } };
+  return { slack, home, agents, rows: () => [...rows.values()], logs, kept, who, posts, sent, ends, quiet, send, ask, ctx, get s() { return s; }, restart: async (between?: () => Promise<void>) => { await s.stop(); await between?.(); s = make(); await s.start(); await until("connected again", async () => (await s.setup()).state === "connected"); } };
 }
 
 test("what is written in one go is one prompt, its answer goes under the last of it, once", async t => {
@@ -379,11 +379,11 @@ test("work after the first words: the words after the last work are the answer",
 });
 
 test("the chat in Paseo says what was posted, with its link, or why nothing was", async t => {
-  const c = await chosen(t), link = (ts: string) => `https://acme-example.slack.invalid/archives/${FAKE_DM}/p${ts.replace(".", "")}`, at = () => c.slack.dm.at(-1)!.ts, row = (n: number) => until(`row ${n}`, () => c.rows().length >= n).then(() => c.rows()[n - 1]);
-  c.slack.say("one"); await c.sent(1); await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], "Hi!"));
-  assert.deepEqual(await row(1), { agent: ONE, state: "posted", did: "answered", words: null, link: link(at()) });
-  c.slack.say("two"); await c.sent(2); await c.ends(c.agents.turn(ONE, [c.agents.sent[1]!.id], "The real\nanswer", { more: true }));
-  assert.deepEqual(await row(2), { agent: ONE, state: "posted", did: "answered", words: "The real answer", link: link(at()) });
+  const c = await chosen(t), link = (ts: string, root?: string) => `https://acme-example.slack.invalid/archives/${FAKE_DM}/p${ts.replace(".", "")}${root ? `?thread_ts=${root}&cid=${FAKE_DM}` : ""}`, at = () => c.slack.dm.at(-1)!.ts, row = (n: number) => until(`row ${n}`, () => c.rows().length >= n).then(() => c.rows()[n - 1]);
+  const one = c.slack.say("one"); await c.sent(1); await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], "Hi!"));
+  assert.deepEqual(await row(1), { agent: ONE, state: "posted", did: "answered", words: null, link: link(at(), one) });
+  const two = c.slack.say("two"); await c.sent(2); await c.ends(c.agents.turn(ONE, [c.agents.sent[1]!.id], "The real\nanswer", { more: true }));
+  assert.deepEqual(await row(2), { agent: ONE, state: "posted", did: "answered", words: "The real answer", link: link(at(), two) });
   c.slack.say("three"); await c.sent(3); await c.ends(c.agents.turn(ONE, [c.agents.sent[2]!.id, null], "mixed"));
   const mixed = (await row(3))!; assert.equal(mixed.state, "not"); assert.match(mixed.words!, /^Something other than Slack/); assert.equal(c.posts().at(-1)!.text, LINES.mixed);
   c.slack.say("four"); await c.sent(4); c.slack.fail("chat.postMessage", { error: "msg_too_long" }, 1); await c.ends(c.agents.turn(ONE, [c.agents.sent[3]!.id], "refused"));
@@ -412,7 +412,10 @@ test("the rules stand in the session's instructions, or once more in each messag
   const c = await chosen(t), last = () => c.agents.sent.at(-1)!.text;
   c.slack.say("one"); await c.sent(1); assert.ok(last().includes(RULES));
   await c.s.agentChat.opened(ONE, true); c.slack.say("two"); await c.sent(2); assert.match(last(), /^two\n\n\[From Slack: \S+\]$/);
-  await c.restart(); c.slack.fail("chat.getPermalink", { error: "internal_error", status: 500 }, 1e6); const ts = c.slack.say("three"); await c.sent(3); assert.equal(last(), `three\n\n[From Slack, message ${ts}]`);
+  assert.equal(c.slack.calls.filter(x => x.method === "chat.getPermalink").length, 0, "Slack isn't asked for it");
+  // From a version that didn't keep the workspace's address, while Slack doesn't answer.
+  await c.restart(async () => { const p = join(c.home, "plugin-data", "slack", "line.json"), l = JSON.parse(await readFile(p, "utf8")); delete l.home; await writeFile(p, JSON.stringify(l)); c.slack.fail("auth.test", { error: "internal_error", status: 500 }, 1); });
+  const ts = c.slack.say("three"); await c.sent(3); assert.equal(last(), `three\n\n[From Slack, message ${ts}]`);
   await c.s.agentChat.opened(ONE, false); c.slack.say("four"); await c.sent(4); assert.ok(last().includes(RULES));
 });
 

@@ -9,5 +9,5 @@ export const CARD_KIND = "slack-message", POSTED_KIND = "slack-posted";
  */
 export const postedSchema = z.object({ state: z.enum(["posted", "not", "trying"]), did: z.enum(["answered", "wrote", "asked"]), words: z.string().nullable(), link: z.string().nullable() });
 export type PostedRow = z.infer<typeof postedSchema>;
-/** A picture of a message, small enough to draw. */
-export const pictureRpc = defineRpc({ name: "slack.picture", input: z.object({ file: z.string().regex(/^[0-9a-f]{32}$/) }), output: z.object({ uri: z.string().nullable(), why: z.string().nullable() }) });
+/** A picture of a message, small enough to draw: a file of this plugin's, or one that Paseo keeps with the prompt it came in. */
+export const pictureRpc = defineRpc({ name: "slack.picture", input: z.object({ file: z.string().regex(/^(?:[0-9a-f]{32}|upload_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/) }), output: z.object({ uri: z.string().nullable(), why: z.string().nullable() }) });

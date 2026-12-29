@@ -25,14 +25,14 @@ const SCRIPT = Object.fromEntries(Object.entries({
 }).map(([k, v]) => [k, v.includes(SYNC) ? v : [...v, SYNC, ASK]]));
 
 /** Dictation's engine, as far as a clip needs it: it always heard the same. */
-async function engine(home) {
+export async function engine(home) {
   await fs.mkdir(join(home, "dictation"), { recursive: true });
-  const server = createServer(s => { s.on("error", () => undefined); createInterface({ input: s }).on("line", l => { const m = JSON.parse(l); s.write(JSON.stringify({ id: m.id, ok: true, result: m.op === "hello" ? { version: 1 } : m.op === "start" ? { id: "r1" } : m.op === "get" ? { state: "done", text: "Call Dana back about the invoice, and tell her it went out this morning." } : {} }) + "\n"); }); });
+  const server = createServer(s => { s.on("error", () => undefined); createInterface({ input: s }).on("line", l => { const m = JSON.parse(l); s.write(JSON.stringify({ id: m.id, ok: true, result: m.op === "hello" ? { version: 1 } : m.op === "start" ? { id: m.recording ?? "r1", state: "recording" } : m.op === "get" ? { id: m.recording, state: "done", text: "Call Dana back about the invoice, and tell her it went out this morning." } : {} }) + "\n"); }); });
   await new Promise(r => server.listen(join(home, "dictation", "engine.sock"), r));
   return server;
 }
 /** An invented chart, drawn by the browser. */
-async function chart(page) {
+export async function chart(page) {
   await page.setContent(`<body style="margin:0;width:760px;height:420px;background:#fff;font:15px system-ui;color:#222"><div style="padding:24px 28px"><b style="font-size:19px">Orders this week</b><div style="display:flex;align-items:flex-end;gap:26px;height:290px;margin-top:26px">${[["Mon", 230], ["Tue", 70], ["Wed", 215], ["Thu", 250], ["Fri", 280]].map(([d, h]) => `<div style="text-align:center;width:110px"><div style="height:${h}px;background:${h < 100 ? "#d9534f" : "#4a7bd0"};border-radius:6px 6px 0 0"></div><div style="margin-top:8px">${d}</div></div>`).join("")}</div></div></body>`);
   return page.locator("body").screenshot({ type: "png" });
 }

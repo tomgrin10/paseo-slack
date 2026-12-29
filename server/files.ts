@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { copyFile, link, lstat, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeFileAtomic } from "./files-atomic.ts";
 import { sleep } from "./backoff.ts";
@@ -24,13 +24,14 @@ class Refused extends Error { readonly code: string; readonly retry: boolean; co
 export class Files {
   private readonly directory: string;
   private readonly index: string;
+  private readonly uploads: string;
   private readonly token: () => Promise<string | null>;
   private readonly base: string;
   private known: Record<string, Known> | null = null;
   private lock: Promise<unknown> = Promise.resolve();
   private readonly loading = new Map<string, Promise<FileAnswer>>();
-  constructor(o: { directory: string; token: () => Promise<string | null>; base: string }) {
-    this.directory = join(o.directory, "files"); this.index = join(o.directory, "files.json"); this.token = o.token; this.base = o.base;
+  constructor(o: { directory: string; /** Paseo's. */ home: string; token: () => Promise<string | null>; base: string }) {
+    this.directory = join(o.directory, "files"); this.index = join(o.directory, "files.json"); this.uploads = join(o.home, "uploads"); this.token = o.token; this.base = o.base;
   }
 
   /** The delivery with ids in place of Slack's addresses. */
@@ -77,9 +78,19 @@ export class Files {
 
   /** A picture to draw in the chat: Slack's smaller copy where there is one. Loaded again when it was deleted here meanwhile. */
   async picture(id: string): Promise<{ uri: string | null; why: string | null }> {
+    if (id.startsWith("upload_")) return this.uploaded(id);
     const known = await this.load(), f = await this.get(known[id]?.small ?? id, DRAWN_MAX);
     if (f.state !== "ready" || !f.path) return { uri: null, why: f.refused?.words ?? "It is still loading." };
     const bytes = await readFile(f.path), type = kindOf(bytes);
+    return type ? { uri: `data:${type};base64,${bytes.toString("base64")}`, why: null } : { uri: null, why: "This kind of picture can't be shown here." };
+  }
+  /** Paseo keeps each picture of a prompt in a folder of its own, named by its id. */
+  private async uploaded(id: string): Promise<{ uri: string | null; why: string | null }> {
+    const folder = join(this.uploads, id), names = await readdir(folder).catch(() => []), path = join(folder, names[0] ?? "");
+    const there = names.length === 1 ? await lstat(path).catch(() => null) : null;
+    if (!there?.isFile()) return { uri: null, why: "It isn't here any more." };
+    if (there.size > DRAWN_MAX) return { uri: null, why: "It is too large to show here." };
+    const bytes = await readFile(path), type = kindOf(bytes);
     return type ? { uri: `data:${type};base64,${bytes.toString("base64")}`, why: null } : { uri: null, why: "This kind of picture can't be shown here." };
   }
 

@@ -5,6 +5,7 @@ import { copyText, Icon, Modal, ScrollView, useToast } from "@getpaseo/plugin/cl
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { CARD_KIND, pictureRpc, POSTED_KIND, postedSchema, type PostedRow } from "../shared/chat.ts";
+import { readFollowUp } from "../shared/follow-up-text.ts";
 import { readPrompt, type Seen, type SeenPicture } from "../shared/message.ts";
 import { blocksOf, isRtl, type Span } from "../shared/mrkdwn.ts";
 import { SLACK_MARK } from "./slack-mark";
@@ -174,7 +175,7 @@ export function contributeChat(client: PluginClientContext): () => void {
   const removers = [
     client.addTimelineRenderer({ kind: CARD_KIND, version: 1, schema: cardSchema, Component: SlackMessage }),
     client.addTimelineRenderer({ kind: POSTED_KIND, version: 1, schema: postedSchema, Component: Posted }),
-    client.addTimelineTransformer({ id: "slack-messages", query: { itemType: "user_message" }, transform: ({ item }) => { const messages = readPrompt(item.text); return messages ? { items: [{ type: "plugin", kind: CARD_KIND, version: 1, data: { messages, text: item.text } }] } : undefined; } }),
+    client.addTimelineTransformer({ id: "slack-messages", query: { itemType: "user_message" }, transform: ({ item }) => { const messages = readPrompt(item.text) ?? readFollowUp(item.text, item.images?.map(i => i.id)); return messages ? { items: [{ type: "plugin", kind: CARD_KIND, version: 1, data: { messages, text: item.text } }] } : undefined; } }),
   ];
   return () => { for (const remove of removers) void remove(); };
 }

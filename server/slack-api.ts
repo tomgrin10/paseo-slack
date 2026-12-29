@@ -60,7 +60,7 @@ export function redactAll(text: string, secrets: readonly (string | null | undef
 }
 
 /** `scopes`: what the token may do, from the answer's x-oauth-scopes header (null when Slack didn't say). */
-export type SlackAuth = { team: string; team_id: string; user_id: string; bot_id?: string; scopes?: string[] | null };
+export type SlackAuth = { /** The workspace's address. */ url?: string; team: string; team_id: string; user_id: string; bot_id?: string; scopes?: string[] | null };
 export type SlackPosted = { channel: string; ts: string };
 export type SlackBlock = Record<string, unknown>;
 export type PostArgs = { channel: string; text: string; /** False: `text` (the notification) is read as it is, without markup. */ mrkdwn?: false; thread_ts?: string; blocks?: SlackBlock[]; unfurl_links?: boolean; unfurl_media?: boolean };
@@ -83,6 +83,11 @@ export type SlackApi = {
 };
 const PAGES = 50;
 /** A message as conversations.history writes it: an event's fields, without the channel and the event's id. */
+/** The workspace's own address, as auth.test says it. */
+export const homeOf = (url: unknown): string | null => typeof url === "string" && url.length <= 200 && /^https:\/\/[\w.-]+\/$/.test(url) ? url : null;
+/** A message's address as Slack writes it, built from the workspace's: nobody waits for Slack to say it. */
+export const addressOf = (home: string | null, dm: string, ts: string, thread: string | null): string | null =>
+  home && /^[A-Z0-9]+$/.test(dm) && /^\d+\.\d+$/.test(ts) ? `${home}archives/${dm}/p${ts.replace(".", "")}${thread && thread !== ts && /^\d+\.\d+$/.test(thread) ? `?thread_ts=${thread}&cid=${dm}` : ""}` : null;
 export type SlackMessage = { type?: string; subtype?: string; user?: string; bot_id?: string; app_id?: string; text?: string; ts: string; thread_ts?: string; reply_count?: number; latest_reply?: string; team?: string; [field: string]: unknown };
 
 export function slackApi({ token, base = SLACK_API, fetch = globalThis.fetch, timeoutMs = 15_000 }: {
