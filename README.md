@@ -36,6 +36,7 @@ Instead of an app each, a team can share one. Each message goes to the Paseo of 
 
 1. Press "Set it up". It puts a small program, the relay, on Cloudflare, where it runs for free. Then sign in there, or make an account, and keep it.
 2. Get a key from Slack and paste it. Paseo makes the app with it, keeps it only in memory, and ends it afterwards.
+   Settings then asks you to delete it at Slack, because the refresh key beside it goes on working.
 3. Press Allow in Slack.
 
 **Everybody else joins with a link.** The one who set it up copies it and sends it, also to a channel: there is no key in it. You paste
@@ -75,11 +76,13 @@ already, it can move here with one press, and back, once your Follow-up can hand
 
 - **It answers one person**: you. Messages from anybody else are ignored and not kept. With a team's app, your Paseo gets only what you write.
 - The app asks for `chat:write`, `im:history` and `files:read`: your own chat with it. It can't read your channels or your
-  other chats. `commands` is added only when a plugin puts something into Slack's message menu.
+  other chats. `commands` is added only when a plugin puts something into Slack's message menu;
+  a team's app always asks for it.
 - With an app of your own it connects out to Slack, and nothing goes to any other service. Nothing on your computer is opened to the
   internet, with a team's app neither.
-- **With a team's app** the messages, answers and files go through the relay, on the Cloudflare account of whoever runs the app. They can read
-  what you write to the app, and can write to your agents in your name. Join only if you would let them use your computer. Your Paseo
+- **With a team's app** the messages, answers and files go through the relay, on the Cloudflare account of whoever runs the app. They
+  can read what you write to the app, the answers, the files, and any message you use the app's menu on, and can write to your agents
+  in your name. Join only if you would let them use your computer. Your Paseo
   checks itself that a message is really from Slack ([docs/relay.md](docs/relay.md)).
 - The two tokens are files that only your user can read, in Paseo's folder (`plugin-data/slack`). They are never shown
   again, logged or given to an agent. Messages that wait, and files for a day, are kept there too.
@@ -87,7 +90,8 @@ already, it can move here with one press, and back, once your Follow-up can hand
   that link, so the page's server never gets them. Slack has the link and the agent's name. Nobody can open anything with it
   whose Paseo isn't connected to your computer.
 - What you write goes to the agent you chose, and so to the provider it runs on, like anything you type in Paseo.
-- **Disconnect** in Settings deletes the tokens, and with a team's app takes your computer out of it. The app itself you delete on Slack's page.
+- **Disconnect** in Settings deletes the tokens. With a team's app it is **Leave**, which takes your computer out of it, and for whoever
+  runs that app **Stop sharing**. The app itself you delete on Slack's page.
 
 ## More
 
