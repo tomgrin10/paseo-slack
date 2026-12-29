@@ -43,7 +43,7 @@ async function computer(t: TestContext) {
 test("an app of one's own: the Home tab follows the choice, a new name and an archived chat, and says nothing twice", async t => {
   const c = await computer(t); await c.pair(); await c.last(/No agent answers here yet/); assert.equal(c.views()[0]!.user_id, FAKE_DEVELOPER);
   await c.s.act({ do: "chat", plugin: null, agent: "agent-one" }); await c.last(/"Site".*answers your new messages here/); assert.ok(said(c.views().at(-1)).includes(link("agent-one")));
-  const n = c.views().length; await c.s.agentChanged("agent-one"); await c.s.agentChanged("agent-two"); await c.restart(); await c.s.home.show(); assert.equal(c.views().length, n, "the same isn't sent again, also after a restart");
+  const n = c.views().length; await c.s.agentChanged("agent-one"); await c.s.agentChanged("agent-two"); await c.restart(); await c.s.homeTab.show(); assert.equal(c.views().length, n, "the same isn't sent again, also after a restart");
   c.agents.all.get("agent-one")!.title = "Shop site"; await c.s.agentChanged("agent-one"); await c.last(/"Shop site"/);
   await c.s.act({ do: "chat", plugin: null, agent: "agent-two" }); await c.last(/"Shop"/); assert.ok(said(c.views().at(-1)).includes(link("agent-two")));
   c.agents.all.get("agent-two")!.archived = true; await c.s.agentChanged("agent-two"); await c.last(/chat is archived/); assert.equal(said(c.views().at(-1)).includes("button"), false);

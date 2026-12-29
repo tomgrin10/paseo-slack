@@ -88,7 +88,7 @@ export class SlackService {
   private readonly socket: SlackSocket;
   /** In place of the socket and of Slack's Web API while the app is a team's. Never both. */
   readonly link: RelayLink;
-  readonly share: Share; readonly home: Home;
+  readonly share: Share; readonly homeTab: Home;
   private locking: Promise<boolean> | null = null;
   private stopped = false;
   private readonly under = new Set<Promise<unknown>>();
@@ -113,10 +113,10 @@ export class SlackService {
       directory: this.directory, name: o.computer ?? hostname().split(".")[0]!, open: o.open, now: o.now, backoff: o.backoff, log: o.log,
       onEnvelope: (e, about) => this.fromRelay(e, about), onThrown: (why, press) => this.sayThrown(why, press), onJoined: () => { void this.during(this.joined()).catch(error => o.log?.(`after joining: ${String((error as Error)?.message ?? error).slice(0, 200)}`)); },
       onLive: e => this.menuFromRelay(e),
-      onReady: () => { void this.during(this.home.show()); void this.during(this.tellNewer()).catch(error => o.log?.(`a newer relay wasn't said: ${(error as Error)?.name}`)); },
+      onReady: () => { void this.during(this.homeTab.show()); void this.during(this.tellNewer()).catch(error => o.log?.(`a newer relay wasn't said: ${(error as Error)?.name}`)); },
     });
     this.share = new Share({ directory: this.directory, base: o.cloudflare, open: o.open, now: o.now, at: o.at });
-    this.home = new Home({
+    this.homeTab = new Home({
       file: join(this.directory, "home.json"), log: o.log, clock: o.now, now: () => this.whoAnswers(),
       // As Paseo itself finds it.
       server: async () => process.env.PASEO_SERVER_ID?.trim() || (await readIfThere(join(home, "server-id")))?.trim() || null,
@@ -148,7 +148,7 @@ export class SlackService {
       directory: this.directory, pluginData: data, owner: this.owner, now: o.now, trialMs: o.trialMs, call: o.call, at: o.at, log: o.log,
       busy: async () => (await this.line.info()).relay || await this.line.connected(), ready: () => this.caughtUp && this.socket.status().state === "connected",
       connect: () => { void this.connect(); }, quiet: async () => { await this.socket.stop(); }, handled: async () => { const p = await this.line.person(); return p ? this.inbox.handled(p.id) : { mark: null, seen: [], threads: [] }; },
-      leave: async () => { await this.home.clear(); await this.line.clear(false); this.others = 0; },
+      leave: async () => { await this.homeTab.clear(); await this.line.clear(false); this.others = 0; },
       adopt: async given => {
         if (!await this.takeLock()) throw new Error("Paseo is restarting this plugin.");
         const chat: Target = { kind: "plugin", plugin: given.plugin };
@@ -177,7 +177,7 @@ export class SlackService {
     if (this.othersTimer) clearTimeout(this.othersTimer);
     await this.socket.stop();
     await this.link.stop();
-    await this.home.stop();
+    await this.homeTab.stop();
     await this.inbox.stop();
     await this.agentChat.stop();
     // Written down later, it would go over what the next worker wrote, or be posted twice.
@@ -224,7 +224,7 @@ export class SlackService {
       this.reading = known && { known, users: new Map([...known.people].map(([user, id]) => [id, user])) };
       if (await this.inbox.catchUp()) this.caughtUp = true;
       if (!this.stopped) await this.line.refreshScopes().catch(() => undefined);
-      await this.home.show();
+      await this.homeTab.show();
     })()).catch(error => this.o.log?.(`after connecting: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
   }
 
@@ -353,8 +353,8 @@ export class SlackService {
     if (!to) throw new Error("There is no relay from here.");
     // So the others' Paseos say so, and don't look for it for ever.
     if (token && this.link.status().state === "connected") await Promise.race([(async () => { const { people } = relayPeople.parse(await this.link.people()); await Promise.all(people.filter(p => !p.owner).map(p => this.link.remove(p.device))); })().catch(() => undefined), sleep(LINK_MS)]);
-    await this.home.clear();
-    await this.share.remove(token).catch((error: unknown) => { void this.during(this.home.show()); throw error instanceof CloudflareError ? new Error(`${error.message} ${error.fix}`) : error; });
+    await this.homeTab.clear();
+    await this.share.remove(token).catch((error: unknown) => { void this.during(this.homeTab.show()); throw error instanceof CloudflareError ? new Error(`${error.message} ${error.fix}`) : error; });
     await this.clear();
   }
   private asking: { at: number; team: RelayView["team"]; /** The relay's own. Null: it wasn't asked. */ version: string | null } = { at: 0, team: null, version: null };
@@ -398,7 +398,7 @@ export class SlackService {
         for (const id of done.left) { await this.inbox.forget(id); await this.agentChat.forget(id); await this.threads.forget(id); }
         await this.inbox.use(known.app); await this.threads.use(known.app);
         await this.inbox.consumed(done.person.id, read.dm, read.ts);
-        void this.during(this.home.show());
+        void this.during(this.homeTab.show());
         void this.out.send({ key: `hello:${read.dm}:${read.ts}`, person: done.person.id, thread: null, text: await this.helloWords(done.person) }).catch(() => undefined);
         return;
       }
@@ -563,7 +563,7 @@ export class SlackService {
     const name = i.name ?? (on ? "" : await (this.suggested ??= this.o.suggestName?.() ?? Promise.resolve(null)) ?? "");
     const list = Object.entries(offers).filter(([id]) => !running || running.has(id)).map(([plugin, f]) => ({ plugin, label: f.label, chat: !!f.chat, menu: !!f.menu }));
     const wantsMenu = !!p?.menu || list.some(f => f.menu), appRefused = on && !i.relay && t.state === "unauthorized";
-    this.home.look();
+    this.homeTab.look();
     const pages = appPages(b.appId ?? i.app), sh = await this.share.view();
     return {
       connected: on, state: on ? t.state : "off", reason: t.reason, lastError: t.lastError, others: this.others >= 2,
@@ -573,7 +573,7 @@ export class SlackService {
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
         why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
       code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, menu: there(p?.menu ?? null), offers: list,
-      relay, share: { state: sh.state, tokenLink: TOKEN_LINK, tokensPage: TOKENS_PAGE, host: sh.host, late: sh.late, answered: sh.answered, slack: this.fromSlack(sh.heard), quiet: sh.state === "app" && relay?.state === "joining" && !!this.link.codeAt() && (this.o.now ?? Date.now)() - this.link.codeAt()! > QUIET_MS, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], createLink: sh.address && createLink(name, true, sh.address), manifest: sh.address && manifestText(name, true, sh.address), update: await this.share.newer(this.asking.version) }, homeOff: on && !!p && this.home.off() && (!i.relay || !!relay?.owner), menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
+      relay, share: { state: sh.state, tokenLink: TOKEN_LINK, tokensPage: TOKENS_PAGE, host: sh.host, late: sh.late, answered: sh.answered, slack: this.fromSlack(sh.heard), quiet: sh.state === "app" && relay?.state === "joining" && !!this.link.codeAt() && (this.o.now ?? Date.now)() - this.link.codeAt()! > QUIET_MS, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], createLink: sh.address && createLink(name, true, sh.address), manifest: sh.address && manifestText(name, true, sh.address), update: await this.share.newer(this.asking.version) }, homeOff: on && !!p && this.homeTab.off() && (!i.relay || !!relay?.owner), menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
     };
   }
   /** For the app's Home tab. Throws when Paseo can't be asked: then it stays as it is. */
@@ -586,7 +586,7 @@ export class SlackService {
     return { app, user: p.user, answers: { name: a?.title ?? c.label, agent: c.agent, ...(!a ? { over: "gone" as const } : a.archived ? { over: "archived" as const } : {}) } };
   }
   /** Something happened with an agent: it may have another name now, or be archived. */
-  async agentChanged(agent: string): Promise<void> { const c = (await this.line.person())?.chat; if (c?.kind === "agent" && c.agent === agent) await this.home.show(); }
+  async agentChanged(agent: string): Promise<void> { const c = (await this.line.person())?.chat; if (c?.kind === "agent" && c.agent === agent) await this.homeTab.show(); }
   /** What the relay had from Slack since this code is shown. */
   private fromSlack(h: Heard | null): SetupView["share"]["slack"] {
     const since = this.link.codeAt() ?? 0, message = h?.message ?? 0, code = h?.code ?? 0;
@@ -672,7 +672,7 @@ export class SlackService {
         await this.agentChat.release(chat?.kind === "agent" ? chat.agent : null);
         await this.inbox.retry(true); this.inbox.kick();
         if (chat?.kind === "agent") void this.agentChat.giveTools(chat.agent);
-        void this.during(this.home.show());
+        void this.during(this.homeTab.show());
         return;
       }
       case "let-go": return this.inbox.letGo();
@@ -696,7 +696,7 @@ export class SlackService {
   }
   private async disconnect(): Promise<void> {
     if (await this.share.there()) throw new Error(OWNERS);
-    await this.home.clear();
+    await this.homeTab.clear();
     await this.link.leave();
     await this.clear();
   }

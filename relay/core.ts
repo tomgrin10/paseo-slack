@@ -396,7 +396,7 @@ export class Relay {
         try {
         // Being named in a message isn't enough: what counts is Slack's own record, also for where the file lies.
         const slack = await this.slack(), f = await slack.info(a.file);
-        if (!f || f.id !== a.file || f.user !== d.user && !f.ims.includes(d.dm)) throw new No("not_their_file");
+        if (!f || f.id !== a.file || !(f.user && f.user === d.user) && !(d.dm && f.ims.includes(d.dm))) throw new No("not_their_file");
         if (!f.url || !fileHost(f.url)) throw new No("file_not_found");
         let size = 0;
         for await (const bytes of slack.file(f.url)) {
