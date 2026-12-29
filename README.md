@@ -10,7 +10,7 @@ All pictures come from a test Paseo with a stand-in for Slack. Names, messages a
 ## Install
 
 ```sh
-paseo plugin install npm:paseo-slack
+paseo plugin install tomgrin10/slack
 ```
 
 Then open **Settings, Plugins, Paseo for Slack**. It needs Paseo 0.21 or newer and a Slack workspace where you may make an app.
@@ -27,6 +27,28 @@ Four steps, one open at a time:
 Then choose who gets your messages. An agent can walk you through it as well, with the `slack_setup` tool.
 
 ![The setup in Settings: four steps, the second one open, with a drawing of Slack's page beside the box for the token](docs/media/setup.png)
+
+## One app for your team
+
+Instead of an app each, a team can share one. Each message goes to the Paseo of whoever wrote it.
+
+**One person sets it up**, under "Share one app with my team" in the same place:
+
+1. Press "Set it up". It puts a small program, the relay, on Cloudflare, where it runs for free. Then sign in there, or make an account, and keep it.
+2. Get a key from Slack and paste it. Paseo makes the app with it, keeps it only in memory, and ends it afterwards.
+3. Press Allow in Slack.
+
+**Everybody else joins with a link.** The one who set it up copies it and sends it, also to a channel: there is no key in it. You paste
+it under "Join it", press "Join with Slack" and then Allow. Both of you see the same short code, and they let you in.
+
+![Settings: the three steps for sharing one app with a team, the first one open](docs/media/team.png)
+
+This part is new. Its known limits:
+
+- Most of it was tried only with stand-ins for Slack and Cloudflare. A workspace may ask an admin before somebody can sign in or an app is installed.
+- The computer of whoever runs the app has to be on while somebody joins. After that it doesn't.
+- Nobody can check for you who runs an app. Make sure who sent you the link.
+- Cloudflare's free plan ends a day at 100,000 requests. Slack brings the messages again later.
 
 ## What it does
 
@@ -51,17 +73,21 @@ already, it can move here with one press, and back, once your Follow-up can hand
 
 ## Your data
 
-- **It answers one person**: you. Messages from anybody else are ignored and not kept.
+- **It answers one person**: you. Messages from anybody else are ignored and not kept. With a team's app, your Paseo gets only what you write.
 - The app asks for `chat:write`, `im:history` and `files:read`: your own chat with it. It can't read your channels or your
   other chats. `commands` is added only when a plugin puts something into Slack's message menu.
-- It connects out to Slack. Nothing on your computer is opened to the internet, and nothing goes to any other service.
+- With an app of your own it connects out to Slack, and nothing goes to any other service. Nothing on your computer is opened to the
+  internet, with a team's app neither.
+- **With a team's app** the messages, answers and files go through the relay, on the Cloudflare account of whoever runs the app. They can read
+  what you write to the app, and can write to your agents in your name. Join only if you would let them use your computer. Your Paseo
+  checks itself that a message is really from Slack ([docs/relay.md](docs/relay.md)).
 - The two tokens are files that only your user can read, in Paseo's folder (`plugin-data/slack`). They are never shown
   again, logged or given to an agent. Messages that wait, and files for a day, are kept there too.
 - "Open in Paseo" goes through a small page of ours that opens the app. Your computer's and the agent's id are behind the `#` of
   that link, so the page's server never gets them. Slack has the link and the agent's name. Nobody can open anything with it
   whose Paseo isn't connected to your computer.
 - What you write goes to the agent you chose, and so to the provider it runs on, like anything you type in Paseo.
-- **Disconnect** in Settings deletes the tokens. The app itself you delete on Slack's page.
+- **Disconnect** in Settings deletes the tokens, and with a team's app takes your computer out of it. The app itself you delete on Slack's page.
 
 ## More
 

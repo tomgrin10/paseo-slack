@@ -4,7 +4,9 @@ A few messages in a row reach the agent together, and wait while it works. Pictu
 
 You need a Slack workspace where you may make an app. Setup is four steps in Settings: Slack opens with the app filled in, you paste two tokens and send the app a short code, so it knows which person it answers. Then you choose who gets your messages: an agent, or another plugin that takes them. Agents can set it up and change it too, with the `slack_setup` tool, but only you can say in Settings which person the app answers.
 
-It answers only that one person and ignores everybody else. The app may write to you, read your own chat with it, and open the files you send it. It can't read your channels or other chats. It connects out to Slack, so nothing on your computer is opened to the internet, and it sends nothing to any other service. The two tokens are kept in files that only your user can read.
+A team can also share one app: one person sets it up in three steps, and the others join with a link. Each message goes to the Paseo of whoever wrote it. For that a small program, the relay, runs on the Cloudflare account of the one who set it up, and the team's messages, answers and files go through it. Whoever runs the app can read what you write to it, and can write to your agents in your name, so join only if you would let them use your computer. This part is new, and most of it was tried only with stand-ins for Slack and Cloudflare.
+
+It answers only that one person and ignores everybody else. The app may write to you, read your own chat with it, and open the files you send it. It can't read your channels or other chats. Nothing on your computer is opened to the internet. An app of your own connects only to Slack. The two tokens are kept in files that only your user can read.
 
 What you wrote in the last day is read when Paseo comes back after a restart or a sleeping computer. A button pressed in that time has to be pressed again. Voice messages become text only when the Dictation plugin and ffmpeg are on the computer. Without them the agent gets the recording.
 
