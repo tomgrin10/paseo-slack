@@ -201,6 +201,13 @@ script, and a test fails while it is old. `tests/cloudflare.test.ts` runs them i
 
 Slack's "Delayed Events" (every hour, for a day; a switch on the app's page, not in its manifest) brings what the relay missed, signed. The history is not read back.
 
+## Known limits
+
+- **Cloudflare's free plan ends a day at 100,000 requests**, until midnight UTC. Then Slack gets an error instead of the relay,
+  and nobody's messages arrive. With "Delayed Events" on, Slack brings them again later. This is from Cloudflare's and Slack's
+  pages; nobody has used the plan up to see it.
+- **Changing the key was only tested with stand-ins** for Slack and Cloudflare, not yet on a real app.
+
 ## Not in this draft
 
 Later: moving to another address, two computers for one person. Not tried yet: a real Cloudflare account, and Slack's real
