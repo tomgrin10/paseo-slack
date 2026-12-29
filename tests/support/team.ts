@@ -1,0 +1,69 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MemoryStore, Relay } from "../../relay/core.ts";
+import { makeKeys, publicKeys, slackSignature, utf8, writeLine, type FromRelay, type TeamLine } from "../../shared/relay/protocol.ts";
+import { RelayLink, type LinkOptions } from "../../server/relay/link.ts";
+import { dmEvent, FAKE_APP, FAKE_TEAM, pressPayload } from "./fake-slack.ts";
+import { until } from "./until.ts";
+
+export const SECRET = "0f1e2d3c4b5a69788796a5b4c3d2e1f0", ADDRESS = "ab".repeat(24), DOOR = "a-door-for-the-team-1";
+export const OWNER = { user: "U0OWNER001", dm: "D0OWNERDM1" }, DANA = { user: "U0DANA0007", dm: "D0ACMEDM01" }, SAM = { user: "U0SAM00001", dm: "D0SAMDM001" };
+
+/** A relay, a stand-in for Slack on both its sides, and computers on lines in memory. */
+export async function team() {
+  const clock = { now: 1_800_000_000_000 }, store = new MemoryStore(), key = (await makeKeys()).sign, ownerKeys = await makeKeys(), logs: string[] = [], sent: string[] = [], got: FromRelay[] = [];
+  const slack = { posts: [] as { channel: string; text: string; ts: string; thread_ts?: string; blocks?: unknown }[], updates: [] as { channel: string; ts: string; text: string }[], files: new Map<string, Uint8Array>(), fail: null as Error | null };
+  let count = 0;
+  const make = () => new Relay({
+    store, key, address: ADDRESS, door: DOOR, now: () => clock.now, log: l => logs.push(l), owner: { keys: publicKeys(ownerKeys), ...OWNER, name: "Owner's computer" },
+    slack: {
+      post: async a => { if (slack.fail) throw slack.fail; const ts = `${Math.floor(clock.now / 1000)}.${String(++count).padStart(6, "0")}`; slack.posts.push({ ...a, ts }); return { ts }; },
+      update: async a => { slack.updates.push(a); }, file: async function* (url) { yield slack.files.get(url)!; },
+    },
+  });
+  const t = {
+    clock, store, slack, logs, sent, got, relay: make(), down: false, folders: [] as string[], links: [] as RelayLink[],
+    line: { url: "ws://127.0.0.1:1/", relayKey: publicKeys({ sign: key, box: key }).sign, door: DOOR, app: FAKE_APP, team: FAKE_TEAM.id, secret: SECRET } as TeamLine,
+    /** The same store, a new relay: a restart. */
+    restart() { t.relay = make(); },
+    open(_url: string) {
+      const on: Record<string, ((e: { data?: unknown }) => void)[]> = {}; let closed = false;
+      const say = (type: string, e: { data?: unknown } = {}) => queueMicrotask(() => { for (const f of on[type] ?? []) f(e); });
+      const close = () => { if (closed) return; closed = true; c?.closed(); say("close"); };
+      let c: ReturnType<Relay["connect"]> | null = null;
+      if (t.down) say("error"); else setImmediate(() => { c = t.relay.connect({ send: m => { if (!closed) { got.push(m); say("message", { data: JSON.stringify(m) }); } }, close }); });
+      return { addEventListener: (type: string, f: (e: { data?: unknown }) => void) => { (on[type] ??= []).push(f); }, close, send: (d: string) => { sent.push(d); void c?.receive(JSON.parse(d)); } };
+    },
+    async computer(name: string, onEnvelope: LinkOptions["onEnvelope"] = async () => undefined, folder?: string) {
+      const directory = folder ?? await mkdtemp(join(tmpdir(), "slack-relay-"));
+      if (!folder) t.folders.push(directory);
+      const link = new RelayLink({ directory, name, onEnvelope, open: t.open, now: () => clock.now, backoff: { min: 5, max: 20 }, answerMs: 3_000, log: l => logs.push(l) });
+      t.links.push(link);
+      return Object.assign(link, { directory });
+    },
+    async owner(onEnvelope?: LinkOptions["onEnvelope"]) { await t.relay.start(); const l = await t.computer("Owner's computer", onEnvelope); await l.own(t.line, ownerKeys, OWNER.user); await until("the owner is connected", () => l.status().state === "connected"); return l; },
+    /** From Slack: signed as Slack does. `secret`: somebody else's key. */
+    async post(body: string, o: { secret?: string; at?: number; path?: string; signature?: string } = {}) {
+      const timestamp = String(Math.floor((o.at ?? clock.now) / 1000)), bytes = utf8(body);
+      return t.relay.intake(o.path ?? ADDRESS, { timestamp, signature: o.signature ?? await slackSignature(o.secret ?? SECRET, timestamp, bytes) }, bytes);
+    },
+    ts: (() => { let n = 0; return () => `${Math.floor(clock.now / 1000)}.${String(++n).padStart(6, "0")}`; })(),
+    message: (words: string, who = DANA, o: Parameters<typeof dmEvent>[1] = {}) => JSON.stringify(dmEvent(words, { user: who.user, channel: who.dm, ts: t.ts(), ...o })),
+    press: (value: string, ts: string, blocks: unknown, who = DANA) => { const p = pressPayload(value, { user: who.user, channel: who.dm, ts }); return `payload=${encodeURIComponent(JSON.stringify({ ...p, message: { ts, blocks }, actions: [{ ...p.actions[0], action_ts: t.ts() }] }))}`; },
+    async join(who = DANA, onEnvelope?: LinkOptions["onEnvelope"]) {
+      const owner = t.links[0] ?? await t.owner(), l = await t.computer("Dana's laptop", onEnvelope);
+      await l.join(writeLine(t.line));
+      await until("a code", () => l.status().state === "joining");
+      await t.post(t.message(l.status().code!, who));
+      await until("an account", () => l.status().account === who.user);
+      await l.thatIsMe(true);
+      const asking = (await owner.people() as { asking: { device: string; user: string }[] }).asking[0]!;
+      await owner.approve(asking.device, asking.user);
+      await until("joined", () => l.status().state === "connected");
+      return l;
+    },
+    async end() { for (const l of t.links) await l.stop(); for (const f of t.folders) await rm(f, { recursive: true, force: true }); },
+  };
+  return t;
+}

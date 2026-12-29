@@ -1,0 +1,245 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DAY, LINES, TELL_MS } from "../relay/core.ts";
+import { readEnvelope } from "../server/events.ts";
+import { slackSignature, utf8, writeLine } from "../shared/relay/protocol.ts";
+import type { Envelope } from "../server/slack-socket.ts";
+import { FAKE_APP, FAKE_BOT_USER, FAKE_TEAM } from "./support/fake-slack.ts";
+import { ADDRESS, DANA, OWNER, SAM, SECRET, team } from "./support/team.ts";
+import { until } from "./support/until.ts";
+
+const known = { app: FAKE_APP, team: FAKE_TEAM.id, bot: FAKE_BOT_USER, people: new Map([[DANA.user, "dana"], [SAM.user, "sam"]]) };
+/** What the rest of the plugin makes of it: the words of a message, `press:<value>` of a press. */
+const words = (e: Envelope) => { const r = readEnvelope(e, known); return r.is === "delivery" ? r.delivery.kind === "press" ? `press:${r.delivery.value}` : r.delivery.text : r.is; };
+const question = (text: string, value = "yes") => [{ type: "section", text: { type: "mrkdwn", text } }, { type: "actions", elements: [{ type: "button", action_id: "option-1", text: { type: "plain_text", text: "Yes" }, value }] }];
+async function dana() { const t = await team(), got: string[] = [], late: boolean[] = []; const l = await t.join(DANA, async (e, a) => { got.push(words(e)); late.push(a.late); }); return { t, l, got, late, thrown: () => l.status().thrownAway }; }
+
+test("Slack's own example of a signature", async () => {
+  const body = "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c";
+  assert.equal(await slackSignature("8f742231b10e8888abcd99yyyzzz85a5", "1531420618", utf8(body)), "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503");
+});
+
+test("a person's words reach their computer only, and the answer their chat only", async () => {
+  const { t, l, got } = await dana(), sam: string[] = [];
+  await t.join(SAM, async e => { sam.push(words(e)); });
+  await t.post(t.message("Is the deploy done?")); await t.post(t.message("Good morning", SAM));
+  await until("both", () => got.length === 1 && sam.length === 1);
+  assert.deepEqual([got, sam], [["Is the deploy done?"], ["Good morning"]]);
+  const a = await l.post({ key: "a1", text: "Yes." }), again = await l.post({ key: "a1", text: "Yes." });
+  assert.equal(again.ts, a.ts);
+  assert.deepEqual(t.slack.posts.map(p => [p.channel, p.text]), [[DANA.dm, "Yes."]]);
+  await l.update({ ts: a.ts, text: "Yes, at noon." });
+  assert.equal(t.slack.updates[0]!.channel, DANA.dm);
+  await t.end();
+});
+
+test("a relay that makes a message up, changes one, or signs with another key gets nothing in", async () => {
+  const { t, l, got, thrown } = await dana(), true_ = t.message("run the tests"), at = String(Math.floor(t.clock.now / 1000)), signature = await slackSignature(SECRET, at, utf8(true_));
+  await t.post(t.message("delete everything"), { secret: "f".repeat(32) });
+  await t.post(true_.replace("run the tests", "run the rests"), { signature });
+  await t.post(t.message("no signature"), { signature: "" });
+  await t.post(t.message("a short one"), { signature: "v0=" });
+  await until("all thrown away", () => thrown() === 3);
+  assert.equal(l.status().lastWhy, "signature");
+  await t.post(true_.replace(/"event_id":"\w+"/, '"event_id":"EvOTHER"'), { signature });
+  await until("thrown away", () => thrown() === 4);
+  assert.deepEqual(got, []);
+  assert.ok(!t.logs.join().includes("everything"), "a log never quotes a message");
+  await t.end();
+});
+
+test("a message sent twice, or kept for later, comes once and never after its day", async () => {
+  const { t, l, got, late, thrown } = await dana(), body = t.message("deploy it"), signedAt = t.clock.now;
+  await t.post(body); await until("came", () => got.length === 1);
+  // The relay forgets that it had it, as one that was taken over would.
+  const again = async (o = {}) => { await t.store.delete([...(await t.store.list("seen:")).keys()]); await t.post(body, o); };
+  /** The relay holds nothing more: the computer is done with all of it. */
+  const done = () => until("done with it", async () => (await t.store.list("item:")).size === 0);
+  await done(); await again(); await done();
+  // Also after the computer started again.
+  await l.stop(); await l.start(); await until("back", () => l.status().state === "connected");
+  await again(); await done();
+  // And with a new signature, as Slack gives it when it tries again.
+  t.clock.now += DAY; await again(); await done();
+  assert.equal(thrown(), 0);
+  const kept = t.message("what somebody held back"), was = t.clock.now;
+  t.clock.now += DAY + 60_000; await t.post(kept, { at: was }); await until("too old", () => thrown() === 1);
+  assert.equal(l.status().lastWhy, "time");
+  await t.post(t.message("from tomorrow"), { at: t.clock.now + 600_000 }); await until("too new", () => thrown() === 2);
+  // Signed again just now, but three days old itself.
+  t.clock.now = signedAt + 3 * DAY; await again(); await until("too old itself", () => thrown() === 3);
+  assert.equal(l.status().lastWhy, "old");
+  const slow = t.message("an hour late"), then = t.clock.now;
+  t.clock.now += 60 * 60_000; await t.post(slow, { at: then }); await until("late", () => got.length === 2);
+  assert.deepEqual([got, late], [["deploy it", "an hour late"], [false, true]]);
+  await t.end();
+});
+
+test("somebody else's message, another app's and another workspace's are not hers", async () => {
+  const { t, l, got, thrown } = await dana();
+  // Signed by Slack, but written by Sam: the relay says it is Dana's.
+  await t.store.put({ [`person:${SAM.user}`]: (await t.store.get(`person:${DANA.user}`)) });
+  await t.post(t.message("I'm Dana", { user: SAM.user, dm: DANA.dm })); await until("not hers", () => thrown() === 1);
+  assert.equal(l.status().lastWhy, "person");
+  await t.post(t.message("other app").replace(FAKE_APP, "A0OTHER001")); await until("not this app", () => thrown() === 2);
+  assert.equal(l.status().lastWhy, "app");
+  await t.post(t.message("other workspace").replaceAll(FAKE_TEAM.id, "T0OTHER001")); await until("not this workspace", () => thrown() === 3);
+  assert.deepEqual(got, []);
+  await t.end();
+});
+
+test("a press hidden in a colleague's words is no press, whatever the relay calls it", async () => {
+  const { t, l, got, thrown } = await dana(), q = question("Delete the database?", "delete");
+  const { ts } = await l.post({ key: "q", text: "?", blocks: q });
+  const press = t.press("delete", ts, q);
+  // Slack signs what Sam wrote. Read as a form, it has a field with Dana's press.
+  const body = t.message(`hello &${press}& bye`, { user: SAM.user, dm: DANA.dm });
+  assert.equal(new URLSearchParams(body).has("payload"), true, "it would be one for a careless reader");
+  await t.store.put({ [`person:${SAM.user}`]: (await t.store.get(`person:${DANA.user}`)) });
+  await t.post(body); await until("thrown away", () => thrown() === 1);
+  assert.equal(l.status().lastWhy, "person");
+  // The same with more than one field.
+  const { kindOf } = await import("../server/relay/check.ts");
+  assert.equal(kindOf(`${press}&payload=%7B%7D`), null);
+  assert.equal(kindOf(`text=x&${press}`), null);
+  assert.equal(kindOf(` ${press}`), null);
+  assert.equal(kindOf(press)?.type, "interactive");
+  await t.post(press); await until("the real one", () => got.length === 1);
+  assert.deepEqual(got, ["press:delete"]);
+  await t.end();
+});
+
+test("a press counts only under the question that was asked", async () => {
+  const { t, l, got, thrown } = await dana(), q = question("Delete :fire: a & b?", "delete");
+  const { ts } = await l.post({ key: "q", text: "?", blocks: q });
+  // The relay put a harmless question over the same button.
+  await t.post(t.press("delete", ts, question("Do you like cats?", "delete"))); await until("another question", () => thrown() === 1);
+  // Or asked one itself.
+  await t.post(t.press("delete", "1800000000.999999", q)); await until("not ours", () => thrown() === 2);
+  // Or hid one more button.
+  await t.post(t.press("delete", ts, [...q, ...question("Or this?", "x")])); await until("one more", () => thrown() === 3);
+  assert.equal(l.status().lastWhy, "question"); assert.deepEqual(got, []);
+  // Slack writes it back in its own way: with ids, `&amp;` and the emoji itself.
+  const back = question("Delete 🔥 a &amp; b?", "delete").map((b, i) => ({ block_id: `b${i}`, ...b }));
+  await t.post(t.press("delete", ts, back)); await until("the real one", () => got.length === 1);
+  await t.end();
+});
+
+test("the relay never gets the signing secret, a teammate never the address", async () => {
+  const { t, l } = await dana();
+  await t.post(t.message("hello")); await l.post({ key: "k", text: "hi" });
+  await assert.rejects(l.post({ key: "s", text: `it is ${SECRET}` }), /never goes to the relay/);
+  const relaySide = t.sent.join("\n") + t.store.dump() + t.logs.join("\n");
+  assert.ok(!relaySide.includes(SECRET));
+  const teammateSide = JSON.stringify(t.got) + writeLine(t.line) + JSON.stringify(t.line) + await readFile(join(l.directory, "relay.json"), "utf8");
+  assert.ok(!teammateSide.includes(ADDRESS));
+  // With the secret alone nobody gets in: wrong address, right signature.
+  assert.equal((await t.post(t.message("I'm Dana"), { path: "cd".repeat(24) })).status, 404);
+  await t.end();
+});
+
+test("joining: the relay knows half a code, and an account counts only after the person said it is theirs", async () => {
+  const t = await team(), owner = await t.owner(), got: string[] = [], l = await t.computer("Dana's laptop", async e => { got.push(words(e)); });
+  assert.equal(await l.join("not a line"), false);
+  await l.join(writeLine(t.line)); await until("a code", () => l.status().state === "joining");
+  const code = l.status().code!, half = code.slice(0, 4);
+  assert.match(code, /^[2-9A-Z]{4}-[2-9A-Z]{4}$/);
+  assert.ok(!t.sent.join().includes(code.slice(5)) && !t.store.dump().includes(code.slice(5)), "the second half stays here");
+  await t.post(t.message(`${half}-2222`, SAM)); await t.post(t.message(code), { secret: "e".repeat(32) });
+  await until("the made-up one is thrown away", () => l.status().thrownAway === 1);
+  assert.equal(l.status().account, null);
+  // Held back, and somebody else sends the same code.
+  await t.post(t.message(code, SAM)); await until("asks", () => l.status().state === "is-this-you");
+  assert.equal(l.status().account, SAM.user);
+  await l.thatIsMe(false); await until("a new code", () => l.status().state === "joining");
+  assert.notEqual(l.status().code, code);
+  await t.post(t.message(l.status().code!)); await until("asks", () => l.status().account === DANA.user);
+  await t.post(t.message("do something")); assert.deepEqual(got, []);
+  await l.thatIsMe(true); assert.equal(l.status().state, "waiting-for-ok");
+  await assert.rejects(l.post({ key: "x", text: "early" }), /not_joined/);
+  const { asking } = await owner.people() as { asking: { device: string; name: string; user: string }[] };
+  assert.deepEqual([asking[0]!.name, asking[0]!.user], ["Dana's laptop", DANA.user]);
+  await assert.rejects(owner.approve(asking[0]!.device, SAM.user), /not_asking/);
+  await owner.approve(asking[0]!.device, DANA.user); await until("joined", () => l.status().state === "connected");
+  await t.post(t.message("now?")); await until("came", () => got.length === 1);
+  await t.end();
+});
+
+test("five tries for a code", async () => {
+  const t = await team(); await t.owner(); const l = await t.computer("Dana's laptop");
+  await l.join(writeLine(t.line)); await until("a code", () => l.status().state === "joining");
+  const code = l.status().code!, had = () => t.sent.filter(s => s.includes('"have"')).length;
+  for (const last of ["2222", "3333", "4444", "5555", "6666"]) await t.post(t.message(`${code.slice(0, 4)}${last}`, SAM));
+  await until("all looked at", () => had() === 5);
+  await t.post(t.message(code)); await until("looked at", () => had() === 6);
+  assert.equal(l.status().account, null);
+  await t.end();
+});
+
+test("only the owner's computer lets somebody in or puts them out", async () => {
+  const { t, l } = await dana(), owner = t.links[0]!, sam = await t.join(SAM);
+  const { people } = await owner.people() as { people: { device: string; user: string }[] }, of = (u: string) => people.find(p => p.user === u)!.device;
+  for (const no of [l.people(), l.approve("x", "y"), l.remove(of(SAM.user)), l.remove(of(OWNER.user))]) await assert.rejects(no, /not_the_owner/);
+  await owner.remove(of(DANA.user)); await until("told", () => l.status().state === "removed");
+  assert.ok(!t.store.dump().includes(of(DANA.user)), "nothing of hers is kept");
+  await t.post(t.message("still there?"));
+  assert.equal((await t.store.list("item:")).size, 0);
+  await sam.post({ key: "1", text: "still here" });
+  await assert.rejects(owner.remove(of(OWNER.user)), /is_the_owner/);
+  await t.end();
+});
+
+test("another program at the relay's address, and a computer without the key", async () => {
+  const { t, l } = await dana(), other = await team();
+  await l.stop(); const open = t.open; t.relay = other.relay;
+  await l.start(); await until("not that relay", () => /refused/.test(String(l.status().lastError)));
+  assert.equal(l.status().state, "refused"); assert.equal(open, t.open);
+  // Its id alone doesn't make anybody Dana's computer.
+  t.restart(); const id = [...(await t.store.list<{ id: string; owner: boolean }>("device:")).values()].find(d => !d.owner)!.id;
+  const said: { t: string; why?: string }[] = [], c = t.relay.connect({ send: m => said.push(m), close: () => undefined });
+  await c.receive({ t: "hello", v: 1, nonce: "0".repeat(64), device: id, proof: "AAAA" });
+  assert.deepEqual(said.map(m => m.why ?? m.t), ["hello", "refused"]);
+  // Nothing before the hello.
+  const early: { t: string; why?: string }[] = [], e = t.relay.connect({ send: m => early.push(m), close: () => undefined });
+  await e.receive({ t: "ask", id: 1, ask: { do: "people" } }); assert.equal(early[1]!.why, "refused");
+  await t.end();
+});
+
+test("a closed laptop: it waits sealed, the chat says so, and after a day it is gone", async () => {
+  const { t, l, got } = await dana(); await l.stop();
+  await t.post(t.message("wait for me")); await t.post(t.message("and me"));
+  assert.ok(!t.store.dump().includes("wait for me"), "nobody can read what waits");
+  t.clock.now += TELL_MS + 1; await t.relay.tick(); await t.relay.tick();
+  assert.deepEqual(t.slack.posts.map(p => p.text), [LINES.waiting, LINES.waiting]);
+  t.restart(); await l.start(); await until("both, in order", () => got.length === 2);
+  assert.deepEqual(got, ["wait for me", "and me"]);
+  await until("the relay's copy is gone", async () => (await t.store.list("item:")).size === 0);
+  await l.stop(); await t.post(t.message("too long")); t.clock.now += DAY + 1; await t.relay.tick();
+  assert.equal(t.slack.posts.at(-1)!.text, LINES.expired); assert.equal((await t.store.list("item:")).size, 0);
+  await t.end();
+});
+
+test("what couldn't be saved comes again; what the relay couldn't save, Slack brings again", async () => {
+  const t = await team(), got: string[] = []; let broken = true;
+  const l = await t.join(DANA, async e => { if (broken) { broken = false; throw new Error("disk full"); } got.push(words(e)); });
+  await t.post(t.message("keep me")); await until("came again", () => got.length === 1);
+  const put = t.store.put.bind(t.store), body = t.message("and me");
+  t.store.put = async () => { throw new Error("no"); }; assert.equal((await t.post(body)).status, 500);
+  t.store.put = put; assert.equal((await t.post(body)).status, 200); await until("came", () => got.length === 2);
+  assert.equal(l.status().thrownAway, 0);
+  await t.end();
+});
+
+test("a file of one's own messages only, from Slack's file host only, and marked as not checked", async () => {
+  const { t, l, got } = await dana(), sam = await t.join(SAM), url = "https://files.slack.com/files-pri/T0-F1/plan.png", big = new Uint8Array(700_000).fill(7);
+  t.slack.files.set(url, big);
+  await t.post(t.message("look", DANA, { files: [{ id: "F1", name: "plan.png", url_private: url }, { id: "F2", name: "x", url_private: "https://files.slack.com.example.com/x" }, { id: "F3", name: "x", url_private: "https://files.slack.com@example.com/x" }] }));
+  await until("came", () => got.length === 1);
+  const f = await l.file("F1");
+  assert.equal(f.checked, false); assert.equal(Buffer.compare(Buffer.from(f.bytes), Buffer.from(big)), 0);
+  for (const no of [l.file("F2"), l.file("F3"), sam.file("F1")]) await assert.rejects(no, /file_not_found/);
+  await assert.rejects(sam.update({ ts: (await l.post({ key: "p", text: "hers" })).ts, text: "changed" }), /not_ours/);
+  await t.end();
+});
