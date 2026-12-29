@@ -13,8 +13,10 @@ import type { PasteAnswer } from "../shared/setup.ts";
  * put in a report. Everything about a person sits under that person's id, though there is one person today, so that
  * sharing the app needs no other file.
  */
-export type Target = { kind: "plugin"; plugin: string };
-export type Person = { id: string; user: string; team: string; name: string | null; /** Whose app it is. */ owner: boolean; pairedAt: number; /** Who gets the messages, and the message menu; null: nobody chosen. */ chat: Target | null; menu: Target | null };
+export type PluginTarget = { kind: "plugin"; plugin: string };
+/** `label`: its title when it was chosen. */
+export type Target = PluginTarget | { kind: "agent"; agent: string; label: string };
+export type Person = { id: string; user: string; team: string; name: string | null; /** Whose app it is. */ owner: boolean; pairedAt: number; /** Who gets the messages, and the message menu; null: nobody chosen. */ chat: Target | null; menu: PluginTarget | null };
 type LineFile = {
   version: 1; app: string | null; team: { id: string; name: string } | null; bot: string | null; scopes: string[];
   name: string | null; people: Record<string, Person>; dropped: number;
@@ -204,7 +206,7 @@ export class Line {
       return { said: "wrong" };
     });
   }
-  async choose(id: string, what: { chat?: Target | null; menu?: Target | null }): Promise<void> {
+  async choose(id: string, what: { chat?: Target | null; menu?: PluginTarget | null }): Promise<void> {
     await this.locked(async l => { const p = l.people[id]; if (!p) throw new Error("Nobody is connected yet: send the code to your app in Slack first."); await this.save({ ...l, people: { ...l.people, [id]: { ...p, ...what } } }); });
   }
   async setName(name: string): Promise<void> { await this.locked(async l => this.save({ ...l, name: cleanName(name) })); }

@@ -1,7 +1,8 @@
 // Every state of the Settings page, and a move, in a real Paseo of its own against the fake Slack (tests/support).
-//   node --experimental-strip-types scripts/shots.mjs --out <dir> [--only name,name]
+//   node --experimental-strip-types scripts/shots.mjs --out <dir> [--only name,name] [--password]
+// With --password this Paseo asks for one (daemon.auth.password). The plugin isn't told it, and no pictures are taken.
 // Needs PLAYWRIGHT_CORE (a playwright-core folder), CHROMIUM (a browser binary) and the Paseo CLI (0.21 or newer) on PATH.
-// Its Paseo has a temporary home, a port of its own and no agent provider. Follow-up is a stand-in built here from
+// Its Paseo has a temporary home, a port of its own and one agent provider, which only repeats (tests/support/echo-agent.mjs). Follow-up is a stand-in built here from
 // tests/support/fake-follow-up.ts: the real one has no handover yet. All names, ids and keys are invented.
 import { execFile, spawn } from "node:child_process";
 import { openSync, realpathSync } from "node:fs";
@@ -11,11 +12,11 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { FAKE_APP, FAKE_DEVELOPER, FAKE_DM, FAKE_TEAM, dmEvent, fakeSlack } from "../tests/support/fake-slack.ts";
+import { FAKE_APP, FAKE_DEVELOPER, FAKE_DM, FAKE_TEAM, dmEvent, fakeSlack, pressPayload } from "../tests/support/fake-slack.ts";
 
 const exec = promisify(execFile), sleep = ms => new Promise(r => setTimeout(r, ms));
 const arg = name => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
-const out = resolve(arg("--out") ?? "shots"), only = arg("--only")?.split(",") ?? null;
+const out = resolve(arg("--out") ?? "shots"), secret = process.argv.includes("--password") ? "an-invented-password" : null, only = secret ? [] : arg("--only")?.split(",") ?? null;
 const repo = resolve(import.meta.dirname, "..");
 await fs.mkdir(out, { recursive: true });
 const root = await fs.mkdtemp(join(tmpdir(), "paseo-slack-shots-")), home = join(root, "paseo"), user = join(root, "user");
@@ -23,9 +24,10 @@ await fs.mkdir(home, { recursive: true }); await fs.mkdir(user, { recursive: tru
 const port = await new Promise(done => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => done(p)); }); });
 const paseo = realpathSync(process.env.PATH.split(delimiter).map(d => join(d, "paseo")).find(p => { try { return realpathSync(p); } catch { return false; } }));
 const slack = await fakeSlack();
+const hashed = secret && (() => { const load = createRequire(paseo); return createRequire(load.resolve("@getpaseo/server"))("bcryptjs").hashSync(secret, 12); })();
 await fs.writeFile(join(user, ".gitconfig"), "[user]\n\tname = Dana Example\n");
 await fs.writeFile(join(root, "host.cjs"), 'const os = require("node:os"); os.hostname = () => "dev-box"; require("node:module").syncBuiltinESMExports();\n');
-await fs.writeFile(join(home, "config.json"), JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}`, relay: { enabled: false }, mcp: { enabled: false }, browserTools: { enabled: false } }, features: { webUi: { enabled: true } }, agents: { providers: { claude: { enabled: false }, codex: { enabled: false } } } }));
+await fs.writeFile(join(home, "config.json"), JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}`, ...(hashed ? { auth: { password: hashed } } : {}), relay: { enabled: false }, mcp: { enabled: true, injectIntoAgents: true }, browserTools: { enabled: false } }, features: { webUi: { enabled: true } }, agents: { providers: { claude: { enabled: false }, codex: { enabled: false }, echo: { extends: "acp", label: "Echo", command: [process.execPath, join(repo, "tests/support/echo-agent.mjs")], env: { ECHO_LOG: join(root, "echo.log"), ECHO_GO: join(root, "go") } } } } }));
 // Nothing of the caller's session but its PATH: no agent id, password, sign-in or home.
 const env = { PATH: process.env.PATH, LANG: "C.UTF-8", TMPDIR: tmpdir(), HOME: user, XDG_CONFIG_HOME: join(user, ".config"), CLAUDE_CONFIG_DIR: join(user, ".claude"), CODEX_HOME: join(user, ".codex"), PASEO_HOME: home, PASEO_SERVER_ID: "srv_slackshots", PASEO_RELAY_ENABLED: "false", PASEO_WEB_UI_ENABLED: "true",
   PASEO_DICTATION_ENABLED: "false", PASEO_VOICE_MODE_ENABLED: "false", DBUS_SESSION_BUS_ADDRESS: "disabled:", PASEO_SLACK_API: slack.base, NODE_OPTIONS: `--require ${join(root, "host.cjs")}` };
@@ -82,7 +84,9 @@ try {
   await exec("tar", ["-xzf", join(pack, filename), "-C", pack]);
   for (const at of [join(pack, "package"), await standIn(), await menuStandIn()]) await cli("plugin", "install", at);
   const load = createRequire(paseo), { DaemonClient } = load("@getpaseo/client/internal/daemon-client");
-  client = new DaemonClient({ url: `ws://127.0.0.1:${port}/ws`, clientId: "slack-shots", clientType: "cli", reconnect: { enabled: false }, suppressSendErrors: true });
+  const dial = o => new DaemonClient({ url: `ws://127.0.0.1:${port}/ws`, clientId: "slack-shots", clientType: "cli", reconnect: { enabled: false }, suppressSendErrors: true, ...o });
+  if (secret) { const stranger = dial({ clientId: "nobody" }); const refused = await stranger.connect().then(() => null, e => String(e.message ?? e)); await stranger.close().catch(() => undefined); console.log("without the password:", refused); results.push({ check: "this Paseo refuses a client without the password", ok: !!refused }); }
+  client = dial(secret ? { password: secret } : {});
   await client.connect();
   const call = (m, i = {}) => client.invokePluginRpc("slack", m, i), other = (i = {}) => client.invokePluginRpc("follow-up", "test.do", i);
   await until("the plugins", async () => await call("slack.setup") && await other(), 90_000);
@@ -119,6 +123,8 @@ try {
     }));
     console.log("shot", name, results.filter(r => r.shot?.startsWith(`${name}-`)).map(r => r.ok ? "ok" : `NOT OK ${r.why ?? (r.leak ? "a key on the page" : "wider than the page")}`).join(", "));
   };
+  /** Opens the list of agents: the select's own menu, then "An agent" or "Another agent". */
+  const pickAgent = async (page, id) => { await id("slack-chat").getByRole("button").first().click(); await page.getByText(/^(An|Another) agent$/).filter({ visible: true }).last().click(); await id("slack-agents").waitFor(); await page.waitForTimeout(300); };
   const check = (what, ok) => { results.push({ check: what, ok: !!ok }); console.log(ok ? "ok  " : "FAIL", what); };
 
   // A new app.
@@ -142,7 +148,7 @@ try {
   slack.say(code);
   await until("paired", async () => (await setup()).person?.user === FAKE_DEVELOPER);
   await until("the first answer", () => slack.posts().length === 1);
-  await shot("nobody-takes", "slack-chat-none", ["slack-status", "slack-chat-none"]);
+  await shot("nobody-takes", "slack-chat", ["slack-status", "slack-chat"]);
   await call("slack.take", { v: 1, plugin: "follow-up", label: "Follow-up's Assistant", chat: "follow.slack-in" });
   const kept = slack.say("Is the deploy done?");
   await until("it waits", async () => (await setup()).waiting.count === 1);
@@ -168,6 +174,61 @@ try {
   await until("the menu answered", () => slack.acks().includes(press), 5_000);
   check("the menu's answer comes from the chosen plugin", slack.answers.get(press)?.heard === FAKE_DEVELOPER);
   await shot("details", "slack-details", ["slack-details-open"], async (_p, id) => { await id("slack-details").click(); await id("slack-disconnect").click(); });
+
+  // An agent gets the messages: real turns of an agent that only repeats.
+  const dir = join(root, "site"); await fs.mkdir(dir); await exec("git", ["init", "-q", dir]);
+  await call("slack.agents").then(r => check("no agent yet: an empty list", r.agents.length === 0));
+  await shot("no-agents", "slack-chat", ["slack-agents"], pickAgent);
+  const run = async title => { const r = JSON.parse(await cli("run", "--provider", "echo", "--title", title, "--cwd", dir, "hello")); return r.agentId ?? r.id; };
+  const one = await run("Site helper for the shop, the blog and everything around them"); for (const title of ["Release notes", "Fix the login page"]) await run(title);
+  await until("the list", async () => (await call("slack.agents")).agents.length === 3);
+  await shot("agents", "slack-chat", ["slack-chat", "slack-agents"], pickAgent);
+  await shot("agents-find", "slack-chat", ["slack-agents"], async (page, id) => { await pickAgent(page, id); await id("slack-agent-find").fill("login"); await id(`slack-agent-${one}`).waitFor({ state: "hidden" }); });
+  await act({ do: "chat", plugin: null, agent: one });
+  const tools = async () => (await fs.readFile(join(root, "echo.log"), "utf8")).trim().split("\n").map(l => JSON.parse(l).tools);
+  await until("its session opened again with the tools", async () => (await tools()).some(t => t.includes("slack_send") && t.includes("slack_ask")));
+  // Sessions Paseo opens only to look at the provider have no tools at all.
+  const real = (await tools()).filter(t => t.length);
+  check(`only that agent got them (${real.map(t => t.length).join(" ")})`, real.filter(t => t.includes("slack_send")).length === 1 && real.every(t => t.includes("slack_setup")));
+  await shot("agent", "slack-chat", ["slack-chat"]);
+  const answers = () => slack.dm.filter(m => m.bot_id), answered = words => until(`"${words}"`, () => answers().find(m => m.text === words), 40_000);
+  const q = slack.say("How is the site?"), a = await answered("Echo: How is the site?");
+  check("the agent's answer is in the thread of the message", a.thread_ts === q);
+  slack.say("/status of the site"); await answered("Echo: /status of the site"); check("a message that starts with a slash is words, not a command", true);
+  const said = answers().length;
+  await cli("send", one, "typed in Paseo"); await sleep(1_500);
+  check("a turn that Paseo started posts nothing", answers().length === said);
+  slack.say("please wait"); await until("it runs", async () => (await client.fetchAgent(one)).agent.status === "running");
+  await client.sendAgentMessage(one, "from Paseo, in the middle", { activeTurnBehavior: "queue" });
+  slack.say("behind it"); await sleep(4_000); await fs.writeFile(join(root, "go"), "");
+  await until("all done", async () => { const x = (await client.fetchAgent(one)).agent; return x.status === "idle" && !x.nextTurnPending; }); await sleep(1_500);
+  const rows = (await client.fetchAgentTimeline(one, { direction: "tail", limit: 200 })).entries, of = w => rows.find(r => r.item.type === "user_message" && r.item.text.includes(w))?.turnId;
+  const mixed = of("behind it") === of("in the middle");
+  console.log("turns:", { slack: of("please wait"), paseo: of("in the middle"), behind: of("behind it") });
+  const done = "This is done, but the answer is only in Paseo.";
+  check("a turn with Paseo's words in it gets the line instead of its answer", answers().some(m => m.text === done) === mixed);
+  check("the turn Slack started is answered, the one with Paseo's words in it isn't", answers().some(m => m.text === "Echo: please wait") && answers().some(m => m.text === "Echo: behind it") === !mixed && !answers().some(m => /in the middle/.test(m.text)));
+  await fs.rm(join(root, "go"));
+  const t = slack.say("use the tool"); await answered("From the tool"); await sleep(2_000);
+  check("what it wrote with the tool is there once, and nothing on top", answers().filter(m => m.thread_ts === t).length === 1);
+  slack.say("say nothing"); await answered("This is done, but it ended without an answer in words. Paseo shows what was done."); check("a turn without a word gets a line", true);
+  const ok = slack.say("this needs an OK"), began = Date.now();
+  await until("the line about the OK", () => answers().find(m => m.text === "I need your OK in Paseo before I can go on." && m.thread_ts === ok), 100_000);
+  check(`an agent that waits for an OK says so after a minute (${Math.round((Date.now() - began) / 1000)} s)`, Date.now() - began > 58_000);
+  const pending = (await client.fetchAgent(one)).agent.pendingPermissions[0]; await client.respondToPermission(one, pending.id, { behavior: "allow" }); await answered("Echo: this needs an OK"); check("and answers once it has it", true);
+  slack.say("ask me"); const asked = await answered("Which one?\nStaging / Live"), button = slack.posts().at(-1).body.blocks.at(-1).elements[1];
+  await sleep(1_500); slack.push("interactive", pressPayload(button.value, { ts: asked.ts })); await answered("Echo: you chose Live");
+  check("a pressed button reaches the agent, and its answer comes back", slack.posts().some(p => p.method === "chat.update" && /You chose: Live/.test(p.body.text)));
+  slack.say("please wait"); await until("it runs again", async () => (await client.fetchAgent(one)).agent.status === "running");
+  await cli("plugin", "reload", "slack"); await fs.writeFile(join(root, "go"), "");
+  await until("the answer after a reload", () => answers().filter(m => m.text === "Echo: please wait").length === 2, 40_000);
+  check("an answer that ended while the plugin was reloaded comes once", true);
+  await client.archiveAgent(one); slack.say("anybody there?");
+  await until("it waits", async () => { const s = await setup(); return s.waiting.count === 1 && !s.chat.there; });
+  await shot("agent-gone", "slack-waiting", ["slack-waiting", "slack-chat"]);
+  await until("connected still", async () => (await setup()).state === "connected");
+  await act({ do: "chat", plugin: "follow-up" }); await until("the plugin has it", async () => (await setup()).waiting.count === 0);
+
   slack.connections = 2;
   for (const n of [1, 2]) { const had = slack.sockets.length; slack.disconnect(); await until(`hello ${n} with two connections`, () => slack.sockets.length > had && slack.open() === 1); await sleep(300); }
   await until("the other one noticed", async () => (await setup()).others);

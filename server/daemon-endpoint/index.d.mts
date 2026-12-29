@@ -1,3 +1,4 @@
+// Vendored from paseo-plugin-kit v0.5.1-beta.4 (daemon-endpoint/index.d.mts). Do not edit; change the kit and run `paseo-kit vendor daemon-endpoint <dir>`.
 export interface DaemonEndpoint {
   /** What the WebSocket opens: `ws://host:port/ws`, or `ws+unix://<path>:/ws` for a socket. */
   url: string;
@@ -21,3 +22,9 @@ export declare function webSocketFactory(WebSocket: WebSocketConstructor, endpoi
 export declare function describeConnectFailure(endpoint: DaemonEndpoint, error: unknown): string;
 export declare function failureLog(log?: (line: string) => void): { failed(line: string): void; opened(): void };
 export declare function daemonHttpGet(endpoint: DaemonEndpoint, path: string, timeoutMs: number): Promise<{ status: number; body: string }>;
+/** Spread into a DaemonClient's options. */
+export interface DaemonAccess { url: string; webSocketFactory?: WebSocketFactory; password?: string; localCredential?: () => string | undefined }
+export declare function ownerEndpointFor(home: string, endpoint: DaemonEndpoint): string | null;
+export declare function localCredentialFor(home: string, endpoint: DaemonEndpoint): string | null;
+export declare function daemonPassword(env?: Record<string, string | undefined>): string | null;
+export declare function daemonAccess(WebSocket: WebSocketConstructor | null, o: { home: string; endpoint: DaemonEndpoint; env?: Record<string, string | undefined> }): DaemonAccess;

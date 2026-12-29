@@ -10,6 +10,11 @@ Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/desi
   `tests/move.test.ts`: each side in a process of its own, killed or frozen at every step, ending with one connection and
   each message once.
 - **Couldn't ask is never "no"**: when another plugin doesn't answer, don't connect, and say why.
+- **An agent's words go to Slack only when it is sure whose they are**: every prompt of the turn came from Slack, from one
+  person, and the agent didn't write there itself. Otherwise one of the fixed `LINES`, never silence and never a word of the
+  agent's (`tests/agent-chat.test.ts`).
+- `slack_send` and `slack_ask` only for the chosen agent, checked at every call. A change of who gets the messages asks an
+  agent for `confirm` and is said in the chat.
 - A key never leaves its file: not in an answer, error, log or tool result.
 - Every message, file and setting carries its person's id.
 - Everything a person can do in Settings, an agent can do with `slack_setup`; what can't simply be undone asks for `confirm`.
@@ -18,7 +23,7 @@ Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/desi
   `server/line-owner` with `server/files-atomic.ts` is made to be copied into the other plugins.
 
 `npm run verify` checks types and runs all tests. `scripts/shots.mjs` runs everything in a real Paseo of its own and takes
-a picture of every state of the page.
+a picture of every state of the page; with `--password` that Paseo asks for one.
 
 ## No real identifiers
 

@@ -6,10 +6,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actRpc, setupRpc, type ActInput, type SetupView } from "../shared/setup.ts";
 import { Button, errorText } from "./kit";
 import { Keys } from "./keys";
+import { Agents } from "./agents";
 import { Busy, Card, codeText, fieldStyle, Link, open, row, Step, useKit, Warning, type Kit } from "./parts";
 
 const KEY = ["slack", "setup"];
-const NOBODY = "";
+const NOBODY = "", AGENT = "agent", PICK = "pick";
 type Act = { run: (a: ActInput) => void; /** What is being done now. */ doing: ActInput["do"] | null };
 type Page = { kit: Kit; v: SetupView; act: Act; onView: (v: SetupView) => void };
 
@@ -125,11 +126,14 @@ const ago = (at: number) => { const m = Math.max(1, Math.round((Date.now() - at)
 
 function Connected(p: Page) {
   const { kit, v, act } = p, { theme, compact, t } = kit, c = theme.colors, s = stateOf(v), refused = v.boxes.app === "refused" ? "app" : v.boxes.bot === "refused" ? "bot" : null;
-  const [details, setDetails] = useState(false);
+  const [details, setDetails] = useState(false), [picking, setPicking] = useState(false);
   const getsChat = v.offers.filter(o => o.chat), getsMenu = v.offers.filter(o => o.menu);
   /** Whoever is chosen stays in the list, also while that plugin isn't running. */
-  const options = (list: { plugin: string; label: string }[], chosen: SetupView["chat"]) => [
-    ...list.map(o => ({ label: o.label, value: o.plugin })), ...(chosen && !list.some(o => o.plugin === chosen.plugin) ? [{ label: `${chosen.label} (not running)`, value: chosen.plugin }] : []), { label: "Nobody", value: NOBODY }];
+  const options = (list: { plugin: string; label: string }[], chosen: SetupView["menu"], more: { label: string; value: string }[] = []) => [
+    ...list.map(o => ({ label: o.label, value: o.plugin })), ...(chosen && !list.some(o => o.plugin === chosen.plugin) ? [{ label: `${chosen.label} (not running)`, value: chosen.plugin }] : []), ...more, { label: "Nobody", value: NOBODY }];
+  const agent = v.chat?.agent ? v.chat : null, plugin = v.chat?.plugin ? { ...v.chat, plugin: v.chat.plugin } : null;
+  const whoGets = options(getsChat, plugin, [...(agent ? [{ label: agent.there ? agent.label : `${agent.label} (archived)`, value: AGENT }] : []), { label: agent ? "Another agent" : "An agent", value: PICK }]);
+  const choose = (to: string) => { setPicking(to === PICK); if (to !== PICK && to !== AGENT) act.run({ do: "chat", plugin: to || null }); };
   return <>
     <SettingsSection title="Slack"><Card kit={kit} testID="slack-status">
       <View style={{ ...row, flexWrap: compact ? "wrap" : "nowrap" }}>
@@ -140,7 +144,7 @@ function Connected(p: Page) {
         {v.person && v.dmUrl && !refused && <Button theme={theme} compact={compact} icon="ExternalLink" title="Open the chat" onPress={() => open(v.dmUrl!)} testID="slack-open-dm" />}
       </View>
       {v.others && v.state === "connected" && <Warning kit={kit} testID="slack-others" words="Another program is connected to this app with the same tokens, so some of your messages go there. Disconnect it there, or make new tokens in Slack." />}
-      {v.waiting.count > 0 && <Warning kit={kit} testID="slack-waiting" words={`${v.waiting.count === 1 ? "1 message has been waiting" : `${v.waiting.count} messages wait, the oldest`} for ${ago(v.waiting.oldest!)}. ${v.chat ? v.chat.there ? `${v.chat.label} hasn't taken ${v.waiting.count === 1 ? "it" : "them"} yet.` : `${v.chat.label} isn't running.` : "Choose below who gets your messages."}`} />}
+      {v.waiting.count > 0 && <Warning kit={kit} testID="slack-waiting" words={`${v.waiting.count === 1 ? "1 message has been waiting" : `${v.waiting.count} messages wait, the oldest`} for ${ago(v.waiting.oldest!)}. ${v.chat ? v.chat.there ? `${v.chat.label} hasn't taken ${v.waiting.count === 1 ? "it" : "them"} yet.` : v.chat.agent ? `${v.chat.label} is archived. Choose somebody else below.` : `${v.chat.label} isn't running.` : "Choose below who gets your messages."}`} />}
       {v.waiting.refused > 0 && <Warning kit={kit} testID="slack-refused" words={`${v.chat?.label ?? "Nobody"} refused ${v.waiting.refused === 1 ? "1 message" : `${v.waiting.refused} messages`}. ${v.waiting.refused === 1 ? "It is" : "They are"} kept and tried again now and then.`} />}
       {v.waiting.refused > 0 && <View style={row}><Button theme={theme} compact={compact} title={v.waiting.refused === 1 ? "Stop trying it" : "Stop trying them"} loading={act.doing === "let-go"} onPress={() => act.run({ do: "let-go" })} testID="slack-let-go" /></View>}
       {refused && <Keys kit={kit} v={v} onView={p.onView} only={refused} />}
@@ -148,10 +152,9 @@ function Connected(p: Page) {
     </Card></SettingsSection>
 
     {v.person && <SettingsSection title="What arrives from Slack"><View style={{ gap: 12 }}>
-      {options(getsChat, v.chat).length > 1
-        ? <SettingsCard><SettingsSelect testID="slack-chat" label="Your messages go to" hint="Whoever you pick answers in the same thread." value={v.chat?.plugin ?? NOBODY} options={options(getsChat, v.chat)} disabled={act.doing !== null} onValueChange={plugin => act.run({ do: "chat", plugin: plugin || null })} /></SettingsCard>
-        : <Card kit={kit} testID="slack-chat-none"><Text style={t.body}>Nothing here can take your messages yet.</Text><Text style={t.meta}>What you write to the app is kept until something can.</Text></Card>}
-      {(getsMenu.length > 0 || v.menu) && <SettingsCard><SettingsSelect testID="slack-menu" label="The message menu goes to" hint="Send to Paseo, under the three dots of any message in Slack. Only you can use it." value={v.menu?.plugin ?? NOBODY} options={options(getsMenu, v.menu)} disabled={act.doing !== null} onValueChange={plugin => act.run({ do: "menu", plugin: plugin || null })} /></SettingsCard>}
+      <SettingsCard><Stack on={compact} value={picking ? "" : v.chat?.label ?? ""}><SettingsSelect testID="slack-chat" label="Your messages go to" hint={v.chat ? "It answers in the same thread." : "Whoever you pick answers in the same thread. What you write is kept until then."} value={picking ? PICK : agent ? AGENT : plugin?.plugin ?? NOBODY} options={whoGets} disabled={act.doing !== null} onValueChange={choose} /></Stack></SettingsCard>
+      {picking && <Agents kit={kit} now={agent?.agent ?? null} busy={act.doing === "chat"} onPick={id => { act.run({ do: "chat", plugin: null, agent: id }); setPicking(false); }} onClose={() => setPicking(false)} />}
+      {(getsMenu.length > 0 || v.menu) && <SettingsCard><Stack on={compact} value={v.menu?.label ?? ""}><SettingsSelect testID="slack-menu" label="The message menu goes to" hint="Send to Paseo, under a message's three dots in Slack. Only you can use it." value={v.menu?.plugin ?? NOBODY} options={options(getsMenu, v.menu)} disabled={act.doing !== null} onValueChange={plugin => act.run({ do: "menu", plugin: plugin || null })} /></Stack></SettingsCard>}
     </View></SettingsSection>}
     {v.menuNeeds && <MenuNeeds {...p} />}
 
@@ -161,6 +164,9 @@ function Connected(p: Page) {
     </View>
   </>;
 }
+
+/** On a phone Paseo puts a select under its words only when both don't fit in one line. With a short value they just fit, in a column of words. A narrower row never has room for both. */
+const Stack = ({ on, value, children }: { on: boolean; value: string; children: React.ReactNode }) => <View style={on && value.length < 24 ? { width: value.length < 10 ? 250 : 300, maxWidth: "100%" } : undefined}>{children}</View>;
 
 /** The one-time code. Whoever sends it to the app is the one it answers. */
 function Hello({ kit, v, act }: Page) {
