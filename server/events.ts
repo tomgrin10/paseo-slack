@@ -55,6 +55,8 @@ export function readEnvelope(envelope: Envelope, k: Known, words = false): Read 
     if (!person || typeof dm !== "string" || !dm.startsWith("D")) return { is: "stranger", user, dm: String(dm ?? ""), ts: "", code: null };
     const press: ChatPress = { v: 1, kind: "press", id: `press:${String(p.trigger_id ?? a.action_ts)}`, app: k.app, person: { id: person, user: user!, team: k.team }, dm, ts: String(container.message_ts ?? p.message?.ts ?? ""),
       at: tsMs(String(a.action_ts ?? "0")), value: String(a.value ?? a.selected_option?.value ?? ""), action: String(a.action_id ?? "") };
+    const root = container.thread_ts ?? p.message?.thread_ts;
+    if (typeof root === "string" && root !== press.ts) press.thread = root;
     return { is: "delivery", delivery: press };
   }
   return { is: "menu", user, payload: p };

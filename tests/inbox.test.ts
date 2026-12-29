@@ -16,11 +16,11 @@ const text = (d: ChatDelivery) => d.kind === "message" ? d.text : d.value;
 
 async function setup(t: TestContext, over: Partial<InboxOptions> = {}) {
   const slack = await fakeSlack(), directory = await mkdtemp(join(tmpdir(), "paseo-slack-inbox-")), got: ChatDelivery[] = [];
-  const make = (more: Partial<InboxOptions> = {}) => new Inbox({ file: inboxFile(directory), backoff: { min: 5, max: 20 }, holdMs: 2_000, api: async () => slackApi({ token: slack.botToken, base: slack.base }),
-    read: (m, id, dm) => readHistory(m, dm, { id, user: FAKE_DEVELOPER }, known), deliver: async e => { got.push(e.delivery); }, ...over, ...more });
+  const made: Inbox[] = [], make = (more: Partial<InboxOptions> = {}) => { const i = new Inbox({ file: inboxFile(directory), backoff: { min: 5, max: 20 }, holdMs: 2_000, api: async () => slackApi({ token: slack.botToken, base: slack.base }),
+    read: (m, id, dm) => readHistory(m, dm, { id, user: FAKE_DEVELOPER }, known), deliver: async e => { got.push(e.delivery); }, ...over, ...more }); made.push(i); return i; };
   const inbox = make();
   await inbox.use(FAKE_APP);
-  t.after(async () => { await inbox.stop(); await slack.close(); await rm(directory, { recursive: true, force: true }); });
+  t.after(async () => { await Promise.all(made.map(i => i.stop())); await slack.close(); await rm(directory, { recursive: true, force: true }); });
   /** A message in the DM's history `ago` seconds old. */
   const old = (ago: number, words: string, more: Partial<Stored> = {}): string => {
     const ts = `${Math.floor(Date.now() / 1000) - ago}.000100`;
@@ -131,7 +131,7 @@ test("kept until the taker says it saved it, over a restart, in order; told once
   await until("told", () => told.length === 1);
   assert.equal((await inbox.waitingCount()).count, 2);
   await inbox.stop();
-  const again = make(); t.after(() => again.stop());
+  const again = make();
   ok = true; again.start();
   await until("passed on", () => got.length === 2);
   assert.deepEqual(got, ["one", "two"]); assert.deepEqual(told, ["one"]);
@@ -155,4 +155,12 @@ test("a button press comes once, however often Slack sends it", async t => {
   await inbox.take(d); await inbox.take(d);
   await until("there", () => got.length === 1);
   assert.equal(text(got[0]!), "yes"); assert.equal(got[0]!.person.id, ID);
+});
+test("one that is away holds up only its own, in order, and each is told about once", async t => {
+  let away = true; const got: string[] = [], told: string[] = [], lane = (e: { delivery: ChatDelivery }) => text(e.delivery)[0]!;
+  const { inbox, live } = await setup(t, { lane: async e => lane(e), tellMs: 10, waiting: async e => { told.push(text(e.delivery)); }, deliver: async e => { if (away && lane(e) !== "c") throw new Error("away"); got.push(text(e.delivery)); } }), at = Math.floor(Date.now() / 1000);
+  inbox.start(); await inbox.catchUp();
+  for (const [n, w] of ["a1", "b1", "c1", "a2", "c2", "b2"].entries()) await inbox.take(live(w, `${at}.000${100 + n}`));
+  await until("the others", () => got.length === 2); await until("told", () => told.length === 2); assert.deepEqual([got, [...told].sort()], [["c1", "c2"], ["a1", "b1"]]);
+  away = false; await until("all", () => got.length === 6); assert.deepEqual(got.filter(x => x[0] === "a"), ["a1", "a2"]); assert.deepEqual(got.filter(x => x[0] === "b"), ["b1", "b2"]); assert.equal(told.length, 2);
 });

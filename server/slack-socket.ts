@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { backoffMs } from "./backoff.ts";
+import { backoffMs, settled } from "./backoff.ts";
 import { redactAll, SlackError, type SlackApi } from "./slack-api.ts";
 
 /**
@@ -85,6 +85,7 @@ export class SlackSocket {
     this.wake();
     await this.loop;
     this.loop = null;
+    await settled([this.taking, this.pressing]);
   }
 
   private async run(): Promise<void> {

@@ -45,8 +45,8 @@ export function describe(v: SetupView): string {
     v.connected && (v.chat ? `Messages go to ${v.chat.agent ? `the agent "${v.chat.label}" (${v.chat.agent})` : v.chat.label}${v.chat.there ? "" : v.chat.agent ? ", which isn't there any more" : ", which isn't running"}.` : "Nobody is chosen to get the messages."),
     v.menu ? `The message menu goes to ${v.menu.label}${v.menu.there ? "" : ", which isn't running"}.` : null,
     v.menuNeeds ? `The message menu needs one more permission (${MENU_SCOPE}). The person adds it in Slack (steps in Settings, Slack), and a workspace admin may have to approve it. Everything else keeps working meanwhile.` : null,
-    v.waiting.count ? `${v.waiting.count} waiting to be passed on, the oldest from ${at(v.waiting.oldest!)}.` : null,
-    v.waiting.refused ? `${v.waiting.refused} ${v.chat?.label ?? "nobody"} refuses. They are kept and tried again now and then. do: chat with another choice passes them on, do: let-go drops them.` : null,
+    v.waiting.count ? `${v.waiting.count} waiting to be passed on${v.waiting.who ? ` (the oldest to ${v.waiting.who}, whose thread it is in)` : ""}, the oldest from ${at(v.waiting.oldest!)}.` : null,
+    v.waiting.refused ? `${v.waiting.refused} ${v.waiting.refuser ?? v.chat?.label ?? "nobody"} refuses. They are kept and tried again now and then. do: chat with another choice passes them on, do: let-go drops them.` : null,
     v.person ? `A picture for the app: the person makes and saves one in ${WHERE}, Give it a picture, and adds it on the app's page, ${v.pages.appLevelTokens}, under Display Information.` : null,
     v.connected && `Can be chosen: ${[...v.offers.map(o => `${o.plugin} (${[o.chat && "chat", o.menu && "menu"].filter(Boolean).join(", ")})`), "any agent (chat)"].join("; ")}.`,
     m.state === "none" ? null : m.state === "moved" ? `This app came from ${m.name} and can go back there with do: move-back.${m.why ? ` ${m.why}` : ""}`
@@ -91,7 +91,7 @@ export function slackTools(service: SlackService) {
             const to = i.agent ? { plugin: null, agent: i.agent === "me" ? agent.id : i.agent } : { plugin: i.plugin! };
             // These are a person's own messages, and any agent can call this.
             const change = await service.change(to);
-            if (change.from && change.to !== change.from && !i.confirm) return ask(`${change.from} gets what the user writes in Slack now. This gives it to ${change.to ?? "nobody"} instead, and says so in their Slack chat.`);
+            if (change.from && change.to !== change.from && !i.confirm) return ask(`${change.from} gets what the user writes in Slack now. This gives new messages to ${change.to ?? "nobody"} instead, a thread stays with whoever is in it, and it says so in their Slack chat.`);
             await service.act({ do: "chat", ...to }); return done();
           }
           case "menu":
@@ -119,11 +119,11 @@ export function slackTools(service: SlackService) {
 
 const thread = z.string().refine(t => t === "new" || !!threadIn(t), "The link of a message from Slack, or \"new\".").optional().describe("Under which message: its link, as the message from Slack ends with it. Leave it out for the one you are answering, or answered last; \"new\" for a new message.");
 const threadIn = (t: string): string | null => /^\d{1,12}\.\d{6}$/.test(t) ? t : threadOfLink(t);
-/** For the agent that gets the messages, and nobody else: checked again at every call, as an old session keeps its tools. */
+/** For the agent that gets the messages, and one that is in a thread, there: checked again at every call, as an old session keeps its tools. */
 export function agentTools(service: SlackService) {
   const at = (t: string | undefined) => t === "new" ? null : t === undefined ? t : threadIn(t);
-  const run = async (agent: string, what: (person: string) => Promise<{ sent: boolean; refused?: { words: string } }>, done: string) => {
-    const p = await service.personOf(agent), r = p ? await what(p.id) : { sent: false, refused: { words: "You don't get the messages from Slack any more, so you can't write there." } };
+  const run = async (agent: string, to: string | null | undefined, what: (person: string) => Promise<{ sent: boolean; refused?: { words: string } }>, done: string) => {
+    const may = await service.mayWrite(agent, to), r = "why" in may ? { sent: false, refused: { words: may.why } } : await what(may.person);
     return { text: r.sent ? done : `Not sent. ${r.refused?.words ?? ""}`.trim(), structuredContent: { sent: r.sent }, ...(r.sent ? {} : { isError: true }) };
   };
   return [
@@ -131,13 +131,13 @@ export function agentTools(service: SlackService) {
       name: "slack_send", title: "Write in Slack",
       description: "Write to the user in Slack, in markdown. You don't need it to answer: what you say after your last work in a turn that a message from Slack started is posted there by itself. Use it for news while you work, or when something else started the turn. Once you used it in a turn, nothing of that turn is posted by itself, so send the answer with it too.",
       input: z.object({ text: z.string().min(1).max(100_000), thread }),
-      execute: (i, { agent }) => run(agent.id, p => service.agentChat.say(agent.id, p, i.text, at(i.thread)), "Sent. From now on nothing you write in this turn is posted in Slack by itself, not even its end. If this wasn't the answer yet, send that with slack_send too."),
+      execute: (i, { agent }) => run(agent.id, at(i.thread), p => service.agentChat.say(agent.id, p, i.text, at(i.thread)), "Sent. From now on nothing you write in this turn is posted in Slack by itself, not even its end. If this wasn't the answer yet, send that with slack_send too."),
     }),
     defineAgentTool({
       name: "slack_ask", title: "Ask in Slack",
       description: "Ask the user in Slack with buttons to press. The answer comes as a message of its own, so end your turn if you can't go on without it. They can also answer in words.",
       input: z.object({ question: z.string().min(1).max(2_900), options: z.array(z.object({ label: z.string().min(1).max(75), description: z.string().max(300).optional() })).min(2).max(5), thread }),
-      execute: (i, { agent }) => run(agent.id, p => service.agentChat.ask(agent.id, p, i.question, i.options, at(i.thread)), "Asked. The answer comes as a message of its own. Nothing else you write in this turn is posted in Slack by itself: use slack_send for it."),
+      execute: (i, { agent }) => run(agent.id, at(i.thread), p => service.agentChat.ask(agent.id, p, i.question, i.options, at(i.thread)), "Asked. The answer comes as a message of its own. Nothing else you write in this turn is posted in Slack by itself: use slack_send for it."),
     }),
   ];
 }

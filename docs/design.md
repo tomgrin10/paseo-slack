@@ -37,7 +37,7 @@ the old one never takes over by itself, because "off" can just as well be a relo
 - The place to read on from moves only while connected with nothing left to read back.
 - A message older than that place that isn't known is the one unclear case. If the app wrote after it in its thread, it
   was handled and stays out. After that place this rule isn't used: a later answer there can belong to an older question.
-- A taker that is away or doesn't answer holds everything, so the order stays. One that is there and refuses a message
+- A taker that is away or doesn't answer holds everything that is for it, so the order stays. One that is there and refuses a message
   five times only holds that one: the ones behind it go on, the person is told once in its thread, and it is tried again
   after 1 minute, then ever more rarely up to once an hour, and whenever the taker starts again. Nothing is dropped until
   the person says so.
@@ -93,17 +93,30 @@ What ended while this plugin was away is looked up at the start, and so is a pro
 without any turn that shows it. Paseo's timeline doesn't say how a turn ended, so without words at its end such a turn gets
 "I can't tell how it ended". Answers are Slack `markdown` blocks, cut at 12,000 characters.
 
-**Tools.** `slack_send` and `slack_ask` (buttons) are there only for the chosen agent, and every call checks again that it
-still is. The result of each says that nothing else of this turn is posted by itself, so the answer has to go out the same
+**Tools.** `slack_send` and `slack_ask` (buttons) are there only for the chosen agent, and for one that is in a thread, which
+can write only there. Every call checks that again. The result of each says that nothing else of this turn is posted by itself, so the answer has to go out the same
 way. A session that was open before gets them once it is idle: it is opened again, never while it works. The first
 press on a question counts, and goes to the agent that asked.
 
-**Not there any more.** An archived agent gets nothing. Its messages wait in the inbox, also those that were being
-collected, and go to whoever is chosen next.
+**Not there any more.** An archived agent gets nothing. New messages for it wait in the inbox, also those that were being
+collected, and go to whoever is chosen next. Its threads go to the chosen one.
 
 **Who gets them.** They are a person's private messages, and any agent has `slack_setup`. So it first says what would change
 and asks for `confirm` when somebody else is chosen already, and every change, from Settings too, is said in the chat:
-"From now on <name> gets your messages."
+"From now on <name> gets your new messages. A thread stays with whoever is in it."
+
+## A thread stays with whoever is in it
+
+Choosing somebody else is about new messages. A reply in a thread goes to the agent or plugin that is in that thread
+(`server/threads.ts`, the newest 500), also while nobody is chosen.
+
+- Whoever got a message is in its thread. So is an agent that began one with a tool, and the chosen plugin when a message was
+  sent with `slack.send`: Paseo doesn't say which plugin called.
+- A thread nobody is known for, like one from before this was kept, goes to the chosen one, who is in it from then on.
+- The chosen one takes a thread over when its agent is archived, or its plugin refuses the message or has been away for ten
+  minutes, counted from when this run found it away (an update takes seconds, and so does a start). The thread says so once.
+- Somebody who is away holds up only what is for them. Everything else goes on, each in its order.
+- A message that was refused and set aside goes to the next one that is chosen, whoever is in its thread.
 
 ## The move
 

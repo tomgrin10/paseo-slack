@@ -269,7 +269,7 @@ test("one message that is refused doesn't hold up the ones behind it: said once,
   assert.equal(said()[0]!.body.thread_ts, poison); assert.equal(said().length, 1);
   assert.deepEqual([(await s.setup()).waiting.count, (await s.setup()).waiting.refused], [0, 1]);
   well = true; await until("taken in the end", () => got.length === 4);
-  assert.equal((await s.setup()).waiting.refused, 0);
+  await until("nothing left", async () => (await s.setup()).waiting.refused === 0);
   well = false; slack.say("poison"); await until("set aside", async () => (await s.setup()).waiting.refused === 1);
   await s.act({ do: "let-go" }); assert.equal((await s.setup()).waiting.refused, 0);
 });
@@ -286,4 +286,36 @@ test("a taker that is away gets everything in order once it is back, however lon
 test("only this computer can stand in for Slack", () => {
   assert.equal(apiBase("http://127.0.0.1:9/api"), "http://127.0.0.1:9/api");
   for (const bad of ["https://slack.example.com/api", "http://127.0.0.1.example.com", "x"]) assert.equal(apiBase(bad), "https://slack.com/api");
+});
+
+test("it stops only when a post that is under way is written down and what it began has its owner, so the next worker doesn't post it again", async t => {
+  const { s, slack, folder, pair } = await computer(t);
+  await pair(); await until("answered", () => slack.posts().length === 1);
+  const free = slack.hold("chat.postMessage"); let stopped = false;
+  const sending = s.send({ key: "late", text: "Done.", thread: null });
+  await until("it is being posted", () => slack.posts().length === 2);
+  const stopping = s.stop().then(() => { stopped = true; });
+  await new Promise(r => setTimeout(r, 60));
+  assert.equal(stopped, false); assert.ok(await stat(join(folder, "worker.lock")), "the next worker still waits");
+  free(); await stopping;
+  assert.match(await readFile(join(folder, "sent.json"), "utf8"), /"late"/);
+  assert.equal((await sending).sent, true);
+});
+test("nor does it write an old choice over a new one: the look at the app's rights is over first", async t => {
+  const { s, slack, folder, pair } = await computer(t);
+  await pair(); await until("answered", () => slack.posts().length === 1);
+  const before = slack.calls.filter(c => c.method === "auth.test").length, free = slack.hold("auth.test"); let stopped = false;
+  slack.disconnect(); await until("it asks", () => slack.calls.filter(c => c.method === "auth.test").length > before);
+  const stopping = s.stop().then(() => { stopped = true; });
+  await new Promise(r => setTimeout(r, 60));
+  assert.equal(stopped, false); assert.ok(await stat(join(folder, "worker.lock")));
+  free(); await stopping;
+});
+test("a post that never gets an answer doesn't keep it from stopping", async t => {
+  const { s, slack, pair } = await computer(t);
+  await pair(); await until("answered", () => slack.posts().length === 1);
+  const free = slack.hold("chat.postMessage"); t.after(free);
+  void s.send({ key: "stuck", text: "Done.", thread: null }); await until("it is being posted", () => slack.posts().length === 2);
+  const at = Date.now(); await s.stop();
+  assert.ok(Date.now() - at < 10_000);
 });

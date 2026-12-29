@@ -40,6 +40,8 @@ export class Out {
     this.going.set(i.key, run);
     return run;
   }
+  /** What is being posted now, until it is written down. */
+  posting(): Promise<unknown>[] { return [...this.going.values()]; }
   private async sendOnce(i: SendInput): Promise<z.input<typeof sendRpc.output>> {
     const refuse = (refused: Refusal) => ({ sent: false, ts: null, dm: null, refused });
     const to = await this.o.to(i.person);
