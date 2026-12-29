@@ -24,6 +24,7 @@ test("Slack's own example of a signature", async () => {
 test("a person's words reach their computer only, and the answer their chat only", async () => {
   const { t, l, got } = await dana(), sam: string[] = [];
   await t.join(SAM, async e => { sam.push(words(e)); });
+  await t.post(t.message("from another chat", { ...DANA, dm: "D0OTHER001" })); assert.equal((await t.store.list("item:")).size, 0);
   await t.post(t.message("Is the deploy done?")); await t.post(t.message("Good morning", SAM));
   await until("both", () => got.length === 1 && sam.length === 1);
   assert.deepEqual([got, sam], [["Is the deploy done?"], ["Good morning"]]);
@@ -145,6 +146,8 @@ test("joining: the relay knows half a code, and an account counts only after the
   assert.equal(await l.join("not a line"), false);
   await l.join(writeLine(t.line)); await until("a code", () => l.status().state === "joining");
   const code = l.status().code!, half = code.slice(0, 4);
+  // An account that sent no code can't be asked for.
+  await assert.rejects((l as unknown as { ask(a: unknown): Promise<unknown> }).ask({ do: "claim", user: SAM.user }), /no_code_from_them/);
   assert.match(code, /^[2-9A-Z]{4}-[2-9A-Z]{4}$/);
   assert.ok(!t.sent.join().includes(code.slice(5)) && !t.store.dump().includes(code.slice(5)), "the second half stays here");
   await t.post(t.message(`${half}-2222`, SAM)); await t.post(t.message(code), { secret: "e".repeat(32) });
@@ -201,6 +204,10 @@ test("another program at the relay's address, and a computer without the key", a
   const said: { t: string; why?: string }[] = [], c = t.relay.connect({ send: m => said.push(m), close: () => undefined });
   await c.receive({ t: "hello", v: 1, nonce: "0".repeat(64), device: id, proof: "AAAA" });
   assert.deepEqual(said.map(m => m.why ?? m.t), ["hello", "refused"]);
+  // One that says yes to everybody, but can't prove it is the relay from the line.
+  await l.stop(); t.relay = { connect: (w: { send(m: unknown): void }) => { w.send({ t: "hello", v: 1, nonce: "0".repeat(64) }); return { receive: async () => { w.send({ t: "ready", proof: "AAAA", state: "joined", owner: false }); }, closed: () => undefined }; } } as never;
+  await l.start(); await until("seen through", () => /isn't the relay/.test(String(l.status().lastError))); assert.notEqual(l.status().state, "connected");
+  t.restart();
   // Nothing before the hello.
   const early: { t: string; why?: string }[] = [], e = t.relay.connect({ send: m => early.push(m), close: () => undefined });
   await e.receive({ t: "ask", id: 1, ask: { do: "people" } }); assert.equal(early[1]!.why, "refused");
