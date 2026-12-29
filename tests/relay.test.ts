@@ -241,13 +241,49 @@ test("what couldn't be saved comes again; what the relay couldn't save, Slack br
 
 test("a file of one's own messages only, from Slack's file host only, and marked as not checked", async () => {
   const { t, l, got } = await dana(), sam = await t.join(SAM), url = "https://files.slack.com/files-pri/T0-F1/plan.png", big = new Uint8Array(700_000).fill(7);
-  t.slack.files.set(url, big);
+  t.file("F1", url, big);
   await t.post(t.message("look", DANA, { files: [{ id: "F1", name: "plan.png", url_private: url }, { id: "F2", name: "x", url_private: "https://files.slack.com.example.com/x" }, { id: "F3", name: "x", url_private: "https://files.slack.com@example.com/x" }] }));
   await until("came", () => got.length === 1);
   const f = await l.file("F1");
   assert.equal(f.checked, false); assert.equal(Buffer.compare(Buffer.from(f.bytes), Buffer.from(big)), 0);
   for (const no of [l.file("F2"), l.file("F3"), sam.file("F1")]) await assert.rejects(no, /file_not_found/);
   await assert.rejects(sam.update({ ts: (await l.post({ key: "p", text: "hers" })).ts, text: "changed" }), /not_ours/);
+  await t.end();
+});
+
+// What stands in a message only says which file is meant.
+const THEIRS = "https://files.slack.com/files-pri/T0-F1/theirs.png", named = { id: "F1", name: "theirs.png", user: DANA.user, url_private: THEIRS };
+const inside = { message_blocks: [{ message: { user: SAM.user, files: [named] } }] }, forward = { is_share: true, is_msg_unfurl: true, from_url: "https://acme.slack.com/archives/D0SAMDM001/p1", channel_id: SAM.dm };
+for (const [what, more, code] of [
+  ["a file of the message itself", { files: [named] }, /not_their_file/],
+  ["files in an attachment", { attachments: [{ files: [named] }] }, /not_their_file/],
+  ["a message in an attachment", { attachments: [inside] }, /not_their_file/],
+  ["a forwarded message", { attachments: [{ ...forward, files: [named], ...inside }] }, /not_their_file/],
+  ["a link in the text", { text: `see ${THEIRS}` }, /file_not_found/],
+] as const) test(`somebody else's file isn't served: ${what}`, async () => {
+  const { t, l, got } = await dana(); await t.join(SAM); t.file("F1", THEIRS, new Uint8Array(10), SAM);
+  const body = JSON.parse(t.message("look")); Object.assign(body.event, more);
+  await t.post(JSON.stringify(body)); await until("came", () => got.length === 1);
+  await assert.rejects(l.file("F1"), code);
+  assert.deepEqual(t.slack.loaded, []); assert.ok(!t.got.some(m => m.t === "part"));
+  await t.end();
+});
+test("a file is served when Slack says this person sent it, or that it is in their chat with the app, and never without asking Slack", async () => {
+  const { t, l, got } = await dana(), own = "https://files.slack.com/files-pri/T0-F1/own.png"; t.file("F1", own, new Uint8Array(10));
+  // The message names another address: the one Slack has counts.
+  t.slack.files.set(THEIRS, new Uint8Array(99));
+  await t.post(t.message("look", DANA, { files: [named] })); await until("came", () => got.length === 1);
+  assert.equal((await l.file("F1")).bytes.length, 10); assert.deepEqual(t.slack.loaded, [own]);
+  t.file("F1", own, new Uint8Array(10), SAM, [SAM.dm, DANA.dm]); assert.equal((await l.file("F1")).bytes.length, 10);
+  t.slack.loaded.length = 0;
+  for (const [r, code] of [
+    [{ id: "F1", user: SAM.user, ims: [SAM.dm], url: own }, /not_their_file/], [{ id: "F1", user: null, ims: [], url: own }, /not_their_file/],
+    [{ id: "F2", user: DANA.user, ims: [DANA.dm], url: own }, /not_their_file/], [{ id: "F1", user: DANA.user, ims: [], url: null }, /file_not_found/],
+    [{ id: "F1", user: DANA.user, ims: [], url: "https://files.slack.com.example.com/x" }, /file_not_found/],
+    [Object.assign(new Error("network"), { code: "network", status: 0 }), /network/], [Object.assign(new Error("http_429"), { code: "http_429", status: 429 }), /http_429/],
+  ] as const) { t.slack.records.set("F1", r as never); await assert.rejects(l.file("F1"), code); }
+  t.slack.records.delete("F1"); await assert.rejects(l.file("F1"), /not_their_file/);
+  assert.deepEqual(t.slack.loaded, []);
   await t.end();
 });
 
@@ -315,7 +351,7 @@ test("the connection closes just when the person says it's them: it goes on by i
 
 test("a large file comes in pieces, and never more at once than the computer has room for", async () => {
   const { t, l, got } = await dana(), url = "https://files.slack.com/files-pri/T0-F9/film.mp4", big = new Uint8Array(12 * 1024 * 1024).map((_, i) => i % 251);
-  t.slack.files.set(url, big);
+  t.file("F9", url, big);
   await t.post(t.message("look", DANA, { files: [{ id: "F9", name: "film.mp4", url_private: url }] })); await until("came", () => got.length === 1);
   let ahead = 0, most = 0; const push = t.got.push.bind(t.got), sent = t.sent.push.bind(t.sent);
   t.got.push = (...m) => { for (const x of m) if (x.t === "part") most = Math.max(most, ++ahead); return push(...m); };

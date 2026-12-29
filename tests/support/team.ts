@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MemoryStore, Relay, type Wire } from "../../relay/core.ts";
+import { MemoryStore, Relay, type FileRecord, type Wire } from "../../relay/core.ts";
 import { deviceId, makeKeys, PING, PONG, publicKeys, slackSignature, utf8, writeLine, type FromRelay, type TeamLine } from "../../shared/relay/protocol.ts";
 import { RelayLink, type LinkOptions } from "../../server/relay/link.ts";
 import { dmEvent, FAKE_APP, FAKE_TEAM, pressPayload } from "./fake-slack.ts";
@@ -13,13 +13,15 @@ export const OWNER = { user: "U0OWNER001", dm: "D0OWNERDM1" }, DANA = { user: "U
 /** A relay, a stand-in for Slack on both its sides, and computers on lines in memory. */
 export async function team() {
   const clock = { now: 1_800_000_000_000 }, store = new MemoryStore(), key = (await makeKeys()).sign, ownerKeys = await makeKeys(), ownerId = await deviceId(publicKeys(ownerKeys)), wakes: number[] = [], logs: string[] = [], sent: string[] = [], got: FromRelay[] = [];
-  const slack = { posts: [] as { channel: string; text: string; ts: string; thread_ts?: string; blocks?: unknown }[], updates: [] as { channel: string; ts: string; text: string }[], files: new Map<string, Uint8Array>(), /** What the relay says when a code comes: apart, so a test counts its own. */ codes: [] as { channel: string; text: string }[], fail: null as Error | null, views: [] as { op: string; to: string; view: any }[] };
+  const slack = { posts: [] as { channel: string; text: string; ts: string; thread_ts?: string; blocks?: unknown }[], updates: [] as { channel: string; ts: string; text: string }[], files: new Map<string, Uint8Array>(), /** What Slack has on a file, by its id, and the addresses the relay loaded from. */ records: new Map<string, FileRecord | Error>(), loaded: [] as string[], /** What the relay says when a code comes: apart, so a test counts its own. */ codes: [] as { channel: string; text: string }[], fail: null as Error | null, views: [] as { op: string; to: string; view: any }[] };
   let count = 0, triggers = 0;
   const make = () => new Relay({
     store, key, address: ADDRESS, door: DOOR, now: () => clock.now, log: l => logs.push(l), owner: ownerId, wake: at => { wakes.push(at); },
     slack: bot => ({
       post: async a => { if (slack.fail) throw slack.fail; if (a.text.startsWith("This code connects")) { slack.codes.push(a); return { ts: "1700000000.000001" }; } const ts = `${Math.floor(clock.now / 1000)}.${String(++count).padStart(6, "0")}`; slack.posts.push({ ...a, ts }); return { ts }; },
-      update: async a => { slack.updates.push(a); }, open: async a => { slack.views.push({ op: "open", to: a.trigger_id, view: a.view }); }, view: async a => { slack.views.push({ op: "update", to: a.view_id, view: a.view }); }, file: async function* (url) { yield slack.files.get(url)!; },
+      update: async a => { slack.updates.push(a); }, open: async a => { slack.views.push({ op: "open", to: a.trigger_id, view: a.view }); }, view: async a => { slack.views.push({ op: "update", to: a.view_id, view: a.view }); }, 
+      info: async file => { const r = slack.records.get(file); if (r instanceof Error) throw r; return r ?? null; },
+      file: async function* (url) { slack.loaded.push(url); yield slack.files.get(url)!; },
     }),
   });
   const t = {
@@ -58,6 +60,8 @@ export async function team() {
       const timestamp = String(Math.floor((o.at ?? clock.now) / 1000)), bytes = utf8(body);
       return t.relay.intake(o.path ?? ADDRESS, { timestamp, signature: o.signature ?? await slackSignature(o.secret ?? SECRET, timestamp, bytes) }, bytes);
     },
+    /** A file somebody sent, as Slack has it. `ims`: the direct chats it is in. */
+    file(id: string, url: string, bytes: Uint8Array, who = DANA, ims = [who.dm]) { slack.files.set(url, bytes); slack.records.set(id, { id, user: who.user, ims, url }); },
     ts: (() => { let n = 0; return () => `${Math.floor(clock.now / 1000)}.${String(++n).padStart(6, "0")}`; })(),
     message: (words: string, who = DANA, o: Parameters<typeof dmEvent>[1] = {}) => JSON.stringify(dmEvent(words, { user: who.user, channel: who.dm, ts: t.ts(), ...o })),
     press: (value: string, ts: string, blocks: unknown, who = DANA) => { const p = pressPayload(value, { user: who.user, channel: who.dm, ts }); return `payload=${encodeURIComponent(JSON.stringify({ ...p, message: { ts, blocks: t.withIds(blocks, slack.posts.find(p => p.ts === ts)?.blocks) }, actions: [{ ...p.actions[0], action_ts: t.ts() }] }))}`; },

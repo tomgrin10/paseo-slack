@@ -17,18 +17,20 @@ const text = (s: string) => JSON.stringify(s);
 export type Said = { host: string; path: string; token: string | null; body: Record<string, unknown> };
 /** Slack as the relay sees it: posts, changes and files. */
 export async function slackHost() {
-  const said: Said[] = [], files = new Map<string, Uint8Array>(), answers: { status: number; headers?: Record<string, string>; body: unknown }[] = []; let ts = 0;
+  const said: Said[] = [], files = new Map<string, Uint8Array>(), /** What files.info says of a file, by its id. */ records = new Map<string, Record<string, unknown>>(), answers: { status: number; headers?: Record<string, string>; body: unknown }[] = [], /** Somebody's own chat with the app: where a post to the person arrives. */ chats = new Map<string, string>(); let ts = 0;
   const read = async (r: IncomingMessage) => { const all: Buffer[] = []; for await (const b of r) all.push(b as Buffer); return Buffer.concat(all).toString(); };
   const server = createServer(async (r, s) => {
-    const body = await read(r), host = String(r.headers.host), path = String(r.url);
-    said.push({ host, path, token: /^Bearer (.+)$/.exec(r.headers.authorization ?? "")?.[1] ?? null, body: body ? JSON.parse(body) : {} });
+    const body = await read(r), host = String(r.headers.host), path = String(r.url), form = /^application\/x-www-form-urlencoded/.test(r.headers["content-type"] ?? "");
+    said.push({ host, path, token: /^Bearer (.+)$/.exec(r.headers.authorization ?? "")?.[1] ?? null, body: !body ? {} : form ? Object.fromEntries(new URLSearchParams(body)) : JSON.parse(body) });
     const next = answers.shift();
     if (next) { s.writeHead(next.status, { "content-type": "application/json", ...next.headers }); return s.end(JSON.stringify(next.body)); }
     if (host === "files.slack.com") { const f = files.get(path); s.writeHead(f ? 200 : 404, { "content-type": f ? "image/png" : "text/plain" }); return s.end(f); }
-    s.writeHead(200, { "content-type": "application/json" }); s.end(JSON.stringify({ ok: true, ts: `1800000000.${String(++ts).padStart(6, "0")}` }));
+    // Slack reads no JSON here.
+    if (path === "/api/files.info") { const file = form ? records.get(new URLSearchParams(body).get("file") ?? "") : undefined; s.writeHead(200, { "content-type": "application/json" }); return s.end(JSON.stringify(file ? { ok: true, file } : { ok: false, error: form ? "file_not_found" : "invalid_arguments" })); }
+    s.writeHead(200, { "content-type": "application/json" }); s.end(JSON.stringify({ ok: true, ts: `1800000000.${String(++ts).padStart(6, "0")}`, ...(path === "/api/chat.postMessage" && !form ? { channel: chats.get(JSON.parse(body).channel) ?? JSON.parse(body).channel } : {}) }));
   });
   await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
-  return { said, files, answers, port: (server.address() as AddressInfo).port, posts: () => said.filter(x => x.path === "/api/chat.postMessage").map(x => x.body), close: () => { server.closeAllConnections(); return new Promise(r => server.close(r)); } };
+  return { said, files, records, answers, chats, port: (server.address() as AddressInfo).port, posts: () => said.filter(x => x.path === "/api/chat.postMessage").map(x => x.body), close: () => { server.closeAllConnections(); return new Promise(r => server.close(r)); } };
 }
 async function freePort() { const s = createServer(); await new Promise<void>(r => s.listen(0, "127.0.0.1", r)); const { port } = s.address() as AddressInfo; await new Promise(r => s.close(r)); return port; }
 

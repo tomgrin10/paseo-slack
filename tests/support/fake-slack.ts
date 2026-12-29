@@ -8,6 +8,8 @@ import type { AddressInfo } from "node:net";
 
 export const FAKE_TEAM = { id: "T0ACME0001", name: "Acme Example" };
 export const FAKE_APP = "A0ACME0042";
+/** The key that makes apps, and what the new app is given. */
+export const STRONG = `xoxe.xoxp-1-${"s".repeat(60)}`, CLIENT = "1111111111.2222222222", CLIENT_SECRET = "c1".repeat(16), SIGNING = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 export const FAKE_BOT_USER = "U0ACMEB0T1";
 export const FAKE_DEVELOPER = "U0DANA0007";
 
@@ -34,7 +36,7 @@ export type FakeSlack = {
   /** Revoke both tokens: every call then answers invalid_auth. */
   revoke(): void;
   /** The next `count` calls of `method` fail this way. */
-  fail(method: string, how: { error?: string; status?: number; retryAfter?: number }, count?: number, /** So many calls work before. */ after?: number): void;
+  fail(method: string, how: { error?: string; errors?: unknown[]; status?: number; retryAfter?: number }, count?: number, /** So many calls work before. */ after?: number): void;
   /** Every answer to `method` waits this long (a check in progress); 0 ends it. */
   slow(method: string, ms: number): void;
   /** The next call to `method` waits for its answer until the returned function is called. */
@@ -64,6 +66,8 @@ export type FakeSlack = {
   scopes: string[];
   /** Host a file; returns its url_private_download. scope: false answers as an app without files:read (a sign-in page); lie: no content-length. */
   file(name: string, bytes: Uint8Array, o?: { type?: string; scope?: boolean; lie?: boolean }): string;
+  /** The key that makes apps. `user`: whose it is, or null when Slack doesn't say. `ends`: auth.revoke works on it. */
+  strong: { user: string | null; ends: boolean; ended: boolean; made: Record<string, any>[]; codes: Map<string, { user: string; app?: string; team?: string }> };
   close(): Promise<void>;
 };
 
@@ -100,9 +104,9 @@ function parse(buffer: Buffer, on: (opcode: number, data: Buffer) => void): Buff
 export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): Promise<FakeSlack> {
   const appToken = `xapp-1-${FAKE_APP}-1111111111-${"f".repeat(40)}`;
   const botToken = `xoxb-1111111111-2222222222-${"a".repeat(24)}`;
-  const calls: Call[] = [];
+  const calls: Call[] = [], strong: FakeSlack["strong"] = { user: FAKE_DEVELOPER, ends: true, ended: false, made: [], codes: new Map() };
   const sockets: Socket[] = [];
-  const failures = new Map<string, { how: { error?: string; status?: number; retryAfter?: number }; count: number; after: number }>();
+  const failures = new Map<string, { how: { error?: string; errors?: unknown[]; status?: number; retryAfter?: number }; count: number; after: number }>();
   const appTokens = new Set([appToken]), botTokens = new Map([[botToken, FAKE_BOT_USER]]);
   const slowed = new Map<string, number>(), stalls = new Map<string, number>();
   const holds = new Map<string, Promise<void>[]>();
@@ -150,7 +154,21 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
     else if (f && f.count > 0) {
       f.count--;
       if (f.how.status) return reply(res, f.how.status, { ok: false, error: f.how.error ?? "ratelimited" }, f.how.retryAfter ? { "retry-after": String(f.how.retryAfter) } : {});
-      return reply(res, 200, { ok: false, error: f.how.error ?? "internal_error" });
+      return reply(res, 200, { ok: false, error: f.how.error ?? "internal_error", ...(f.how.errors ? { errors: f.how.errors } : {}) });
+    }
+    if (method === "oauth.v2.access") {
+      const c = strong.codes.get(String(body.code)), app = strong.made.at(-1);
+      if (body.client_id !== CLIENT || body.client_secret !== CLIENT_SECRET) return reply(res, 200, { ok: false, error: "invalid_client_id" });
+      if (!c || !app?.oauth_config.redirect_urls.includes(body.redirect_uri)) return reply(res, 200, { ok: false, error: "invalid_code" });
+      strong.codes.delete(String(body.code));
+      return reply(res, 200, { ok: true, access_token: botToken, token_type: "bot", scope: scopes.join(","), app_id: c.app ?? FAKE_APP, team: { id: c.team ?? FAKE_TEAM.id, name: FAKE_TEAM.name }, authed_user: { id: c.user }, is_enterprise_install: false });
+    }
+    if (token === STRONG) {
+      if (strong.ended) return reply(res, 200, { ok: false, error: "token_revoked" });
+      if (method === "auth.test") return reply(res, 200, strong.user ? { ok: true, url: "https://acme-example.slack.com/", team: FAKE_TEAM.name, team_id: FAKE_TEAM.id, user: "dana", user_id: strong.user } : { ok: false, error: "not_allowed_token_type" });
+      if (method === "auth.revoke") { strong.ended = strong.ends; return reply(res, 200, strong.ends ? { ok: true, revoked: true } : { ok: false, error: "not_allowed_token_type" }); }
+      if (method === "apps.manifest.create") { strong.made.push(JSON.parse(String(body.manifest))); return reply(res, 200, { ok: true, app_id: FAKE_APP, credentials: { client_id: CLIENT, client_secret: CLIENT_SECRET, verification_token: "unused", signing_secret: SIGNING }, oauth_authorize_url: "https://slack.com/oauth/v2/authorize" }); }
+      return reply(res, 200, { ok: false, error: "not_allowed_token_type" });
     }
     if (revoked || (!appTokens.has(token ?? "") && !botTokens.has(token ?? ""))) return reply(res, 200, { ok: false, error: "invalid_auth" });
     if (method === "apps.connections.open") {
@@ -215,7 +233,7 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
   await new Promise<void>(resolve => server.listen(wanted, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
   return {
-    base: `http://127.0.0.1:${port}/api`, appToken, botToken, calls, sockets, scopes, dm, answers,
+    base: `http://127.0.0.1:${port}/api`, appToken, botToken, calls, sockets, scopes, dm, answers, strong,
     get page() { return page_; }, set page(n) { page_ = n; },
     get connections() { return connections; }, set connections(n) { connections = n; },
     most: () => most,

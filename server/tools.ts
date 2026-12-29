@@ -45,6 +45,7 @@ function inTeam(r: NonNullable<SetupView["relay"]>): string {
 /** The user's own relay for a team. */
 function sharing(s: SetupView["share"]): string | null {
   const why = s.trouble ? `${s.trouble.problem} ${s.trouble.fix}` : "", which = s.accounts.length ? ` Accounts: ${s.accounts.map(a => `${a.name} (${a.id})`).join("; ")}.` : "";
+  if (s.quick) return quickly(s.quick, s);
   switch (s.state) {
     case "none": return why ? `The relay for the team wasn't made. ${why}${which}` : null;
     case "making": return "The relay for the team is being made.";
@@ -52,6 +53,18 @@ function sharing(s: SetupView["share"]): string | null {
       return `The relay is at ${s.host}, and its address doesn't answer yet. ${s.late ? `This takes longer than usual. ${s.late.problem} ${s.late.fix}` : "That usually takes 1 to 2 minutes. Look again."}`;
     case "app": return `The relay runs at ${s.host}. Next the user makes the Slack app with the link in ${WHERE}, and installs it. On its Event Subscriptions page the Request URL has to say Verified (if not: Retry), and Enable Events and Delayed Events have to be on and saved.${s.slack ? s.slack.asked ? " Slack found the relay already." : " Slack hasn't found the relay yet." : ""}${s.slack && s.slack.came !== "nothing" ? ` Since the code is shown, ${s.slack.came === "code" ? "another code" : "a message without the code"} came.` : ""} Then its signing secret (Basic Information) and its bot token (Install App) go into ${WHERE}, or are attached as secrets for do: share-app.`;
     default: return `The team's relay runs from here, at ${s.host}. The user copies the line for the team in ${WHERE} and sends it to people directly. It holds a key, so it never belongs in a chat with an agent.`;
+  }
+}
+/** The user does these on the page: they accept Cloudflare's terms, and the key from Slack can change every app they have. */
+function quickly(q: NonNullable<SetupView["share"]["quick"]>, s: SetupView["share"]): string {
+  const own = `Only the user can do that, in ${WHERE}.`;
+  switch (q.step) {
+    case "making": return "Cloudflare is making the relay for the team. That takes a minute or two.";
+    case "claim": return q.claim ? `The relay is made. The user has to keep it at Cloudflare until ${new Date(q.until!).toISOString()}, else Cloudflare deletes it. ${own}` : `The time to keep the relay at Cloudflare is over. ${WHERE} asks the user whether Cloudflare shows it in their account. ${own}`;
+    case "starting": return `The relay is kept, and its address has to answer for a minute, so that Slack finds it. ${s.late ? `${s.late.problem} ${s.late.fix}` : "Look again."}`;
+    case "key": return `The relay runs at ${s.host}. Next Slack makes the app from a key that the user copies there and pastes in ${WHERE}. That key can change every app they have: never take it in a chat or as a secret. ${own}`;
+    case "allow": return `The Slack app is made. The user presses Open Slack in ${WHERE}, then Allow. ${own}${q.wrong ? ` The last try: ${q.wrong}` : ""}`;
+    default: return "The Slack app is installed. The user connects their account next.";
   }
 }
 /** The plugin forgets it, but at Cloudflare it goes on for ever. */
@@ -62,6 +75,7 @@ export function describe(v: SetupView): string {
   const m = v.move;
   const lines = [
     sharing(v.share),
+    v.share.keyLeft ? `The key the user made at Slack ${v.share.keyLeft.ended ? "is ended, but still listed there" : "may still work"}. They delete it at the bottom of https://api.slack.com/apps , and say so in ${WHERE}.` : null,
     v.share.update === "old" ? `There is a newer version of the relay. do: share-update, with a Cloudflare token.` : v.share.update ? "The newer relay is there, and Cloudflare switches to it within a few minutes." : null,
     v.relay ? inTeam(v.relay) : v.share.state !== "none" ? null : !v.connected ? notYet(v)
       : v.state === "connected" ? `Connected to ${v.team} as app ${v.app}.`
@@ -85,7 +99,7 @@ export function describe(v: SetupView): string {
   return lines.filter(Boolean).join("\n");
 }
 /** What an agent gets as data: the page without the long manifest, links to make an app, and the code itself. */
-const data = ({ manifest: _m, createLink: _c, code, relay, share, ...v }: SetupView) => ({ ...v, share: { state: share.state, host: share.host, tokenLink: share.tokenLink, tokensPage: share.tokensPage, update: share.update, late: share.late, slack: share.slack, trouble: share.trouble, accounts: share.accounts }, relay: relay && { ...relay, code: relay.code && "shown in Settings" }, code: code && { state: code.state, expiresAt: code.expiresAt } });
+const data = ({ manifest: _m, createLink: _c, code, relay, share, ...v }: SetupView) => ({ ...v, share: { state: share.state, step: share.quick?.step ?? null, keyLeft: share.keyLeft, host: share.host, tokenLink: share.tokenLink, tokensPage: share.tokensPage, update: share.update, late: share.late, slack: share.slack, trouble: share.trouble, accounts: share.accounts }, relay: relay && { ...relay, code: relay.code && "shown in Settings" }, code: code && { state: code.state, expiresAt: code.expiresAt } });
 
 const LEAVES = "This takes this computer out of the team's Slack app and forgets who it answers. Messages that still wait to be passed on are dropped. To come back, the user needs the line for the team, a new code and another OK.";
 /** What can't simply be pressed again: told first, done with `confirm`. */
@@ -148,7 +162,7 @@ export function slackTools(service: SlackService) {
             return done();
           case "share": {
             const v = await service.setup();
-            if (!i.tokenFile) return no(`Ask the user to open ${v.share.tokenLink} , create the token and attach it as a secret, or to paste it in ${WHERE}.`);
+            if (!i.tokenFile) return no(`Easiest: the user opens ${WHERE}, Share one app with my team, and presses Set it up. That needs no token. Or they open ${v.share.tokenLink} , create the token and attach it as a secret.`);
             if (!i.confirm) return ask("This puts a small program, the relay, on the user's Cloudflare account. It will hold one Slack app for the whole team, and whoever runs it can read what people write to that app, and the messages they use its menu on.");
             await service.shareFile(i.tokenFile, i.account);
             const { share } = await service.setup(); return share.trouble ? no(sharing(share)!) : done(tokenOver(share));

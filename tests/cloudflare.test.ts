@@ -80,9 +80,18 @@ test("on Cloudflare: joining, a message, its answer, a file, and a restart in be
   const a = await l.post({ key: "a", text: "Yes." }), again = await l.post({ key: "a", text: "Yes." }); assert.equal(a.ts, again.ts);
   assert.deepEqual(own(c), [{ channel: DANA.dm, text: "Yes.", unfurl_links: false, unfurl_media: false }]);
   assert.deepEqual([c.slack.said.at(-1)!.host, c.slack.said.at(-1)!.token], ["slack.com", BOT]);
-  const big = new Uint8Array(6 * 1024 * 1024).map((_, i) => i % 251); c.slack.files.set("/files-pri/T0-F1/plan.png", big);
+  const big = new Uint8Array(6 * 1024 * 1024).map((_, i) => i % 251); c.slack.files.set("/files-pri/T0-F1/plan.png", big); c.slack.records.set("F1", { id: "F1", user: DANA.user, ims: [], url_private: "https://files.slack.com/files-pri/T0-F1/plan.png" });
   await c.post(c.message("look", DANA, { files: [{ id: "F1", name: "plan.png", url_private: "https://files.slack.com/files-pri/T0-F1/plan.png" }] })); await until("came", () => got.length === 2);
   assert.equal(Buffer.compare(Buffer.from((await l.file("F1")).bytes), Buffer.from(big)), 0);
+  // Slack's record of the file decides, whatever the message said: somebody else's, then the same one in this person's chat.
+  const loads = () => c.slack.said.filter(s => s.host === "files.slack.com").length, before = loads(), theirs = { ...c.slack.records.get("F1"), user: OWNER.user };
+  c.slack.records.set("F1", theirs); await assert.rejects(l.file("F1"), /not_their_file/);
+  for (const error of ["not_visible", "access_denied"]) { c.slack.answers.push({ status: 200, body: { ok: false, error } }); await assert.rejects(l.file("F1"), /not_their_file/); }
+  c.slack.answers.push({ status: 200, body: { ok: false, error: "file_deleted" } }); await assert.rejects(l.file("F1"), /file_not_found/);
+  c.slack.answers.push({ status: 429, headers: { "retry-after": "7" }, body: {} }); await assert.rejects(l.file("F1"), (e: { status?: number }) => e.status === 429);
+  c.slack.answers.push({ status: 200, body: { ok: true } }); await assert.rejects(l.file("F1"), /not_their_file/);
+  assert.equal(loads(), before, "nothing of it was loaded");
+  c.slack.records.set("F1", { ...theirs, ims: [DANA.dm] }); assert.equal((await l.file("F1")).bytes.length, big.length);
   // The machine it ran on is gone, with a message that waits.
   await l.stop(); await c.post(c.message("wait for me")); await c.w.kill(); await c.w.start(); await l.start();
   await until("came after the restart", () => got.length === 3); assert.equal(got[2], "wait for me");
@@ -100,7 +109,7 @@ test("on Cloudflare: Slack refuses, says slow down, or sends its sign-in page", 
   assert.ok(!c.slack.said.some(s => s.host === "example.com"), "the key never follows to another place");
   assert.ok((await l.post({ key: "1", text: "x" })).ts, "the same key goes out once it can");
   await c.post(c.message("look", DANA, { files: [{ id: "F1", name: "plan.png", url_private: "https://files.slack.com/files-pri/T0-F1/plan.png" }] })); await until("came", () => got.length === 1);
-  c.slack.answers.push({ status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: "sign in" });
+  c.slack.answers.push({ status: 200, body: { ok: true, file: { id: "F1", user: DANA.user, ims: [], url_private: "https://files.slack.com/files-pri/T0-F1/plan.png" } } }, { status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: "sign in" });
   await assert.rejects(l.file("F1"), /file_not_available/);
 });
 

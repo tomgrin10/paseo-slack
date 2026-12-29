@@ -92,7 +92,7 @@ test("many waiting codes keep nobody new from joining, and take no place from so
 });
 test("only four files at once for one computer: the plugin waits its turn, and the relay refuses more", async () => {
   const t = await team(), l = await t.join(DANA), url = "https://files.slack.com/files-pri/T0-F1/a.png", go: (() => void)[] = []; let open = 0;
-  t.slack.files.get = (() => { open++; return new Promise<Uint8Array>(r => { go.push(() => r(new Uint8Array([1]))); }); }) as never;
+  t.file("F1", url, new Uint8Array()); t.slack.files.get = (() => { open++; return new Promise<Uint8Array>(r => { go.push(() => r(new Uint8Array([1]))); }); }) as never;
   await t.post(t.message("x", DANA, { files: [{ id: "F1", name: "a", url_private: url }] })); await until("known", async () => (await t.store.list("file:")).size === 1);
   const ten = Array.from({ length: 10 }, () => l.file("F1")); await until("four", () => open === FILES_AT_ONCE); await new Promise(r => setTimeout(r, 30)); assert.equal(open, FILES_AT_ONCE);
   await assert.rejects(inner(l).ask({ do: "file", file: "F1" }), /too_many_files/);

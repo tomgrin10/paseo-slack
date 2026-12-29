@@ -1,18 +1,23 @@
+import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { slackHost, workerd } from "./workerd.ts";
 
+const sha = (b: Buffer) => createHash("sha256").update(b).digest();
 /** Cloudflare's API as far as the plugin uses it. What is uploaded really runs, in Cloudflare's own engine on this computer. */
 export const ACCOUNT = "0123456789abcdef0123456789abcdef", OTHER = "fedcba9876543210fedcba9876543210", TOKEN = `cf_${"t".repeat(37)}`;
+/** Of the account Cloudflare makes without a sign-in, and the link that keeps it. */
+export const TEMPORARY = `cf.temporary~${"m".repeat(30)}`, CLAIM = "https://dash.cloudflare.com/claim-preview?claimToken=an-invented-claim-token";
 export async function fakeCloudflare() {
   const slack = await slackHost(), x = {
     slack, calls: [] as string[], accounts: [{ id: ACCOUNT, name: "Acme Example" }], sub: null as string | null, on: false, /** The next call with this method is refused. */ fail: null as [string, number] | null,
     /** Uploads wait for it. */ hold: null as Promise<void> | null, /** The new address doesn't answer yet. */ quiet: false, /** What is uploaded says that it is this version: a relay from an older plugin. */ version: null as string | null, /** An upload is taken, and the one before goes on. */ slow: false, env: {} as Record<string, string>,
     /** What a refusal quotes. */ quote: "",
     script: null as string | null, metadata: null as any, relay: null as Awaited<ReturnType<typeof workerd>> | null,
+    /** The puzzle, how long the account stays, and whether it can still be used. */ puzzle: { k: 4, g: 25 }, stays: 60 * 60_000, temporary: false, /** What the solution has to be. */ seed: "",
     base: "",
     /** The relay's public address, on this computer. */
-    here(url: string): string { const u = new URL(url); if (!x.relay || !x.on || u.host !== `${x.script}.${x.sub}.workers.dev`) return "http://127.0.0.1:9/"; return `${u.protocol === "wss:" ? "ws" : "http"}://127.0.0.1:${x.relay.port}${u.pathname}`; },
+    here(url: string): string { const u = new URL(url); if (!x.relay || !x.on || u.host !== `${x.script}.${x.sub}.workers.dev`) return "http://127.0.0.1:9/"; return `${u.protocol === "wss:" ? "ws" : "http"}://127.0.0.1:${x.relay.port}${u.pathname}${u.search}`; },
     async close() { await x.relay?.end(); await slack.close(); server.closeAllConnections(); await new Promise(r => server.close(r)); },
   };
   const server = createServer(async (r, s) => {
@@ -20,7 +25,16 @@ export async function fakeCloudflare() {
     const [path = "", query] = String(r.url).split("?"), body = Buffer.concat(all);
     const say = (status: number, result: unknown, message = "") => { s.writeHead(status, { "content-type": "application/json" }); s.end(JSON.stringify({ success: status < 400, result, errors: message ? [{ code: 1, message }] : [] })); };
     x.calls.push(`${r.method} ${path.replace(/^\/accounts\/[^/]+/, "")}`);
-    if (r.headers.authorization !== `Bearer ${TOKEN}`) return say(401, null, `Invalid token ${r.headers.authorization}`);
+    if (path.startsWith("/provisioning/previews") && x.fail?.[0] !== r.method) {
+      if (r.headers.authorization) return say(400, null, "nobody is signed in here");
+      if (path.endsWith("/challenge")) { x.seed = randomBytes(32).toString("base64url"); return say(200, { challengeToken: "a-challenge", seed: x.seed, ...x.puzzle }); }
+      const a = JSON.parse(String(body)), points = [sha(Buffer.from(x.seed, "base64url"))];
+      for (let i = 0; i < x.puzzle.k; i++) { let h = points.at(-1)!; for (let n = 0; n < x.puzzle.g; n++) h = sha(h); points.push(h); }
+      if (a.acceptTermsOfService !== "yes" || !a.termsOfService || !a.privacyPolicy || a.challengeToken !== "a-challenge" || a.solution?.checkpoints !== Buffer.concat(points).toString("base64")) return say(400, null, "not solved");
+      x.temporary = true; const expiresAt = new Date(Date.now() + x.stays).toISOString();
+      return say(200, { account: { id: ACCOUNT, name: "Temporary", type: "standard", apiToken: TEMPORARY, createdAt: new Date().toISOString(), expiresAt }, claim: { url: CLAIM, expiresAt } });
+    }
+    if (r.headers.authorization !== `Bearer ${TOKEN}` && !(x.temporary && r.headers.authorization === `Bearer ${TEMPORARY}`)) return say(401, null, `Invalid token ${r.headers.authorization}`);
     if (x.fail?.[0] === r.method) { const [, status] = x.fail; x.fail = null; return say(status, null, `no ${x.quote || TOKEN}`); }
     if (path === "/accounts") return say(200, x.accounts);
     if (path === `/accounts/${ACCOUNT}/workers/subdomain`) { if (r.method === "PUT") x.sub = JSON.parse(String(body)).subdomain; return x.sub ? say(200, { subdomain: x.sub }) : say(404, null, "none yet"); }

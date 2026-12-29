@@ -111,7 +111,7 @@ export class Files {
     const tooLarge = () => new Refused("too_large", `The file is larger than ${Math.round(max / 1024 / 1024)} MB.`);
     if (f.bytes > max) throw tooLarge();
     const relay = await this.relay();
-    if (relay) return this.byRelay(relay, f.url, max, to);
+    if (relay) return this.byRelay(relay, f, max, to);
     const token = await this.token();
     if (!token) throw new Refused("off", "Slack isn't connected.");
     const own = new URL(this.base), local = ["127.0.0.1", "localhost", "[::1]"].includes(own.hostname);
@@ -139,13 +139,14 @@ export class Files {
     } finally { await file.close(); }
   }
 
-  private async byRelay(ask: (file: string) => Promise<Uint8Array>, url: string, max: number, to: string): Promise<number> {
-    const id = fileIdIn(url);
+  private async byRelay(ask: (file: string) => Promise<Uint8Array>, f: Known, max: number, to: string): Promise<number> {
+    const id = fileIdIn(f.url);
     if (!id) throw new Refused("not_slack", "It isn't a file in Slack.");
     let bytes: Uint8Array;
     try { bytes = await ask(id); } catch (error) {
       if (error instanceof SlackError && error.code === "file_too_big") throw new Refused("too_large", "The file is too large for your team's relay.");
       if (error instanceof SlackError && error.code === "file_not_found") throw new Refused("no_access", "Your team's relay doesn't have that file any more.");
+      if (error instanceof SlackError && error.code === "not_their_file") throw new Refused("not_theirs", `${/^(audio|video)\//.test(f.type) ? "A recording" : /^image\//.test(f.type) ? "A picture" : "A file"} that somebody else sent isn't passed on.`);
       throw new Refused("relay", "Your team's relay didn't send the file.", worthRetry(error));
     }
     if (bytes.length > max) throw new Refused("too_large", `The file is larger than ${Math.round(max / 1024 / 1024)} MB.`);
