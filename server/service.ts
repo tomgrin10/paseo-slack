@@ -1,0 +1,314 @@
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
+import { LineOwner } from "./line-owner/index.ts";
+import { WorkerLock } from "./worker-lock.ts";
+import { SlackSocket, type Envelope, type SocketLike } from "./slack-socket.ts";
+import { Line, isSetUp, type Target } from "./line.ts";
+import { Inbox, inboxFile, Refused, type Entry } from "./inbox.ts";
+import { Out, refusalOf, sentFile } from "./out.ts";
+import { Files } from "./files.ts";
+import { Move } from "./move.ts";
+import { menu, MENU_MS } from "./menu.ts";
+import { readEnvelope, readHistory } from "./events.ts";
+import type { PluginCallResult } from "./call-plugin/index.ts";
+import { menuAnswerSchema, PLUGIN_ID, savedSchema, type MenuCall } from "../shared/contract.ts";
+import type { ActInput, PasteAnswer, SetupView } from "../shared/setup.ts";
+import { createLink, dmUrl, manifestText, MENU_SCOPE } from "../shared/slack.ts";
+import { appPages, explainSlackError } from "../shared/slack-setup/index.mjs";
+
+/**
+ * Everything of this plugin that isn't Paseo: tests run it as it is, with a stand-in for Slack and for the other plugins.
+ * Until somebody has set it up it holds no connection, no timer and no lock.
+ */
+export type ServiceOptions = {
+  paseoHome?: string;
+  call: (plugin: string, rpc: string, input: unknown, timeoutMs: number) => Promise<PluginCallResult>;
+  /** Which plugins run now, or null when that couldn't be asked. */
+  running?: () => Promise<ReadonlySet<string> | null>;
+  /** The connection to Paseo is needed often from now on, or not any more. */
+  keepWarm?: (on: boolean) => void;
+  suggestName?: () => Promise<string | null>;
+  log?: (line: string) => void;
+  base?: string; now?: () => number; open?: (url: string) => SocketLike;
+  trialMs?: number; asideMs?: { min: number; max: number }; backoff?: { min: number; max: number }; tellMs?: number; holdMs?: number; othersMs?: number;
+  lock?: { beatMs?: number; staleMs?: number; pollMs?: number };
+  /** A step was reached (tests stop the process there). */
+  at?: (step: string) => void;
+};
+type Offer = { label: string; chat: string | null; menu: string | null };
+const SCOPES_MS = 10_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3;
+
+export class SlackService {
+  private readonly o: ServiceOptions;
+  readonly directory: string;
+  readonly line: Line;
+  readonly inbox: Inbox;
+  readonly out: Out;
+  readonly files: Files;
+  readonly move: Move;
+  readonly owner: LineOwner;
+  private readonly lock: WorkerLock;
+  private readonly socket: SlackSocket;
+  private locking: Promise<boolean> | null = null;
+  private stopped = false;
+  private caughtUp = false;
+  private others = 0;
+  private asked = 0;
+  private othersTimer: ReturnType<typeof setTimeout> | null = null;
+  private offers: Record<string, Offer> | null = null;
+  private suggested: Promise<string | null> | null = null;
+
+  constructor(o: ServiceOptions) {
+    this.o = o;
+    const home = o.paseoHome ?? process.env.PASEO_HOME ?? join(homedir(), ".paseo"), data = join(home, "plugin-data");
+    this.directory = join(data, "slack");
+    this.owner = new LineOwner({ directory: join(data, "slack-line"), me: PLUGIN_ID, now: o.now });
+    this.lock = new WorkerLock(join(this.directory, "worker.lock"), o.lock);
+    this.line = new Line({ directory: this.directory, secrets: join(home, "secrets"), base: o.base, now: o.now, allowed: app => this.move.holds(app) });
+    this.files = new Files({ directory: this.directory, token: () => this.line.botToken(), base: this.line.base });
+    this.out = new Out({ file: sentFile(this.directory), api: fn => this.line.withApi(fn), clean: t => this.line.clean(t),
+      to: async id => { const p = await this.line.person(id); return p && { id: p.id, dm: await this.inbox.dm(p.id) }; } });
+    this.inbox = new Inbox({
+      file: inboxFile(this.directory), now: o.now, backoff: o.backoff, tellMs: o.tellMs, holdMs: o.holdMs, at: o.at, log: o.log,
+      api: async () => { const t = await this.line.botToken(); return t ? this.line.api(t) : null; },
+      read: (m, person, dm) => this.reading ? readHistory(m, dm, { id: person, user: this.reading.users.get(person) ?? "" }, this.reading.known) : null,
+      deliver: entry => this.deliver(entry), waiting: entry => this.sayWaiting(entry), refused: entry => this.sayRefused(entry), asideMs: o.asideMs,
+    });
+    this.socket = new SlackSocket({
+      token: () => this.line.appToken(), api: t => this.line.api(t), may: () => this.may(), open: o.open, now: o.now, backoff: o.backoff, log: o.log,
+      onEnvelope: e => this.envelope(e), onHello: h => this.hello(h), onClosed: () => { this.caughtUp = false; this.inbox.closed(); },
+    });
+    this.move = new Move({
+      directory: this.directory, pluginData: data, owner: this.owner, now: o.now, trialMs: o.trialMs, call: o.call, at: o.at, log: o.log,
+      busy: () => this.line.connected(), ready: () => this.caughtUp && this.socket.status().state === "connected",
+      connect: () => { void this.connect(); }, quiet: async () => { await this.socket.stop(); }, handled: async () => { const p = await this.line.person(); return p ? this.inbox.handled(p.id) : { mark: null, seen: [], threads: [] }; },
+      leave: async () => { await this.line.clear(false); this.others = 0; },
+      adopt: async given => {
+        if (!await this.takeLock()) throw new Error("Paseo is restarting this plugin.");
+        const chat: Target = { kind: "plugin", plugin: given.plugin };
+        await this.offer(given.plugin, { ...(await this.readOffers())[given.plugin], label: given.chat.label, chat: given.chat.rpc });
+        const person = await this.line.adopt({ directory: given.directory, app: given.app, team: given.team, bot: given.bot, name: given.name, person: given.person, chat });
+        await this.inbox.use(given.app);
+        if (person) await this.inbox.adopt(person, given.person!.dm, given.handled);
+        this.inbox.start();
+      },
+    });
+  }
+
+  /** Who the history is read for: set at each hello, so `read` needs no waiting. */
+  private reading: { known: import("./events.ts").Known; users: Map<string, string> } | null = null;
+
+  async start(): Promise<void> {
+    if (!await isSetUp(this.directory) && !await this.move.underWay()) return;
+    if (!await this.takeLock() || this.stopped) return;
+    this.inbox.start();
+    if (await this.move.underWay()) await this.move.resume(); else await this.connect();
+  }
+  async stop(): Promise<void> {
+    this.stopped = true;
+    this.move.stop();
+    if (this.othersTimer) clearTimeout(this.othersTimer);
+    await this.socket.stop();
+    await this.inbox.stop();
+    await this.lock.release();
+  }
+
+  private takeLock(): Promise<boolean> { if (this.stopped) return Promise.resolve(false); return this.locking ??= this.lock.take().then(ok => { if (!ok) this.locking = null; return ok; }); }
+  private async may(): Promise<{ may: boolean; again: number | null }> {
+    if (!await this.lock.held()) return { may: false, again: (this.o.now ?? Date.now)() + 5_000 };
+    const { app } = await this.line.info();
+    return app ? this.owner.mayConnect(app, false) : { may: false, again: null };
+  }
+  private async connect(): Promise<void> {
+    if (this.stopped || !await this.takeLock() || this.stopped) return;
+    this.o.keepWarm?.(true);
+    this.inbox.start();
+    this.socket.start();
+    if (this.socket.status().state === "held") this.socket.wake();
+  }
+
+  private hello(h: { app: string | null; connections: number }): void {
+    this.caughtUp = false;
+    this.inbox.hold();
+    this.o.at?.("hello");
+    if (this.othersTimer) clearTimeout(this.othersTimer);
+    this.others = h.connections > 1 ? this.others + 1 : 0;
+    // Somebody else is connected to this app, or an old connection isn't gone yet. Only the next hello tells, and what the
+    // other one swallowed is read back then.
+    if (this.others && this.others <= OTHERS_TRIES) { this.othersTimer = setTimeout(() => this.socket.wake(), this.o.othersMs ?? OTHERS_MS); this.othersTimer.unref?.(); }
+    void (async () => {
+      await this.line.heardApp(h.app);
+      const known = await this.line.known();
+      this.reading = known && { known, users: new Map([...known.people].map(([user, id]) => [id, user])) };
+      if (await this.inbox.catchUp()) this.caughtUp = true;
+      if (!this.stopped) await this.line.refreshScopes().catch(() => undefined);
+    })().catch(error => this.o.log?.(`after connecting: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
+  }
+
+  private async envelope(e: Envelope): Promise<Record<string, unknown> | void> {
+    const known = await this.line.known();
+    if (!known) throw new Error("not set up");
+    const read = readEnvelope(e, known);
+    if (read.is === "delivery") return this.inbox.take(read.delivery);
+    if (read.is === "menu") return menu({
+      mine: async user => !!user && !!known.people.get(user), chosen: async () => !!(await this.line.person())?.menu, api: fn => this.line.withApi(fn), log: this.o.log,
+      ask: async (user, payload) => {
+        const p = (await this.line.people()).find(p => p.user === user), offer = p?.menu ? (await this.readOffers())[p.menu.plugin] : null;
+        if (!p?.menu || !offer?.menu) return null;
+        const input: MenuCall = { v: 1, app: known.app, person: { id: p.id, user: p.user, team: p.team }, payload };
+        const r = await this.o.call(p.menu.plugin, offer.menu, input, MENU_MS), answer = r.status === "ok" ? menuAnswerSchema.safeParse(r.value) : null;
+        return answer?.success ? answer.data : null;
+      },
+    }, read.user, read.payload);
+    if (read.is !== "stranger") return;
+    if (read.code && read.user) {
+      const only = Object.entries(await this.readOffers()).filter(([, f]) => f.chat);
+      const done = await this.line.tryCode(read.code, read.user, only.length === 1 ? { kind: "plugin", plugin: only[0]![0] } : null);
+      if (done.said === "paired") {
+        for (const id of done.left) await this.inbox.forget(id);
+        await this.inbox.use(known.app);
+        await this.inbox.consumed(done.person.id, read.dm, read.ts);
+        const chat = await this.chatOf(done.person.chat);
+        void this.out.send({ key: `hello:${read.dm}:${read.ts}`, person: done.person.id, thread: null, text: chat ? `Connected. Write to me here and ${chat} answers.` : "Connected. Now open Paseo, Settings, Slack, and choose who gets your messages." }).catch(() => undefined);
+        return;
+      }
+      if (done.said === "again") { const id = known.people.get(read.user); if (id) await this.inbox.consumed(id, read.dm, read.ts); return; }
+      // Their own message, which only looks like a code.
+      const own = done.said === "none" ? readEnvelope(e, known, true) : null;
+      if (own?.is === "delivery") return this.inbox.take(own.delivery);
+    }
+    await this.line.drop();
+  }
+
+  private async chatOf(t: Target | null): Promise<string | null> { return t ? (await this.readOffers())[t.plugin]?.label ?? t.plugin : null; }
+  private async deliver(entry: Entry): Promise<void> {
+    const p = await this.line.person(entry.person), offer = p?.chat ? (await this.readOffers())[p.chat.plugin] : null;
+    if (!p?.chat || !offer?.chat) throw new Error("Nobody is chosen to get the messages.");
+    const r = await this.o.call(p.chat.plugin, offer.chat, await this.files.hide(entry.delivery), 25_000);
+    if (r.status === "absent") throw new Error(`${offer.label} isn't running.`);
+    // It answered, with an error of its own or with something else than "saved": it is there, and it refuses this one.
+    if (r.status === "unknown" && r.reason === "error") throw new Refused(`${offer.label} refused it: ${r.message}`);
+    if (r.status === "unknown") throw new Error(`${offer.label} didn't answer (${r.reason}).`);
+    if (!savedSchema.safeParse(r.value).success) throw new Refused(`${offer.label} didn't take it.`);
+  }
+  private async sayRefused(entry: Entry): Promise<void> {
+    const p = await this.line.person(entry.person), chat = await this.chatOf(p?.chat ?? null) ?? "whoever gets your messages", d = entry.delivery, press = d.kind === "press";
+    await this.out.send({ key: `refused:${entry.id}`, person: entry.person, thread: d.kind === "message" ? d.thread ?? d.ts : d.ts,
+      text: `I couldn't pass this ${press ? "answer" : "message"} on: ${chat} doesn't take it. I keep it and try again now and then. ${press ? "You can also write it here in words." : "You can also send it again in other words."}` });
+  }
+  private async sayWaiting(entry: Entry): Promise<void> {
+    const p = await this.line.person(entry.person), chat = await this.chatOf(p?.chat ?? null), d = entry.delivery;
+    await this.out.send({ key: `waiting:${entry.id}`, person: entry.person, thread: d.kind === "message" ? d.thread ?? d.ts : d.ts,
+      text: chat ? `I have this, but ${chat} isn't taking messages right now. I'll pass it on as soon as it does.` : "I have this, but nobody is chosen to get your messages. Open Paseo, Settings, Slack, and choose." });
+  }
+
+  // What other plugins ask (shared/contract.ts).
+  async take(plugin: string, offer: Offer): Promise<{ chat: boolean; menu: boolean }> {
+    await this.offer(plugin, offer);
+    const p = await this.line.person();
+    if (await isSetUp(this.directory)) { if (p?.chat?.plugin === plugin) await this.inbox.retry(); else this.inbox.kick(); }
+    return { chat: p?.chat?.plugin === plugin, menu: p?.menu?.plugin === plugin };
+  }
+  async view(input: { do: "open"; trigger: string; view: Record<string, unknown> } | { do: "update"; id: string; hash?: string; view: Record<string, unknown> } | { do: "permalink"; channel: string; ts: string }) {
+    try {
+      const done = await this.line.withApi<{ permalink: string | null }>(async api => {
+        if (input.do === "open") { await api.openView({ trigger_id: input.trigger, view: input.view }); return { permalink: null }; }
+        if (input.do === "update") { await api.updateView({ view_id: input.id, view: input.view, ...(input.hash ? { hash: input.hash } : {}) }); return { permalink: null }; }
+        return { permalink: await api.permalink({ channel: input.channel, message_ts: input.ts }) };
+      });
+      return done ? { ok: true, permalink: done.permalink } : { ok: false, refused: { code: "off", words: "Slack isn't connected.", retry: false } };
+    } catch (error) { return { ok: false, refused: refusalOf(error) }; }
+  }
+  async status() {
+    const [i, p, on] = [await this.line.info(), await this.line.person(), await this.line.connected()];
+    return { v: 1 as const, connected: on, state: this.socket.status().state, app: on ? i.app : null, team: on ? i.team?.id ?? null : null, scopes: on ? i.scopes : [],
+      person: p && { id: p.id, user: p.user, team: p.team, dm: await this.inbox.dm(p.id) }, chat: p?.chat?.plugin ?? null, menu: p?.menu?.plugin ?? null };
+  }
+
+  // What Settings and the tools do (shared/setup.ts).
+  async setup(fresh = false): Promise<SetupView> {
+    // The missing permission shows up in Slack's own answer, never in an event: asked again while somebody looks.
+    if ((await this.line.person())?.menu && !(await this.line.info()).scopes.includes(MENU_SCOPE) && Date.now() - this.asked > SCOPES_MS) { this.asked = Date.now(); void this.line.refreshScopes().catch(() => undefined); }
+    const i = await this.line.info(), on = await this.line.connected(), t = this.socket.status(), b = this.line.boxes(), p = await this.line.person();
+    const offers = await this.readOffers(), running = await this.o.running?.().catch(() => null) ?? null, waiting = await this.inbox.waitingCount();
+    const there = (x: Target | null) => x && { plugin: x.plugin, label: offers[x.plugin]?.label ?? x.plugin, there: running ? running.has(x.plugin) : true };
+    const name = i.name ?? (on ? "" : await (this.suggested ??= this.o.suggestName?.() ?? Promise.resolve(null)) ?? "");
+    const list = Object.entries(offers).filter(([id]) => !running || running.has(id)).map(([plugin, f]) => ({ plugin, label: f.label, chat: !!f.chat, menu: !!f.menu }));
+    const wantsMenu = !!p?.menu || list.some(f => f.menu), appRefused = on && t.state === "unauthorized";
+    const pages = appPages(b.appId ?? i.app);
+    return {
+      connected: on, state: on ? t.state : "off", reason: t.reason, lastError: t.lastError, others: this.others >= 2,
+      team: on ? i.team?.name ?? null : null, app: on ? i.app : null, dmUrl: on ? dmUrl(i.team?.id, i.app) : null,
+      pages: { app: manifestPage(b.appId ?? i.app), appLevelTokens: pages.appLevelTokens, oauth: pages.oauth, install: pages.install },
+      name, manifest: manifestText(name, wantsMenu), createLink: createLink(name, wantsMenu),
+      boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
+        why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
+      code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat: there(p?.chat ?? null), menu: there(p?.menu ?? null), offers: list,
+      menuNeeds: on && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused }, move: await this.move.view(fresh),
+    };
+  }
+  async paste(text: string | null, box: "app" | "bot"): Promise<PasteAnswer | null> {
+    if (text === null) { await this.line.unpaste(box); return null; }
+    return this.pasted(await this.line.paste(text, box));
+  }
+  async connectFiles(app: string, bot: string): Promise<PasteAnswer> { return this.pasted(await this.line.connect({ app, bot })); }
+  private async pasted(answer: PasteAnswer): Promise<PasteAnswer> {
+    const { app } = await this.line.info(), b = this.line.boxes();
+    if (!answer.ok || !app || b.app || b.bot || !await this.line.connected()) return answer;
+    if (!await this.takeLock()) return answer;
+    const o = await this.owner.read(app);
+    if (o.state !== "settled" || o.owner !== PLUGIN_ID) await this.owner.claim(app);
+    // The name that stood in the link the app was made from.
+    if ((await this.line.info()).name === null) await this.line.setName(await this.suggested ?? "");
+    await this.inbox.use(app);
+    this.others = 0;
+    await this.connect();
+    this.socket.wake();
+    return answer;
+  }
+  async act(a: ActInput): Promise<void> {
+    const person = async () => { const p = await this.line.person(); if (!p) throw new Error("Nobody is connected yet: send the code to your app in Slack first."); return p.id; };
+    const target = async (plugin: string | null, what: "chat" | "menu"): Promise<Target | null> => {
+      if (plugin !== null && !(await this.readOffers())[plugin]?.[what]) throw new Error(what === "chat" ? "That plugin doesn't take messages from Slack." : "That plugin has nothing for the message menu.");
+      return plugin === null ? null : { kind: "plugin", plugin };
+    };
+    switch (a.do) {
+      case "name": return this.line.setName(a.name);
+      case "code": return this.line.startCode();
+      case "chat": await this.line.choose(await person(), { chat: await target(a.plugin, "chat") }); await this.inbox.retry(true); return this.inbox.kick();
+      case "let-go": return this.inbox.letGo();
+      case "menu": return this.line.choose(await person(), { menu: await target(a.plugin, "menu") });
+      case "move": return this.move.begin();
+      case "move-back": return this.move.back();
+      case "check": if (await this.line.connected()) { await this.line.refreshScopes().catch(() => undefined); if (this.socket.status().state !== "connected") { await this.connect(); this.socket.wake(); } } return;
+      case "disconnect": return this.disconnect();
+    }
+  }
+  private async disconnect(): Promise<void> {
+    await this.move.idle();
+    await this.socket.stop();
+    await this.line.clear(true);
+    await this.inbox.stop(); await this.inbox.forget();
+    await this.files.forget();
+    this.o.keepWarm?.(false);
+    await this.lock.release(); this.locking = null;
+  }
+
+  private async readOffers(): Promise<Record<string, Offer>> {
+    if (this.offers) return this.offers;
+    const text = await readIfThere(join(this.directory, "offers.json"));
+    return this.offers ??= text === null ? {} : JSON.parse(text) as Record<string, Offer>;
+  }
+  private async offer(plugin: string, f: Partial<Offer> & { label: string }): Promise<void> {
+    const all = await this.readOffers(), next = { label: f.label, chat: f.chat ?? null, menu: f.menu ?? null };
+    if (JSON.stringify(all[plugin]) === JSON.stringify(next)) return;
+    this.offers = { ...all, [plugin]: next };
+    await writeFileAtomic(join(this.directory, "offers.json"), JSON.stringify(this.offers));
+  }
+}
+
+/** A kept key worked once: one Slack doesn't know any more was taken back, never "cut short". */
+const gone = (code: string | null) => code === "invalid_auth" || code === "not_authed" ? "token_revoked" : code ?? "";
+/** Slack's docs name the page (App Manifest, in the app's own settings) but no address for it: the app's first page, which has it in its list. */
+const manifestPage = (app: string | null) => app ? `https://api.slack.com/apps/${app}` : "https://api.slack.com/apps";

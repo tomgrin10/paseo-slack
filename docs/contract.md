@@ -1,0 +1,28 @@
+# For other plugins
+
+Call these through Paseo's plugin RPC. The types are in `shared/contract.ts`. Every input has `v: 1`.
+
+| Call | What it does |
+|---|---|
+| `slack.status` | connected or not, the app and workspace ids, its permissions, the person, who has the messages and who the menu |
+| `slack.take` | "I can take messages (`chat`) or the message menu (`menu`), at this RPC of mine." Call it at every start. It is an offer: the person chooses in Settings. The answer says what is yours now |
+| `slack.send` | text and blocks into the person's own chat with the app, `thread` for a reply. Once per `key`, also when asked twice |
+| `slack.edit` | changes a message that was sent with `slack.send` |
+| `slack.file` | downloads a file of a delivered message; answers with a path, or `loading`: ask again |
+| `slack.view` | opens or updates a pop-up, or gives a message's link |
+
+A refusal is an answer, not an error: `refused.words` says why, `refused.retry` whether trying again can help.
+
+**Your `chat` RPC** gets one `ChatMessage` or `ChatPress`. Save it, then answer `{ saved: true }` within 25 s. No
+answer holds everything until you are back. An error, or another answer, means you refuse this one: after five tries the
+ones behind it go on. So don't answer with an error while you only start up or are busy. Both are tried again, so drop a message whose `dm` and `ts` you know, and a press whose `id` you know. `late: true` says it
+was read back after a gap.
+
+**Your `menu` RPC** gets Slack's payload live. Answer within 2 s; `ack` goes back to Slack as it is. Before you ack a
+submitted pop-up as done, save it.
+
+Paseo doesn't tell a called plugin who called it. So `slack.take` can't prove who asks, and what counts is the choice in
+Settings. Plugins on one computer run as the same user anyway.
+
+`follow.slack-handover` (asked by this plugin) is how a plugin that already has an app gives it away and takes it back:
+see `handoverInput`, and "The move" in [design.md](design.md).

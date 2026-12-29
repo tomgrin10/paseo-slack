@@ -1,0 +1,46 @@
+import { z } from "zod";
+import { defineRpc } from "@getpaseo/plugin";
+
+/** What Settings and the agent tools share: everything one screen shows, and every action on it. Never a key. */
+const words = z.object({ problem: z.string(), fix: z.string() });
+export const pasteAnswer = z.object({ box: z.enum(["app", "bot"]), moved: z.boolean(), ok: z.boolean(), retry: z.boolean(), problem: z.string().nullable(), fix: z.string().nullable() });
+export type PasteAnswer = z.infer<typeof pasteAnswer>;
+const box = z.enum(["empty", "checked", "kept", "refused"]);
+export const moveView = z.object({
+  /** none: no plugin has an app to move. found: it can move here. old: that plugin has to be updated first. unasked: it is there and didn't answer. */
+  state: z.enum(["none", "found", "old", "unasked", "moving", "moved", "failed", "returning"]),
+  plugin: z.string().nullable(), name: z.string().nullable(), team: z.string().nullable(), until: z.number().nullable(), why: z.string().nullable(),
+});
+export type MoveView = z.infer<typeof moveView>;
+export const setupView = z.object({
+  connected: z.boolean(), state: z.enum(["off", "held", "connected", "backoff", "unauthorized"]), reason: z.string().nullable(), lastError: z.string().nullable(), others: z.boolean(),
+  team: z.string().nullable(), app: z.string().nullable(), dmUrl: z.string().nullable(), pages: z.object({ app: z.string(), appLevelTokens: z.string(), oauth: z.string(), install: z.string() }),
+  name: z.string(), manifest: z.string(), createLink: z.string(),
+  boxes: z.object({ app: box, bot: box, why: words.nullable() }),
+  code: z.object({ state: z.enum(["open", "expired"]), code: z.string().nullable(), expiresAt: z.number(), left: z.number().nullable() }).nullable(),
+  person: z.object({ id: z.string(), user: z.string() }).nullable(),
+  chat: z.object({ plugin: z.string(), label: z.string(), there: z.boolean() }).nullable(),
+  menu: z.object({ plugin: z.string(), label: z.string(), there: z.boolean() }).nullable(),
+  offers: z.array(z.object({ plugin: z.string(), label: z.string(), chat: z.boolean(), menu: z.boolean() })),
+  /** The menu needs one more permission that this app doesn't have yet. */
+  menuNeeds: z.boolean(),
+  waiting: z.object({ count: z.number(), oldest: z.number().nullable(), /** Set aside: whoever gets the messages is there and refuses them. */ refused: z.number() }),
+  move: moveView,
+});
+export type SetupView = z.infer<typeof setupView>;
+export const setupRpc = defineRpc({ name: "slack.setup", input: z.object({ fresh: z.boolean().optional() }), output: setupView });
+export const pasteRpc = defineRpc({ name: "slack.paste", input: z.object({ box: z.enum(["app", "bot"]), text: z.string().max(1000).nullable() }), output: z.object({ answer: pasteAnswer.nullable(), view: setupView }) });
+export const actInput = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("name"), name: z.string().max(80) }),
+  z.object({ do: z.literal("code") }),
+  z.object({ do: z.literal("chat"), plugin: z.string().nullable() }),
+  z.object({ do: z.literal("menu"), plugin: z.string().nullable() }),
+  z.object({ do: z.literal("move") }),
+  z.object({ do: z.literal("move-back") }),
+  z.object({ do: z.literal("check") }),
+  /** Let go of the messages that whoever gets them refuses. */
+  z.object({ do: z.literal("let-go") }),
+  z.object({ do: z.literal("disconnect") }),
+]);
+export type ActInput = z.infer<typeof actInput>;
+export const actRpc = defineRpc({ name: "slack.act", input: actInput, output: setupView });
