@@ -283,6 +283,9 @@ test("a file is served when Slack says this person sent it, or that it is in the
     [Object.assign(new Error("network"), { code: "network", status: 0 }), /network/], [Object.assign(new Error("http_429"), { code: "http_429", status: 429 }), /http_429/],
   ] as const) { t.slack.records.set("F1", r as never); await assert.rejects(l.file("F1"), code); }
   t.slack.records.delete("F1"); await assert.rejects(l.file("F1"), /not_their_file/);
+  // Nobody is nobody: a computer without a person never matches a file without a sender.
+  const [key, d] = [...await t.store.list<{ user: string }>("device:")].find(([, v]) => v.user === DANA.user)!;
+  for (const none of [null, ""]) { await t.store.write({ [key]: { ...d, user: none, dm: none } }); t.slack.records.set("F1", { id: "F1", user: none, ims: [none], url: own } as never); await assert.rejects(l.file("F1"), /not_their_file/); }
   assert.deepEqual(t.slack.loaded, []);
   await t.end();
 });

@@ -343,6 +343,7 @@ export class RelayLink {
   /** Written down first: the person can be quicker than the relay's answer. */
   async openView(trigger: string, view: Record<string, unknown>): Promise<void> { view = await namedView(view); await this.seen.askView(view); await this.ask({ do: "open", trigger, view }); }
   async updateView(id: string, view: Record<string, unknown>, hash?: string): Promise<void> { view = await namedView(view); await this.seen.askView(view); await this.ask({ do: "view", id, view, ...(hash ? { hash } : {}) }); }
+  async home(view: Record<string, unknown>): Promise<void> { await this.ask({ do: "home", view }); }
   /** Slack signs a file's name and size, never what is in it: whoever gets it has to be told that nobody checked it. */
   async file(id: string): Promise<{ bytes: Uint8Array; checked: false }> {
     // The relay brings only so many at once: the others wait here.

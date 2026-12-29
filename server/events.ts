@@ -46,7 +46,8 @@ export function readEnvelope(envelope: Envelope, k: Known, words = false): Read 
     if (!person || code) return { is: "stranger", user: home ? e.user : null, dm: e.channel, ts: e.ts, code };
     return { is: "delivery", delivery: messageOf(e, e.channel, k, person) };
   }
-  if (envelope.type !== "interactive") return { is: "nothing" };
+  // A press in the Home tab only opens a link, and Slack says so all the same.
+  if (envelope.type !== "interactive" || p.type === "block_actions" && p.view?.type === "home") return { is: "nothing" };
   const user = typeof p.user?.id === "string" && (p.user.team_id ?? p.team?.id) === k.team ? p.user.id as string : null;
   const container: Raw = p.container ?? {}, dm = p.channel?.id ?? container.channel_id;
   // A button under one of the app's own messages in the DM. Buttons inside a pop-up belong to the menu.

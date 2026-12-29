@@ -102,6 +102,8 @@ export type Ask =
   | { do: "file"; file: string }
   /** A pop-up, with the trigger that just came to this computer, and a change of one that this person has open. */
   | { do: "open"; trigger: string; view: Record<string, unknown> } | { do: "view"; id: string; view: Record<string, unknown>; hash?: string }
+  /** The app's Home tab, of this computer's person: the relay knows who that is. */
+  | { do: "home"; view: Record<string, unknown> }
   /** While joining: the account that sent the code, after the person said it is theirs. */
   | { do: "claim"; user: string }
   /** This computer isn't one of the team's any more. */

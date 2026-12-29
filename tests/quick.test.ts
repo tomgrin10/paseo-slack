@@ -32,6 +32,8 @@ async function rig(t: TestContext) {
     async step() { return (await x.view()).share.quick?.step ?? null; },
     is: (step: string | null) => until(`the step ${step}`, async () => { const v = await x.view(); if (v.share.trouble) throw new Error(v.share.trouble.problem); return (v.share.quick?.step ?? null) === step; }, 15_000),
     async claimed() { await x.s.act({ do: "quick-start" }); await x.is("claim"); await x.s.act({ do: "quick-claimed", yes: true }); await x.is("key"); },
+    /** The code, once the page shows it: when the relay knows it too. */
+    async code() { let code = ""; await until("a code", async () => { const r = (await x.view()).relay; code = r?.state === "joining" ? r.code ?? "" : ""; return !!code; }); return code; },
     async allow() { let url = ""; await until("the link to Allow", async () => !!(url = (await x.view()).share.quick?.allow ?? "")); return new URL(url); },
     /** What Slack does after the press: its code, and the browser at the way back. */
     async press(o: { user?: string; app?: string; team?: string; error?: string; state?: string } = {}) {
@@ -133,14 +135,14 @@ test("the way back takes only what this computer waits for, once, and a stranger
 });
 test("Slack doesn't say whose key it is: then a code says who the owner is, as by hand", async t => {
   const x = await rig(t); x.slack.strong.user = null; await x.claimed(); await x.s.act({ do: "quick-app", key: STRONG });
-  await x.press({ user: DANA.user }); await x.is("hello"); await until("a code", async () => !!(await x.view()).relay?.code); assert.equal((await x.view()).person, null, "whoever pressed Allow isn't believed");
+  await x.press({ user: DANA.user }); await x.is("hello"); await x.code(); assert.equal((await x.view()).person, null, "whoever pressed Allow isn't believed");
   await x.post((await x.view()).relay!.code!, OWNER); await until("an account", async () => (await x.view()).relay?.account === OWNER.user); await x.s.act({ do: "that-is-me", yes: true });
   await until("in", async () => (await x.view()).relay?.state === "connected"); assert.equal((await x.view()).person!.user, OWNER.user);
 });
 test("the app can't write to the owner: then a code too", async t => {
   const x = await rig(t); await x.claimed(); await x.s.act({ do: "quick-app", key: STRONG }); await x.allow();
   x.cf.slack.answers.push({ status: 200, body: { ok: false, error: "messages_tab_disabled" } });
-  await x.press(); await x.is("hello"); await until("a code", async () => !!(await x.view()).relay?.code); assert.equal((await x.view()).person, null);
+  await x.press(); await x.is("hello"); await x.code(); assert.equal((await x.view()).person, null);
 });
 test("Slack's first look at the new address fails: it is said, and the next try needs no pasting; the key is kept ten minutes at most", async t => {
   const x = await rig(t); await x.claimed(); const errors = [{ message: "URL didn't respond", pointer: "/settings/event_subscriptions/request_url" }];
@@ -196,7 +198,7 @@ test("a page left open for long: the link to Allow is made anew before it ends, 
 });
 test("by hand after it began: the app's own page and its two keys still work with this relay", async t => {
   const x = await rig(t); await x.claimed(); const v = await x.view(); assert.equal(v.share.state, "app"); assert.ok(v.share.createLink);
-  await x.s.act({ do: "share-app", secret: SIGNING, bot: x.slack.botToken }); await until("a code", async () => !!(await x.view()).relay?.code);
+  await x.s.act({ do: "share-app", secret: SIGNING, bot: x.slack.botToken }); await x.code();
   await x.post((await x.view()).relay!.code!, OWNER); await until("an account", async () => (await x.view()).relay?.account === OWNER.user); await x.s.act({ do: "that-is-me", yes: true }); await until("done", async () => (await x.view()).share.state === "done");
 });
 test("stopping it forgets the key, the app and the way back", async t => {

@@ -26,7 +26,7 @@ export function slackManifest(name: string | null, menu: boolean, address: strin
   return {
     display_information: { name: appName(name), description: "Write to Paseo from Slack." },
     features: {
-      app_home: { home_tab_enabled: false, messages_tab_enabled: true, messages_tab_read_only_enabled: false },
+      app_home: { home_tab_enabled: true, messages_tab_enabled: true, messages_tab_read_only_enabled: false },
       bot_user: { display_name: ownedName(PRODUCT, name, SLACK_LIMITS.botDisplayName), always_online: true },
       ...(menu ? { shortcuts: [{ name: "Send to Paseo", type: "message", callback_id: MENU_CALLBACK, description: "Send this message to a Paseo agent" }] } : {}),
     },

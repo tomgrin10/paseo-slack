@@ -23,6 +23,8 @@ export type Slack = {
   view(a: { view_id: string; view: Record<string, unknown>; hash?: string }): Promise<void>;
   /** What Slack itself has on a file: who sent it, the direct chats it is in, where it lies. Null: the app may not see it. */
   info(file: string): Promise<FileRecord | null>;
+  /** The app's Home tab, as this one person sees it. */
+  home(a: { user_id: string; view: Record<string, unknown> }): Promise<void>;
   /** The bytes of a file, from Slack's file host only. */
   file(url: string): AsyncIterable<Uint8Array>;
 };
@@ -58,7 +60,7 @@ export const DAY = 24 * 60 * 60_000, HOUR = 60 * 60_000, JOIN_MS = 10 * 60_000, 
 export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_WAITING_BYTES = 16 * 1024 * 1024, MAX_JOINING = 50, MAX_HELLOS = 100, MAX_FROM = 20, MAX_SEEN = 5, HELLO_MS = 10_000, MAX_FILES = 50, MAX_BACK = 20;
 /** Slack waits three seconds, and a trigger lives as long. */
 export const LIVE_MS = 2_600, TRIGGER_MS = 10_000, MAX_LIVE = 50;
-const MAX_VIEW = 250_000;
+const MAX_VIEW = 250_000, MAX_HOME = 20_000;
 const PART = 256 * 1024, MAX_FILE = 50 * 1024 * 1024, ROOM_MS = 30_000;
 export const LINES = {
   waiting: "Your computer isn't connected right now. I'll pass this on when it is back.",
@@ -67,6 +69,7 @@ export const LINES = {
   away: "Your computer isn't connected right now, so nothing was sent. Try again when it is.",
   code: (name: string) => `This code connects the computer "${name}" to your Slack account. Isn't it yours? Then stop there, and tell whoever runs this app.`,
   line: "That message has the line for a team in it, and that must stay out of Slack. Delete the message, and ask whoever runs this app to change the key.",
+  out: "Your Paseo isn't connected to this app any more.",
   stranger: "This app doesn't know you yet. Ask whoever runs it for the line to join, and paste it in Paseo, Settings, Slack.",
 } as const;
 
@@ -96,10 +99,12 @@ export function routeOf(body: string, hash: string): Route | null {
 
 /** The message menu and its pop-ups, or null. A button under a message is no such thing: that one waits like a message. */
 const LIVE = new Set(["message_action", "view_submission", "view_closed", "block_suggestion"]);
+/** A press in the Home tab only opens a link. Slack says so all the same. */
+const ofHome = (p: Raw): boolean => p.view?.type === "home";
 export function liveOf(body: string): Raw | null {
   if (!body.startsWith("payload=")) return null;
   const p = JSON.parse(new URLSearchParams(body).get("payload") ?? "null") as Raw | null;
-  return p && typeof p.user?.id === "string" && (LIVE.has(p.type) || p.type === "block_actions" && p.container?.type === "view") ? p : null;
+  return p && typeof p.user?.id === "string" && (LIVE.has(p.type) || p.type === "block_actions" && p.container?.type === "view") && !ofHome(p) ? p : null;
 }
 type Said = { status: number; body: string; /** What `body` is. */ json?: true };
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -423,6 +428,10 @@ export class Relay {
         if (!object(a.view) || JSON.stringify(a.view).length > MAX_VIEW || a.hash !== undefined && (typeof a.hash !== "string" || a.hash.length > 200)) throw new No("invalid_arguments");
         await (await this.slack()).view({ view_id: a.id, view: a.view, ...(a.hash ? { hash: a.hash } : {}) });
         return {};
+      case "home":
+        if (!object(a.view) || a.view.type !== "home" || !Array.isArray(a.view.blocks) || JSON.stringify(a.view).length > MAX_HOME) throw new No("invalid_arguments");
+        await (await this.slack()).home({ user_id: d.user, view: { type: "home", blocks: a.view.blocks } });
+        return {};
       case "file": {
         if (typeof a.file !== "string" || !await store.get<Known>(`file:${me}:${a.file}`)) throw new No("file_not_found");
         const busy = this.files.get(me) ?? 0;
@@ -431,7 +440,7 @@ export class Relay {
         try {
         // Being named in a message isn't enough: what counts is Slack's own record, also for where the file lies.
         const slack = await this.slack(), f = await slack.info(a.file);
-        if (!f || f.id !== a.file || f.user !== d.user && !f.ims.includes(d.dm)) throw new No("not_their_file");
+        if (!f || f.id !== a.file || !(f.user && f.user === d.user) && !(d.dm && f.ims.includes(d.dm))) throw new No("not_their_file");
         if (!f.url || !fileHost(f.url)) throw new No("file_not_found");
         let size = 0;
         for await (const bytes of slack.file(f.url)) {
@@ -475,6 +484,8 @@ export class Relay {
         if ("owner" in p && p.owner) throw new No("is_the_owner");
         await store.write({}, [...await this.traces(p.id), ...("user" in p ? [`person:${p.user}`] : [])]);
         this.live.get(p.id)?.bye("removed");
+        // Their Home tab would go on naming an agent that gets nothing any more.
+        if ("user" in p) void this.slack().then(s => s.home({ user_id: p.user, view: { type: "home", blocks: [{ type: "section", text: { type: "plain_text", text: LINES.out } }] } })).catch(() => undefined);
         return {};
       });
       default: throw new No("unknown");
