@@ -82,7 +82,8 @@ export class Line {
 
   async known(): Promise<Known | null> {
     const l = await this.read();
-    return l.app && l.team && l.bot ? { app: l.app, team: l.team.id, bot: l.bot, people: new Map(Object.values(l.people).map(p => [p.user, p.id])) } : null;
+    return l.app && l.team && l.bot ? { app: l.app, team: l.team.id, bot: l.bot, people: new Map(Object.values(l.people).map(p => [p.user, p.id])),
+      isCode: t => [l.code?.hash, l.used?.hash].some(h => !!h && same(sha(t), h)) } : null;
   }
   async people(): Promise<Person[]> { return Object.values((await this.read()).people); }
   async person(id?: string): Promise<Person | null> { const all = await this.people(); return id === undefined ? all[0] ?? null : all.find(p => p.id === id) ?? null; }
@@ -177,9 +178,10 @@ export class Line {
     this.refused = auth ? null : this.refused;
   }
 
-  async startCode(): Promise<void> {
+  /** `first`: only while nobody is connected. Says whether there is a new code. */
+  async startCode(first = false): Promise<boolean> {
     if (!await this.connected()) throw new Error("Connect Slack first: the code is sent to your app there.");
-    await this.locked(() => this.newCode());
+    return this.locked(async l => { if (first && Object.keys(l.people).length) return false; await this.newCode(); return true; });
   }
   private async newCode(): Promise<void> {
     const code = Array.from({ length: CODE_LENGTH }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");

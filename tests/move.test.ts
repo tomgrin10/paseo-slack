@@ -7,9 +7,11 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fakeSlack, FAKE_APP, type FakeSlack } from "./support/fake-slack.ts";
 import { FakeFollowUp } from "./support/fake-follow-up.ts";
+import { CHECKOUT, setUpReal } from "./support/real-follow-up.ts";
 import { LineOwner } from "../server/line-owner/index.ts";
 import { until } from "./support/until.ts";
 
+// The other side is a stand-in made of this plugin's parts, or with PASEO_FOLLOW_UP=<checkout> Follow-up's real code.
 // Every way a move can go, each side in a process of its own. However it ends: one connection, and each message once.
 /** Short where a test waits for the time to be up, long where a move has to work on a slow computer. */
 const TRIAL_MS = 2_000, LONG_MS = 60_000;
@@ -27,11 +29,11 @@ class Computer {
   static async make(): Promise<Computer> {
     const c = new Computer(await fakeSlack(), await mkdtemp(join(tmpdir(), "paseo-slack-move-")));
     const first = c.slack.say("old, answered before"), f = new FakeFollowUp({ home: c.home, base: c.slack.base, onMessage: () => undefined });
-    await f.setUp(c.slack, first);
+    if (CHECKOUT) await setUpReal(c.home, c.slack, first); else await f.setUp(c.slack, first);
     return c;
   }
   async run(side: Side, dieAt: string | null = null): Promise<void> {
-    const child = this.procs[side] = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", join(import.meta.dirname, "support/side.ts"), JSON.stringify({ side, home: this.home, base: this.slack.base, trialMs: this.trialMs, dieAt, got: this.got })], { stdio: ["pipe", "pipe", "inherit"] });
+    const child = this.procs[side] = spawn(process.execPath, [...(CHECKOUT ? ["--import", join(CHECKOUT, "node_modules/tsx/dist/loader.mjs")] : ["--experimental-strip-types"]), "--no-warnings", join(import.meta.dirname, "support/side.ts"), JSON.stringify({ side, home: this.home, base: this.slack.base, trialMs: this.trialMs, dieAt, got: this.got })], { stdio: ["pipe", "pipe", "inherit"] });
     child.stdin!.on("error", () => undefined);
     child.on("exit", () => { if (this.procs[side] === child) delete this.procs[side]; for (const [id, w] of this.waiting) if (w.side === side) { this.waiting.delete(id); w.no(new Error("gone")); } });
     let up!: () => void;
@@ -55,7 +57,7 @@ class Computer {
   }
   say(text: string): void { this.said.push(text); this.slack.say(text); }
   async kill(side: Side, signal: NodeJS.Signals = "SIGKILL"): Promise<void> { const p = this.procs[side]; if (!p) return; const gone = new Promise(r => p.once("exit", r)); p.kill(signal); await gone; }
-  async gotten(): Promise<string[]> { return (await readFile(this.got, "utf8").catch(() => "")).split("\n").filter(Boolean); }
+  async gotten(): Promise<string[]> { return (await readFile(this.got, "utf8").catch(() => "")).split("\n").filter(Boolean).map(l => l.split("\t")[0]!); }
   async owner(): Promise<string> { const o = await new LineOwner({ directory: join(this.home, "plugin-data/slack-line"), me: "nobody" }).read(FAKE_APP); return o.state === "settled" ? o.owner : o.state; }
   /** The end of every one of these: one connection, one owner, each message once, in the order it was written. */
   async endsWith(owner: Side): Promise<void> {
@@ -192,3 +194,40 @@ for (const step of ["quiet", "returned"])
     await until("it is decided", async () => ["slack", "follow-up"].includes(await c.owner()));
     await c.endsWith(await c.owner() as Side);
   });
+
+// One side is removed in the middle and the other wasn't running when the time was up: nobody is left who may settle it by
+// itself, so a person's press has to.
+for (const [how, dies] of [["before Follow-up saw it", null], ["when Follow-up was connected and hadn't confirmed", "took"]] as const)
+  test(`removed on the way back, ${how}: one press in Follow-up connects it again`, { skip: CHECKOUT ? false : "the press is Follow-up's own code" }, async t => {
+    const c = await on({}, LONG_MS); t.after(() => c.close());
+    await move(c); await until("moved", async () => await c.owner() === "slack");
+    await until("it is written down", async () => (await c.ask("slack", "setup", {})).move.state === "moved");
+    c.trialMs = TRIAL_MS;
+    await c.kill("slack"); await c.run("slack", dies ? null : "returned");
+    await until("it is connected", () => c.slack.open() === 1);
+    await c.kill("follow-up"); await c.run("follow-up", dies);
+    await move(c, "move-back");
+    if (dies) { await until("Follow-up died", () => !c.procs["follow-up"]); await c.kill("slack"); } else { await until("it died", () => !c.procs.slack); await c.kill("follow-up"); }
+    await until("the time is up", async () => await c.owner() === "expired");
+    c.say("while nobody had it");
+    await c.run("follow-up");
+    await until("it says so", async () => (await c.ask("follow-up", "status", {})).moved?.state === "gone");
+    assert.equal(c.slack.open(), 0, "never by itself");
+    await c.ask("follow-up", "again", {});
+    await c.endsWith("follow-up");
+  });
+
+test("Follow-up is removed in the middle of a move here, and this side wasn't there in time: the two keys pasted here connect it", async t => {
+  const c = await on({ slack: "hello" }); t.after(() => c.close());
+  await move(c); await until("it died", () => !c.procs.slack); await c.kill("follow-up");
+  await until("the time is up", async () => await c.owner() === "expired");
+  c.say("while nobody had it");
+  await c.run("slack");
+  await until("the move ended", async () => (await c.ask("slack", "setup", {})).move.state === "none");
+  assert.equal(c.slack.open(), 0, "never by itself");
+  for (const [box, text] of [["app", c.slack.appToken], ["bot", c.slack.botToken]]) assert.equal((await c.ask("slack", "paste", { box, text })).ok, true);
+  await until("connected", async () => (await c.ask("slack", "setup", {})).state === "connected");
+  // Installed again, it gets the messages as before, and doesn't connect.
+  await c.run("follow-up");
+  await c.endsWith("slack");
+});

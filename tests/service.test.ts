@@ -39,7 +39,7 @@ test("nothing set up: starting it makes no file, no call and no connection", asy
 test("setting it up: two boxes, a code, one person", async t => {
   const { s, slack, folder } = await computer(t);
   const first = await s.setup();
-  assert.equal(first.name, "Dana"); assert.match(decodeURIComponent(first.createLink), /Paseo · Dana/); assert.doesNotMatch(first.manifest, /commands/);
+  assert.equal(first.name, "Dana"); assert.match(decodeURIComponent(first.createLink), /Paseo \(Dana\)/); assert.doesNotMatch(first.manifest, /commands/);
   const wrong = (await s.paste(`xoxp-1111111111-${"b".repeat(24)}`, "bot"))!;
   assert.equal(wrong.ok, false); assert.match(wrong.problem!, /user token/);
   const swapped = (await s.paste(slack.botToken, "app"))!;
@@ -48,7 +48,7 @@ test("setting it up: two boxes, a code, one person", async t => {
   await s.paste(slack.appToken, "app");
   await until("connected", async () => (await s.setup()).state === "connected");
   for (const f of ["app-token", "bot-token"]) assert.equal((await stat(join(folder, f))).mode & 0o777, 0o600);
-  assert.match((await s.setup()).manifest, /Paseo · Dana/, "the app keeps the name it was made with");
+  assert.match((await s.setup()).manifest, /Paseo \(Dana\)/, "the app keeps the name it was made with");
   const { code } = (await s.setup()).code!;
   slack.say(` ${code!.toLowerCase().slice(0, 3)}-${code!.slice(3)} `);
   await until("paired", async () => (await s.setup()).person?.user === FAKE_DEVELOPER);
@@ -156,6 +156,16 @@ test("the message menu: a live answer, words when there is none, and nothing for
   assert.equal((slack.answers.get(submit) as any).response_action, "errors");
   slack.push("interactive", pressPayload("yes")); await until("a press waits for the chat", async () => (await s.setup()).waiting.count === 1);
 });
+test("a menu's plugin that started before this one was there is asked for its offer, once, only when it runs and Slack is connected", async t => {
+  const there = new Set<string>(), { s, connect, rpcs, calls } = await computer(t, { running: async () => there });
+  const asked = () => calls.filter(c => c.rpc === "send-to-paseo.slack.offer").length;
+  rpcs["send-to-paseo.slack.offer"] = async () => { await s.take("send-to-paseo", { label: "Send to Paseo", chat: null, menu: "send-to-paseo.slack.menu" }); return {}; };
+  there.add("send-to-paseo"); await s.setup(); assert.equal(asked(), 0, "nothing is set up");
+  there.clear(); await connect(); await s.setup(); assert.equal(asked(), 0, "it doesn't run");
+  there.add("send-to-paseo");
+  assert.deepEqual((await s.setup()).offers, [{ plugin: "send-to-paseo", label: "Send to Paseo", chat: false, menu: true }]);
+  await s.setup(); assert.equal(asked(), 1);
+});
 test("an app Follow-up has is never connected to: an older one, a newer one, and one that doesn't answer", async t => {
   const none = () => { throw Object.assign(new Error("no"), { absent: "no-method" }); };
   for (const [rpcs, words] of [
@@ -215,13 +225,35 @@ test("an agent can set Slack up from nothing: the link, the keys, the code, who 
   const first = await run({});
   assert.match(first.text, /https:\/\/api\.slack\.com\/apps\?new_app/); assert.equal(first.structuredContent.done, undefined);
   assert.equal(slack.calls.length, 0, "looking alone does nothing");
+  assert.doesNotMatch(first.text, /no name of its own/);
+  for (const name of ["", "\u05e0\u05d5\u05e2\u05d4"]) {
+    assert.match((await run({ do: "name", name })).text, /Ask the user for one, .*two apps called just "Paseo" look the same/, "a name Slack can't take is none");
+    const m = JSON.parse((await s.setup()).manifest); assert.deepEqual([m.display_information.name, m.features.bot_user.display_name], ["Paseo", "Paseo"]);
+  }
+  await run({ do: "name", name: "Dana" });
   await mkdir(secrets); await writeFile(join(secrets, "a"), slack.appToken); await writeFile(join(secrets, "b"), slack.botToken);
   assert.equal((await run({ do: "keys", appKeyFile: join(secrets, "a"), botKeyFile: join(secrets, "b") })).structuredContent.done, true);
   await until("connected", async () => (await s.setup()).state === "connected");
-  slack.say(/code: (\w{6})/.exec((await run({})).text)![1]!);
+  const seen = await run({}), { code } = (await s.setup()).code!;
+  assert.match(seen.text, /Only the user sees it, in Settings, Slack/); assert.equal(seen.structuredContent.code.state, "open");
+  slack.say(code!);
   await until("paired", async () => !!(await s.setup()).person);
   rpcs["demo.in"] = () => ({ saved: true }); await s.take("demo", { label: "Demo", chat: "demo.in", menu: null });
   assert.match((await run({ do: "chat", plugin: "demo" })).text, /Messages go to Demo/);
+});
+test("who the app answers is set only in Settings: no agent gets the code, or opens one while somebody is connected", async t => {
+  const { s, slack, home } = await computer(t), secrets = join(home, "secrets"), [setup] = slackTools(s) as any[], answers: string[] = [];
+  const run = async (i: Record<string, unknown>) => { const r = await setup.execute(setup.input.parse(i), {} as never); answers.push(JSON.stringify(r)); return r; };
+  const code = async () => (await s.setup()).code?.code ?? null, hidden = async () => { const c = await code(); assert.ok(c); await run({}); assert.equal(answers.some(a => a.includes(c)), false); return c; };
+  await mkdir(secrets); await writeFile(join(secrets, "a"), slack.appToken); await writeFile(join(secrets, "b"), slack.botToken);
+  await run({ do: "keys", appKeyFile: join(secrets, "a"), botKeyFile: join(secrets, "b") });
+  const first = await hidden(); assert.equal((await run({ do: "code" })).structuredContent.done, true, "nobody is connected: a new one is fine");
+  const second = await hidden(); assert.notEqual(second, first);
+  await until("connected", async () => (await s.setup()).state === "connected"); slack.say(second);
+  await until("paired", async () => !!(await s.setup()).person);
+  const refused = await run({ do: "code", confirm: true }); assert.equal(refused.structuredContent.done, false); assert.match(refused.text, /Only the user can change/);
+  assert.equal(await code(), null); assert.equal((await s.setup()).person!.user, FAKE_DEVELOPER);
+  await s.act({ do: "code" }); await hidden();
 });
 test("one message that is refused doesn't hold up the ones behind it: said once, tried again, never dropped by itself", async t => {
   const { s, slack, rpcs, pair } = await computer(t, { asideMs: { min: 40, max: 200 } }), got: string[] = [];

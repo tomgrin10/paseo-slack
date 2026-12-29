@@ -1,20 +1,28 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import type { SlackService } from "./service.ts";
-import { MENU_SCOPE } from "../shared/slack.ts";
+import { MENU_SCOPE, PRODUCT } from "../shared/slack.ts";
+import { noNameAsk, slackName } from "../shared/slack-setup/index.mjs";
 import type { SetupView } from "../shared/setup.ts";
 
 /** The same things a person sees and does in Settings, for agents. There from the start, so an agent can set Slack up. */
 
+/**
+ * Who the app answers is set by a person, in Settings (person-set-by-a-person): whoever sends the code to the app is that
+ * person, so no agent ever gets it, and no agent opens a new one while somebody is connected.
+ */
+const WHERE = "Settings, Slack";
+
 /** What is left to do, for an agent that walks somebody through it. */
 function notYet(v: SetupView): string {
   const own = [
+    slackName(v.name) ? null : `0. The app has no name of its own yet. Ask the user for one, in English letters, and set it with do: name. If they want none, go on. Why it helps: ${noNameAsk(PRODUCT).why}`,
     `1. The user opens this link, picks the workspace and presses Next and Create: ${v.createLink}`,
     "2. In the app's Basic Information they make an app-level token with connections:write (xapp-...), and under Install App they install it and copy the bot token (xoxb-...).",
     "3. They attach both as secrets, or paste them in Settings, Slack. Never into the chat. Then do: keys with the two files.",
-    "4. They send the one-time code to the app in Slack. It shows here once the keys are in.",
+    `4. ${WHERE} then shows them a one-time code, which they send to the app in Slack.`,
     "5. do: chat, to choose who gets the messages.",
-  ].join("\n");
+  ].filter(Boolean).join("\n");
   const m = v.move;
   if (m.state === "found" || m.state === "failed") return `Slack isn't set up here, but ${m.name} has a Slack app. Move it here with do: move, instead of making a new one.`;
   if (m.state === "old") return `Slack isn't set up here. ${m.name} has a Slack app that can move here once ${m.name} is updated.`;
@@ -31,8 +39,8 @@ export function describe(v: SetupView): string {
         : v.state === "unauthorized" ? `Slack refused a key. ${v.boxes.why ? `${v.boxes.why.problem} ${v.boxes.why.fix}` : ""}`.trim()
           : v.state === "held" ? "Not connected: another plugin has this app at the moment." : `Not connected yet, trying again. ${v.lastError ?? v.reason ?? ""}`.trim(),
     v.others ? "Another program also reads this app with the same keys, so some messages may go there. Only one may." : null,
-    v.connected && (v.person ? `It answers one person: ${v.person.user}.` : "Nobody is connected yet: a person sends the one-time code to the app in Slack."),
-    v.code?.state === "open" ? `One-time code: ${v.code.code} (until ${at(v.code.expiresAt)}).` : v.code ? "The one-time code ran out. Make a new one with do: code." : null,
+    v.connected && (v.person ? `It answers one person: ${v.person.user}. Only the user can change that, in ${WHERE}.` : "Nobody is connected yet: a person sends the one-time code to the app in Slack."),
+    v.code?.state === "open" ? `A one-time code is open until ${at(v.code.expiresAt)}. Only the user sees it, in ${WHERE}: whoever sends it to the app is the one it answers.` : v.code ? `The one-time code ran out. ${v.person ? `The user can get a new one in ${WHERE}.` : `Open a new one with do: code; it shows in ${WHERE}.`}` : null,
     v.connected && (v.chat ? `Messages go to ${v.chat.agent ? `the agent "${v.chat.label}" (${v.chat.agent})` : v.chat.label}${v.chat.there ? "" : v.chat.agent ? ", which isn't there any more" : ", which isn't running"}.` : "Nobody is chosen to get the messages."),
     v.menu ? `The message menu goes to ${v.menu.label}${v.menu.there ? "" : ", which isn't running"}.` : null,
     v.menuNeeds ? `The message menu needs one more permission (${MENU_SCOPE}). The person adds it in Slack (steps in Settings, Slack), and a workspace admin may have to approve it. Everything else keeps working meanwhile.` : null,
@@ -44,8 +52,8 @@ export function describe(v: SetupView): string {
   ];
   return lines.filter(Boolean).join("\n");
 }
-/** What an agent gets as data: the page without the long manifest and links to make an app. */
-const data = ({ manifest: _m, createLink: _c, ...v }: SetupView) => v;
+/** What an agent gets as data: the page without the long manifest, links to make an app, and the code itself. */
+const data = ({ manifest: _m, createLink: _c, code, ...v }: SetupView) => ({ ...v, code: code && { state: code.state, expiresAt: code.expiresAt } });
 
 /** What can't simply be pressed again: told first, done with `confirm`. */
 const ASKS = {
@@ -61,7 +69,7 @@ export function slackTools(service: SlackService) {
     description: "Set up Slack for this Paseo, see how it is doing, or change it. Without `do` it only looks, and says what comes next.",
     input: z.object({
       do: z.enum(["look", "keys", "code", "chat", "menu", "name", "check", "move", "move-back", "let-go", "disconnect"]).default("look")
-        .describe("keys: connect the app. code: a new one-time code. chat, menu: who gets the messages, or the message menu; chat asks first when somebody is chosen already. check: ask Slack again. move, move-back, let-go and disconnect first say what will happen"),
+        .describe("keys: connect the app. code: a new one-time code while nobody is connected; the user sees it in Settings, you don't. chat, menu: who gets the messages, or the message menu; chat asks first when somebody is chosen already. check: ask Slack again. move, move-back, let-go and disconnect first say what will happen"),
       plugin: z.string().nullable().optional().describe("For chat and menu: a plugin id, as look lists them, or null for nobody"),
       agent: z.string().max(200).optional().describe("For chat, instead of plugin: the id of the agent that gets the messages, or \"me\" for yourself"),
       name: z.string().max(80).optional().describe("For name"),
@@ -88,6 +96,9 @@ export function slackTools(service: SlackService) {
             if (i.plugin === undefined) return no("Say which plugin, or null for nobody.");
             await service.act({ do: "menu", plugin: i.plugin }); return done();
           case "name": if (i.name === undefined) return no("Say the name."); await service.act({ do: "name", name: i.name }); return done("Saved. It shows on the next app made from here.");
+          case "code":
+            if (!await service.firstCode()) return no(`Somebody is connected already. Only the user can change who the app answers, in ${WHERE}: Tokens, moving and disconnecting, Someone else.`);
+            return done();
           case "keys": {
             if (!i.appKeyFile || !i.botKeyFile) return no("Both files are needed. Ask the user to attach the two keys as secrets.");
             const a = await service.connectFiles(i.appKeyFile, i.botKeyFile);

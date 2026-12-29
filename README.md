@@ -12,7 +12,7 @@ answers in the thread. Plugins share the one app, so you set it up once.
 - **Only what's for you.** The agent's answer is posted when your message started its work. What it does for others stays
   in Paseo.
 - **No public address.** It connects out to Slack; nothing on your computer is opened to the internet.
-- **Agents** can set it up, check it and change it too, with one tool: `slack_setup`.
+- **Agents** can set it up, check it and change it too, with one tool: `slack_setup`. Who the app answers, only you set, in Settings.
 
 Needs Paseo 0.21 or newer. How it works: [docs/design.md](docs/design.md). Using it from your plugin:
 [docs/contract.md](docs/contract.md).

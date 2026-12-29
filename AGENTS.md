@@ -18,6 +18,8 @@ Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/desi
 - A key never leaves its file: not in an answer, error, log or tool result.
 - Every message, file and setting carries its person's id.
 - Everything a person can do in Settings, an agent can do with `slack_setup`; what can't simply be undone asks for `confirm`.
+  One thing is only a person's: **who the app answers is set in Settings (person-set-by-a-person).** No answer to an agent
+  has the one-time code, and an agent opens a new one only while nobody is connected (`tests/service.test.ts`).
 - UI text: plain words, no names of our own for things. Colours from the theme only. Phone and desktop.
 - `shared/slack-setup`, `server/call-plugin` and `server/daemon-endpoint` come from paseo-plugin-kit: change them there.
   `server/line-owner` with `server/files-atomic.ts` is made to be copied into the other plugins.

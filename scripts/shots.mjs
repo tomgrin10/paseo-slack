@@ -131,6 +131,18 @@ try {
   check("nothing set up: no call to Slack, no connection, no files", slack.calls.length === 0 && !(await fs.readdir(join(home, "plugin-data", "slack")).catch(() => [])).some(f => /token|lock|inbox/.test(f)));
   await shot("new", "slack-steps", ["slack-create", "slack-box-app", "slack-box-bot"]);
   await shot("new-text", "slack-steps", ["slack-manifest"], (_p, id) => id("slack-manifest-fold").click());
+  // Without a name Slack takes, the button asks first; a name in other letters says what it becomes.
+  const nameIt = async (page, id, name) => { await page.getByLabel("Name on the app").filter({ visible: true }).first().fill(name); await until("saved", async () => (await setup()).name === name); await page.waitForTimeout(500); };
+  await shot("no-name", "slack-steps", ["slack-no-name"], async (page, id) => {
+    await nameIt(page, id, ""); await id("slack-create").click(); await id("slack-no-name").waitFor();
+    await id("slack-add-name").click(); await id("slack-no-name").waitFor({ state: "hidden" });
+    if (await page.evaluate(() => document.activeElement?.getAttribute("aria-label")) !== "Name on the app") throw new Error("the name field isn't focused");
+    await id("slack-create").click(); const [opened] = await Promise.all([page.waitForEvent("popup"), id("slack-create-nameless").click()]); await opened.close();
+    await id("slack-create").click(); await id("slack-no-name").waitFor();
+  });
+  await shot("name-in-other-letters", "slack-steps", ["slack-name-note"], (page, id) => nameIt(page, id, "\u05e0\u05d5\u05e2\u05d4"));
+  await shot("name-with-an-accent", "slack-steps", ["slack-name-note", "slack-create"], (page, id) => nameIt(page, id, "Jos\u00e9"));
+  await act({ do: "name", name: "Dana" });
   await shot("wrong-token", "slack-steps", ["slack-box-bot"], async (page, id) => { await page.getByLabel("Bot token").filter({ visible: true }).first().fill(`xoxp-1111111111-${"b".repeat(24)}`); await id("slack-box-bot").getByText("user token").waitFor(); });
   await call("slack.paste", { box: "app", text: slack.appToken });
   await shot("one-token", "slack-steps", ["slack-change-app", "slack-box-bot"]);

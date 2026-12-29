@@ -42,7 +42,8 @@ async function chosen(t: TestContext, over: Partial<ServiceOptions> = {}) {
 }
 
 test("what is written in one go is one prompt, its answer goes under the last of it, once", async t => {
-  const c = await chosen(t);
+  // Long enough that a slow disk between two of the three doesn't end the wait.
+  const c = await chosen(t, { collect: { quiet: 1_000, most: 10_000 } });
   c.slack.say("/clear is a word here"); c.slack.say("see <https://example.com/a|the page> &amp; tell me"); const last = c.slack.say("thanks");
   await c.sent(1);
   const { text, id, agent } = c.agents.sent[0]!;

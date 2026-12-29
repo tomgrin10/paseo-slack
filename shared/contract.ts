@@ -91,3 +91,8 @@ export const handoverAnswer = z.object({
 export type HandoverAnswer = z.infer<typeof handoverAnswer>;
 /** Plugins that had a Slack app of their own before this one. `status`: how an older version without the handover answers. */
 export const GIVERS = [{ plugin: "follow-up", name: "Follow-up", rpc: "follow.slack-handover", status: "follow.slack-status" }] as const;
+/**
+ * Plugins that can take the message menu. They offer it when they start, which a plugin installed after them never hears:
+ * this plugin's Settings page asks them to offer it again (`{ v: 1 }`, no answer needed).
+ */
+export const MENU_TAKERS = [{ plugin: "send-to-paseo", rpc: "send-to-paseo.slack.offer" }] as const;

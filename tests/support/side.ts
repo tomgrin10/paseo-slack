@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import { appendFile, readFile } from "node:fs/promises";
 import { SlackService } from "../../server/service.ts";
 import { FakeFollowUp } from "./fake-follow-up.ts";
+import { CHECKOUT, realFollowUp } from "./real-follow-up.ts";
 
 const { side, home, base, trialMs, dieAt, got } = JSON.parse(process.argv[2]!) as { side: "slack" | "follow-up"; home: string; base: string; trialMs: number; dieAt: string | null; got: string };
 const say = (m: unknown) => { process.stdout.write(JSON.stringify(m) + "\n"); };
@@ -11,21 +12,28 @@ const at = (step: string) => { if (step === dieAt) process.kill(process.pid, "SI
 const waiting = new Map<number, (r: any) => void>();
 let n = 0;
 const fast = { min: 10, max: 100 };
+const call = (plugin: string, rpc: string, input: unknown, timeoutMs: number): Promise<any> => new Promise(resolve => {
+  const id = ++n, timer = setTimeout(() => { waiting.delete(id); resolve({ status: "unknown", reason: "timeout", message: "timeout" }); }, timeoutMs);
+  waiting.set(id, r => { clearTimeout(timer); resolve(r); });
+  say({ call: id, plugin, rpc, input });
+});
 let handle: (rpc: string, input: any) => Promise<unknown>, start: () => Promise<void>;
 if (side === "slack") {
-  const s = new SlackService({ paseoHome: home, base, trialMs, at, backoff: fast, holdMs: 1_000, othersMs: 200, lock: { pollMs: 20 }, log: line => say({ log: line }),
-    call: (plugin, rpc, input, timeoutMs) => new Promise(resolve => {
-      const id = ++n, timer = setTimeout(() => { waiting.delete(id); resolve({ status: "unknown", reason: "timeout", message: "timeout" }); }, timeoutMs);
-      waiting.set(id, r => { clearTimeout(timer); resolve(r); });
-      say({ call: id, plugin, rpc, input });
-    }) });
+  const s = new SlackService({ paseoHome: home, base, trialMs, at, backoff: fast, holdMs: 1_000, othersMs: 200, lock: { pollMs: 20 }, log: line => say({ log: line }), call });
   start = () => s.start();
   handle = async (rpc, input) => {
     if (rpc === "act") { await s.act(input); return null; }
     if (rpc === "setup") return s.setup(true);
-    if (rpc === "send") return s.out.send(input);
+    if (rpc === "paste") return s.paste(input.text, input.box);
+    if (rpc === "send" || rpc === "slack.send") return s.out.send(input);
+    if (rpc === "slack.edit") return s.out.edit(input);
+    if (rpc === "slack.status") return s.status();
+    if (rpc === "slack.take") return s.take(input.plugin, input);
+    if (rpc === "slack.file") return s.files.get(input.file, input.max);
     throw new Error(rpc);
   };
+} else if (CHECKOUT) {
+  ({ start, handle } = await realFollowUp({ home, base, got, at, call, log: line => say({ log: line }) }));
 } else {
   // Its Assistant's list, on disk before it answers. Killed between the two, it is asked again about that one message, the
   // last in the list, and knows it (docs/contract.md). Any other one that comes twice is written twice, and the test fails.

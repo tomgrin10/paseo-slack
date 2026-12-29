@@ -52,14 +52,16 @@ export class FakeFollowUp {
   state() { return this.socket.status().state; }
 
   /** What the holder's `chat` calls: the same inbox, so whatever came twice is known. */
-  async chat(d: ChatDelivery): Promise<{ saved: true }> { await this.inbox.take(d); return { saved: true }; }
+  async chat(d: ChatDelivery): Promise<{ saved: true }> { if (this.theirs.delete(d.ts)) await this.o.onMessage(d); else await this.inbox.take(d); return { saved: true }; }
+  /** What the other side took before the app came back: some of it may still be on its way here. */
+  private theirs = new Set<string>();
 
   async handover(input: HandoverInput): Promise<HandoverAnswer> {
     const mine = async () => { const o = await this.owner.read(FAKE_APP); return o.state === "none" || (o.state === "settled" && o.owner === ME) || (o.state === "expired" && o.from === ME); };
     const team = { id: FAKE_TEAM.id, name: FAKE_TEAM.name };
     if (input.ask === "look") { const has = await mine() && !!await this.token("app-token"); return { has, app: has ? FAKE_APP : null, team: has ? team : null, given: null }; }
     if (input.ask === "done" || input.ask === "back") { this.start(); this.socket.wake(); return { has: await mine(), app: FAKE_APP, team, given: null }; }
-    if (input.ask === "take") { await this.inbox.adopt(PERSON, null, input.handled); await this.takeBack(input.app); return { has: true, app: FAKE_APP, team, given: null }; }
+    if (input.ask === "take") { const mine = (await this.inbox.handled(PERSON)).seen; this.theirs = new Set(input.handled.seen.filter(ts => !mine.includes(ts))); await this.inbox.adopt(PERSON, null, input.handled); await this.takeBack(input.app); return { has: true, app: FAKE_APP, team, given: null }; }
     const now = await this.owner.read(FAKE_APP);
     let until = now.state === "trial" && now.owner === input.to ? now.until : null;
     if (until === null) {
