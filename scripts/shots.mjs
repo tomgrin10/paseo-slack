@@ -1,6 +1,7 @@
 // Every state of the Settings page, and a move, in a real Paseo of its own against the fake Slack (tests/support).
 //   node --experimental-strip-types scripts/shots.mjs --out <dir> [--only name,name] [--password]
 // With --password this Paseo asks for one (daemon.auth.password). The plugin isn't told it, and no pictures are taken.
+// With --chat it takes pictures of messages in a chat instead (scripts/shots-chat.mjs), with the plugins in --with <folder,folder> beside this one.
 // Needs PLAYWRIGHT_CORE (a playwright-core folder), CHROMIUM (a browser binary) and the Paseo CLI (0.21 or newer) on PATH.
 // Its Paseo has a temporary home, a port of its own and one agent provider, which only repeats (tests/support/echo-agent.mjs). Follow-up is a stand-in built here from
 // tests/support/fake-follow-up.ts: the real one has no handover yet. All names, ids and keys are invented.
@@ -12,11 +13,13 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { chatShots } from "./shots-chat.mjs";
 import { FAKE_APP, FAKE_DEVELOPER, FAKE_DM, FAKE_TEAM, dmEvent, fakeSlack, pressPayload } from "../tests/support/fake-slack.ts";
 
 const exec = promisify(execFile), sleep = ms => new Promise(r => setTimeout(r, ms));
 const arg = name => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
 const out = resolve(arg("--out") ?? "shots"), secret = process.argv.includes("--password") ? "an-invented-password" : null, only = secret ? [] : arg("--only")?.split(",") ?? null;
+const chat = process.argv.includes("--chat"), beside = arg("--with")?.split(",").map(d => resolve(d)) ?? [];
 const repo = resolve(import.meta.dirname, "..");
 await fs.mkdir(out, { recursive: true });
 const root = await fs.mkdtemp(join(tmpdir(), "paseo-slack-shots-")), home = join(root, "paseo"), user = join(root, "user");
@@ -27,7 +30,7 @@ const slack = await fakeSlack();
 const hashed = secret && (() => { const load = createRequire(paseo); return createRequire(load.resolve("@getpaseo/server"))("bcryptjs").hashSync(secret, 12); })();
 await fs.writeFile(join(user, ".gitconfig"), "[user]\n\tname = Dana Example\n");
 await fs.writeFile(join(root, "host.cjs"), 'const os = require("node:os"); os.hostname = () => "dev-box"; require("node:module").syncBuiltinESMExports();\n');
-await fs.writeFile(join(home, "config.json"), JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}`, ...(hashed ? { auth: { password: hashed } } : {}), relay: { enabled: false }, mcp: { enabled: true, injectIntoAgents: true }, browserTools: { enabled: false } }, features: { webUi: { enabled: true } }, agents: { providers: { claude: { enabled: false }, codex: { enabled: false }, echo: { extends: "acp", label: "Echo", command: [process.execPath, join(repo, "tests/support/echo-agent.mjs")], env: { ECHO_LOG: join(root, "echo.log"), ECHO_GO: join(root, "go") } } } } }));
+await fs.writeFile(join(home, "config.json"), JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}`, ...(hashed ? { auth: { password: hashed } } : {}), relay: { enabled: false }, mcp: { enabled: true, injectIntoAgents: true }, browserTools: { enabled: false } }, features: { webUi: { enabled: true } }, agents: { providers: { claude: { enabled: false }, codex: { enabled: false }, echo: { extends: "acp", label: "Echo", command: [process.execPath, join(repo, "tests/support/echo-agent.mjs")], env: { ECHO_LOG: join(root, "echo.log"), ECHO_GO: join(root, "go"), ECHO_SCRIPT: join(root, "script.json") } } } } }));
 // Nothing of the caller's session but its PATH: no agent id, password, sign-in or home.
 const env = { PATH: process.env.PATH, LANG: "C.UTF-8", TMPDIR: tmpdir(), HOME: user, XDG_CONFIG_HOME: join(user, ".config"), CLAUDE_CONFIG_DIR: join(user, ".claude"), CODEX_HOME: join(user, ".codex"), PASEO_HOME: home, PASEO_SERVER_ID: "srv_slackshots", PASEO_RELAY_ENABLED: "false", PASEO_WEB_UI_ENABLED: "true",
   PASEO_DICTATION_ENABLED: "false", PASEO_VOICE_MODE_ENABLED: "false", DBUS_SESSION_BUS_ADDRESS: "disabled:", PASEO_SLACK_API: slack.base, NODE_OPTIONS: `--require ${join(root, "host.cjs")}` };
@@ -82,19 +85,22 @@ try {
   const pack = join(root, "pack"); await fs.mkdir(pack);
   const [{ filename }] = JSON.parse((await exec("npm", ["pack", "--json", "--pack-destination", pack], { cwd: repo })).stdout);
   await exec("tar", ["-xzf", join(pack, filename), "-C", pack]);
-  for (const at of [join(pack, "package"), await standIn(), await menuStandIn()]) await cli("plugin", "install", at);
+  for (const at of [join(pack, "package"), ...chat ? beside : [await standIn(), await menuStandIn()]]) await cli("plugin", "install", at);
   const load = createRequire(paseo), { DaemonClient } = load("@getpaseo/client/internal/daemon-client");
   const dial = o => new DaemonClient({ url: `ws://127.0.0.1:${port}/ws`, clientId: "slack-shots", clientType: "cli", reconnect: { enabled: false }, suppressSendErrors: true, ...o });
   if (secret) { const stranger = dial({ clientId: "nobody" }); const refused = await stranger.connect().then(() => null, e => String(e.message ?? e)); await stranger.close().catch(() => undefined); console.log("without the password:", refused); results.push({ check: "this Paseo refuses a client without the password", ok: !!refused }); }
   client = dial(secret ? { password: secret } : {});
   await client.connect();
-  const call = (m, i = {}) => client.invokePluginRpc("slack", m, i), other = (i = {}) => client.invokePluginRpc("follow-up", "test.do", i);
+  const call = (m, i = {}) => client.invokePluginRpc("slack", m, i), other = async (i = {}) => chat || client.invokePluginRpc("follow-up", "test.do", i);
   await until("the plugins", async () => await call("slack.setup") && await other(), 90_000);
   const setup = () => call("slack.setup", { fresh: true }), act = i => call("slack.act", i);
   const { chromium } = createRequire(join(process.env.PLAYWRIGHT_CORE, "package.json"))(process.env.PLAYWRIGHT_CORE);
-  browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--no-sandbox"] });
+  // A font with a bold of its own, whatever this computer takes for the system's.
+  const fonts = join(root, "fonts.conf");
+  await fs.writeFile(fonts, `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><selectfont><rejectfont><pattern><patelt name="family"><string>WenQuanYi Zen Hei</string></patelt></pattern></rejectfont></selectfont></fontconfig>`);
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--no-sandbox"], env: { ...process.env, FONTCONFIG_FILE: fonts } });
   const pages = [];
-  for (const [name, viewport, colorScheme, scale] of [["1440-light", { width: 1440, height: 1000 }, "light", 1], ["1440-dark", { width: 1440, height: 1000 }, "dark", 1], ["phone-dark", { width: 390, height: 844 }, "dark", 2]]) {
+  for (const [name, viewport, colorScheme, scale] of [["1440-light", { width: 1440, height: 1000 }, "light", 1], ["1440-dark", { width: 1440, height: 1000 }, "dark", 1], ["phone-dark", { width: 390, height: 844 }, "dark", 2], ...chat ? [["2560-light", { width: 2560, height: 1300 }, "light", 1], ["2560-dark", { width: 2560, height: 1300 }, "dark", 1], ["phone-light", { width: 390, height: 844 }, "light", 2]] : []]) {
     const context = await browser.newContext({ viewport, colorScheme, deviceScaleFactor: scale, reducedMotion: "reduce" });
     // Never a page outside this computer.
     await context.route(u => !["127.0.0.1", "localhost"].includes(u.hostname), r => r.abort());
@@ -127,6 +133,8 @@ try {
   const pickAgent = async (page, id) => { await id("slack-chat").getByRole("button").first().click(); await page.getByText(/^(An|Another) agent$/).filter({ visible: true }).last().click(); await id("slack-agents").waitFor(); await page.waitForTimeout(300); };
   const check = (what, ok) => { results.push({ check: what, ok: !!ok }); console.log(ok ? "ok  " : "FAIL", what); };
 
+  states: {
+  if (chat) { await chatShots({ slack, call, act, setup, until, sleep, check, results, pages, client, cli, root, home, port, out, exec }); break states; }
   // A new app.
   check("nothing set up: no call to Slack, no connection, no files", slack.calls.length === 0 && !(await fs.readdir(join(home, "plugin-data", "slack")).catch(() => [])).some(f => /token|lock|inbox/.test(f)));
   await shot("new", "slack-steps", ["slack-create", "slack-box-app", "slack-box-bot"]);
@@ -297,6 +305,7 @@ try {
   await shot("refused", "slack-box-app", ["slack-status"]);
   check("never more than one connection at a moment", slack.most() === 1);
   void FAKE_DM;
+  }
 } catch (error) { results.push({ check: "the run", ok: false, why: String(error?.stack ?? error).slice(0, 600) }); console.log("FAILED", error); } finally {
   await fs.writeFile(join(out, "results.json"), JSON.stringify(results, null, 1));
   await browser?.close(); await client?.close?.(); await slack.close();

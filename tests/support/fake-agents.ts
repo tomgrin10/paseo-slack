@@ -28,9 +28,9 @@ export class FakeAgents implements Agents {
   turns = async (id: string) => { this.up(); if (this.unreadable) throw new Error("no timeline"); return structuredClone(this.history.get(id) ?? []); };
   refresh = async (id: string) => { this.up(); this.refreshed.push(id); };
   /** A turn that asked `prompts` and ended with `answer`. Returns its id. */
-  turn(agent: string, prompts: (string | null)[], answer: string | null, o: { ended?: boolean; began?: number } = {}): string {
+  turn(agent: string, prompts: (string | null)[], answer: string | null, o: { ended?: boolean; began?: number; more?: boolean } = {}): string {
     const id = `turn-${++this.n}`;
-    this.history.set(agent, [...this.history.get(agent) ?? [], { id, began: o.began ?? Date.now(), prompts, answer, ended: o.ended ?? answer !== null }]);
+    this.history.set(agent, [...this.history.get(agent) ?? [], { id, began: o.began ?? Date.now(), prompts, answer, ended: o.ended ?? answer !== null, more: o.more ?? false }]);
     return id;
   }
 }

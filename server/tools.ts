@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { SlackService } from "./service.ts";
 import { MENU_SCOPE, PRODUCT } from "../shared/slack.ts";
 import { noNameAsk, slackName } from "../shared/slack-setup/index.mjs";
+import { threadOfLink } from "../shared/message.ts";
 import type { SetupView } from "../shared/setup.ts";
 
 /** The same things a person sees and does in Settings, for agents. There from the start, so an agent can set Slack up. */
@@ -115,10 +116,11 @@ export function slackTools(service: SlackService) {
   return [setup];
 }
 
-const thread = z.string().regex(/^(new|\d{1,12}\.\d{6})$/).optional().describe("The thread, as the message from Slack names it. Leave it out for the one you are answering, or answered last; \"new\" for a new message.");
+const thread = z.string().refine(t => t === "new" || !!threadIn(t), "The link of a message from Slack, or \"new\".").optional().describe("Under which message: its link, as the message from Slack ends with it. Leave it out for the one you are answering, or answered last; \"new\" for a new message.");
+const threadIn = (t: string): string | null => /^\d{1,12}\.\d{6}$/.test(t) ? t : threadOfLink(t);
 /** For the agent that gets the messages, and nobody else: checked again at every call, as an old session keeps its tools. */
 export function agentTools(service: SlackService) {
-  const at = (t: string | undefined) => t === "new" ? null : t;
+  const at = (t: string | undefined) => t === "new" ? null : t === undefined ? t : threadIn(t);
   const run = async (agent: string, what: (person: string) => Promise<{ sent: boolean; refused?: { words: string } }>, done: string) => {
     const p = await service.personOf(agent), r = p ? await what(p.id) : { sent: false, refused: { words: "You don't get the messages from Slack any more, so you can't write there." } };
     return { text: r.sent ? done : `Not sent. ${r.refused?.words ?? ""}`.trim(), structuredContent: { sent: r.sent }, ...(r.sent ? {} : { isError: true }) };
@@ -126,7 +128,7 @@ export function agentTools(service: SlackService) {
   return [
     defineAgentTool({
       name: "slack_send", title: "Write in Slack",
-      description: "Write to the user in Slack, in markdown. You don't need it to answer: your last message in a turn that a message from Slack started is posted there by itself. Use it for news while you work, or when something else started the turn. Once you used it in a turn, nothing of that turn is posted by itself, so send the answer with it too.",
+      description: "Write to the user in Slack, in markdown. You don't need it to answer: what you say after your last work in a turn that a message from Slack started is posted there by itself. Use it for news while you work, or when something else started the turn. Once you used it in a turn, nothing of that turn is posted by itself, so send the answer with it too.",
       input: z.object({ text: z.string().min(1).max(100_000), thread }),
       execute: (i, { agent }) => run(agent.id, p => service.agentChat.say(agent.id, p, i.text, at(i.thread)), "Sent. From now on nothing you write in this turn is posted in Slack by itself, not even its end. If this wasn't the answer yet, send that with slack_send too."),
     }),

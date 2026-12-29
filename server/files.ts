@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { copyFile, link, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
+import { copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
 import { sleep } from "./backoff.ts";
@@ -11,9 +11,13 @@ import type { ChatDelivery, FileSource, Refusal } from "../shared/contract.ts";
  * token, only from Slack's own file host, and answers with a path on this computer. A copy is deleted a day after it was
  * fetched, when the next one is asked for.
  */
-type Known = { person: string; at: number; url: string; bytes: number; type: string };
+type Known = { person: string; at: number; url: string; bytes: number; type: string; /** A smaller copy Slack made of the same picture. */ small?: string };
 export type FileAnswer = { state: "ready" | "loading" | "refused"; path: string | null; bytes: number; type: string; refused?: Refusal };
 const KEPT = 2000, KEEP_MS = 24 * 60 * 60_000, ANSWER_WITHIN_MS = 20_000, HOPS = 3, NAMED_WITHIN_MS = 3 * 60_000;
+
+const DRAWN_MAX = 6 * 1024 * 1024;
+/** What a picture is, by its first bytes: only kinds every app draws, and nothing that can hold a script. */
+const kindOf = (b: Buffer): string | null => b.subarray(0, 4).toString("hex") === "89504e47" ? "image/png" : b.subarray(0, 3).toString("hex") === "ffd8ff" ? "image/jpeg" : /^GIF8/.test(b.subarray(0, 4).toString("latin1")) ? "image/gif" : b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP" ? "image/webp" : null;
 
 class Refused extends Error { readonly code: string; readonly retry: boolean; constructor(code: string, words: string, retry = false) { super(words); this.code = code; this.retry = retry; } }
 
@@ -33,11 +37,11 @@ export class Files {
   async hide(d: ChatDelivery): Promise<ChatDelivery> {
     if (d.kind !== "message" || (!d.pictures.length && !d.clip)) return d;
     const found: Record<string, Known> = {};
-    const ids = (sources: FileSource[], bytes: number, type: string) => sources.map(s => {
-      const id = createHash("sha256").update(`${d.person.id} ${s.at}`).digest("hex").slice(0, 32);
-      found[id] = { person: d.person.id, at: Date.now(), url: s.at, bytes, type };
-      return { ...s, at: id };
-    });
+    const idOf = (s: FileSource) => createHash("sha256").update(`${d.person.id} ${s.at}`).digest("hex").slice(0, 32);
+    const ids = (sources: FileSource[], bytes: number, type: string) => {
+      const small = sources.findLast(s => s.smaller);
+      return sources.map(s => { const id = idOf(s); found[id] = { person: d.person.id, at: Date.now(), url: s.at, bytes, type, ...(small && small !== s ? { small: idOf(small) } : {}) }; return { ...s, at: id }; });
+    };
     const out = { ...d, pictures: d.pictures.map(p => ({ ...p, sources: ids(p.sources, p.bytes, p.type) })), clip: d.clip && { ...d.clip, sources: ids(d.clip.sources, d.clip.bytes, d.clip.type) } };
     const run = this.lock.then(async () => {
       const all = Object.entries({ ...await this.load(), ...found }).sort((a, b) => a[1].at - b[1].at).slice(-KEPT);
@@ -69,6 +73,14 @@ export class Files {
     const path = `${f.path}.${ending}`;
     try { await link(f.path, path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") await copyFile(f.path, path); }
     return { path };
+  }
+
+  /** A picture to draw in the chat: Slack's smaller copy where there is one. Loaded again when it was deleted here meanwhile. */
+  async picture(id: string): Promise<{ uri: string | null; why: string | null }> {
+    const known = await this.load(), f = await this.get(known[id]?.small ?? id, DRAWN_MAX);
+    if (f.state !== "ready" || !f.path) return { uri: null, why: f.refused?.words ?? "It is still loading." };
+    const bytes = await readFile(f.path), type = kindOf(bytes);
+    return type ? { uri: `data:${type};base64,${bytes.toString("base64")}`, why: null } : { uri: null, why: "This kind of picture can't be shown here." };
   }
 
   private async fetch(id: string, f: Known, max: number): Promise<FileAnswer> {

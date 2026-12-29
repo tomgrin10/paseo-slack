@@ -120,7 +120,8 @@ test("files: an id instead of Slack's address, a private copy, and no key for an
   slack.say("look", { files: [pic(at), pic("https://files.example.com/x.png"), pic("https://files.slack.com.example.com/x.png")] });
   await until("passed on", () => calls.some(c => c.rpc === "demo.in"));
   const sent = calls.find(c => c.rpc === "demo.in")!.input;
-  assert.equal(JSON.stringify(sent).includes("http"), false);
+  assert.equal(JSON.stringify(sent.pictures).includes("http"), false);
+  assert.equal(sent.source, "slack"); assert.equal(sent.link, `https://acme-example.slack.invalid/archives/${sent.dm}/p${sent.ts.replace(".", "")}`);
   const [mine, other, looks] = sent.pictures.map((p: any) => p.sources[0].at);
   const got = await s.files.get(mine, 1_000);
   assert.equal(got.state, "ready"); assert.equal((await stat(got.path!)).mode & 0o777, 0o600); assert.equal((await stat(got.path!)).size, 500);
