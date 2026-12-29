@@ -146,6 +146,8 @@ test("a newer relay takes the old one's place: the team, the address and what wa
   // Something waits while Dana's laptop is closed.
   await dana.stop(); await x.post("Written while it was closed", DANA);
   await x.s.act({ do: "share-update", token: TOKEN });
+  // While it can't be asked, nobody says that it is up to date; also not after a restart.
+  const link = x.s.link as any, people = link.people; link.people = async () => { throw new Error("away"); }; assert.equal((await x.share()).update, "settling"); link.people = people; (x.s as any).asking.at = 0;
   assert.deepEqual(x.cf.calls.map(c => c.replace(/slack-relay-\w+/, "R")), ["GET /workers/scripts/R/settings", "PUT /workers/scripts/R"]);
   assert.deepEqual(x.cf.metadata.bindings, [{ type: "durable_object_namespace", name: "RELAY", class_name: "RelayObject" }, { type: "plain_text", name: "VERSION", text: CURRENT }, ...["ADDRESS", "DOOR", "KEY", "OWNER"].map(name => ({ type: "inherit", name }))]);
   assert.deepEqual([x.cf.metadata.migrations, x.cf.metadata.code_update_strategy], [undefined, { mode: "immediate" }]);

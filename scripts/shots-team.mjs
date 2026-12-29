@@ -94,7 +94,7 @@ export async function teamShots({ out, slack, cf, act, setup, until, sleep, chec
     cf.slow = true; await act({ do: "share-update", token: TOKEN }); await shot("update-settling", "slack-update", ["slack-update"]); cf.slow = false;
     await fs.writeFile(place, JSON.stringify({ ...JSON.parse(await fs.readFile(place, "utf8")), code: "0.0ldc0de" })); await cli("plugin", "reload", "slack"); await until("old again", async () => (await setup().catch(() => null))?.share.update === "old", 60_000);
     await first.goto(first.url()); await box(first, "slack-update-open").click(); await box(first, "slack-update-token").fill(TOKEN); await box(first, "slack-update-go").click();
-    await box(first, "slack-update-done").waitFor({ timeout: 40_000 }); check("the box is gone and the page says it is up to date", !await box(first, "slack-update-token").isVisible().catch(() => false));
+    await box(first, "slack-update-done").waitFor({ timeout: 40_000 }); check("up to date is said only once the relay is connected again", (await setup()).relay.state === "connected"); check("the box is gone", !await box(first, "slack-update-token").isVisible().catch(() => false));
     await first.screenshot({ path: join(out, "update-done.png") });
     await until("everybody is back", async () => (await setup()).relay?.team?.people.find(p => p.user === DANA.user)?.connected, 30_000); check("the team is still in after the update", true);
     await shot("remove", "slack-people", ["slack-people"], async (_page, id) => { await id("slack-remove").click(); await id("slack-remove-yes").waitFor(); });

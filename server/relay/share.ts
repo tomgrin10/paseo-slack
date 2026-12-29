@@ -10,7 +10,7 @@ import { CloudflareError, CURRENT, isOlder, place, renew, takeDown, type Account
  * address Slack posts to and this computer's keys are here only until the owner has joined; then the link has the keys, and
  * nobody needs the address any more.
  */
-type File = Placed & { version: 1; door: string; relayKey: string; /** It answered. */ up: boolean; /** Until the owner has joined. */ setup: { address: string; keys: Keys } | null; /** The version that was put there, and when. */ code?: string; put?: number; /** The owner was told in Slack that this one is newer. */ told?: string };
+type File = Placed & { version: 1; door: string; relayKey: string; /** It answered. */ up: boolean; /** Until the owner has joined. */ setup: { address: string; keys: Keys } | null; /** The version that was put there, and when. */ code?: string; put?: number; /** Updated, and the relay itself hasn't said the new version yet. */ unsaid?: true; /** The owner was told in Slack that this one is newer. */ told?: string };
 export type Trouble = { problem: string; fix: string; accounts: Account[] };
 const LOOK_MS = 3_000, HELLO_MS = 8_000;
 /** Cloudflare may let the old version go on for five minutes. */
@@ -60,14 +60,15 @@ export class Share {
     if (!f || this.making) throw new Error("There is no relay from here.");
     if (this.renewing) throw new Error("It is being updated already.");
     this.renewing = true;
-    try { await renew({ token, account: f.account, script: f.script, base: this.o.base }); const now = await this.read(); if (now) await this.save({ ...now, code: CURRENT, put: this.now() }); } finally { this.renewing = false; }
+    try { await renew({ token, account: f.account, script: f.script, base: this.o.base }); const now = await this.read(); if (now) await this.save({ ...now, code: CURRENT, put: this.now(), ...(now.setup ? {} : { unsaid: true as const }) }); } finally { this.renewing = false; }
   }
   /** Whether this plugin has a newer relay than the one that is there. `running`: the version it says it is, "" when it has none to say; null when it wasn't asked. settling: the newer one is there, and Cloudflare hasn't switched to it yet. */
   async newer(running: string | null): Promise<"old" | "settling" | null> {
     const f = await this.read();
     if (!f) return null;
-    if (running === null) return isOlder(f.code ?? "") ? "old" : null;
-    if (!isOlder(running)) { if (f.code !== running) await this.save({ ...f, code: running }); return null; }
+    if (running !== null && !isOlder(running)) { if (f.code !== running || f.unsaid) { const { unsaid: _said, ...rest } = f; await this.save({ ...rest, code: running }); } return null; }
+    // Not asked: what was put there counts, but after an update only the relay's own word.
+    if (running === null && !f.unsaid) return isOlder(f.code ?? "") ? "old" : null;
     return f.code === CURRENT && this.now() - (f.put ?? 0) < SETTLE_MS ? "settling" : "old";
   }
   /** True once for each version that is newer than the one there. */
