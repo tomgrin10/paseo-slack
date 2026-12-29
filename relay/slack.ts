@@ -8,7 +8,7 @@ class SlackRefused extends Error {
 }
 /** Its timer is gone as soon as the call is over: while one runs, the relay can't sleep. */
 function within(ms: number): { signal: AbortSignal; over(): void } { const c = new AbortController(), timer = setTimeout(() => c.abort(), ms); return { signal: c.signal, over: () => clearTimeout(timer) }; }
-type Answer = { ok?: boolean; error?: unknown; ts?: unknown };
+type Answer = { ok?: boolean; error?: unknown; ts?: unknown; channel?: unknown };
 
 export function slackWith(bot: string): Slack {
   const headers = { authorization: `Bearer ${bot}` };
@@ -24,7 +24,7 @@ export function slackWith(bot: string): Slack {
   };
   return {
     // No preview of a link: Slack would fetch it.
-    post: async a => { const { ts } = await call("chat.postMessage", { ...a, unfurl_links: false, unfurl_media: false }); if (typeof ts !== "string") throw new SlackRefused(200, "no_ts"); return { ts }; },
+    post: async a => { const { ts, channel } = await call("chat.postMessage", { ...a, unfurl_links: false, unfurl_media: false }); if (typeof ts !== "string") throw new SlackRefused(200, "no_ts"); return { ts, ...(typeof channel === "string" ? { channel } : {}) }; },
     update: async a => { await call("chat.update", a); },
     open: async a => { await call("views.open", a); },
     view: async a => { await call("views.update", a); },

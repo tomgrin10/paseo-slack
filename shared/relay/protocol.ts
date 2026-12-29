@@ -35,6 +35,13 @@ export async function slackSignature(secret: string, timestamp: string, body: By
   return `v0=${hex(new Uint8Array(await subtle.sign("HMAC", key, all)))}`;
 }
 
+/** The end of the way back's address: a random word, and a proof that somebody who knows the door made it, so a stranger's visit doesn't wake the relay. */
+export async function backState(door: string, word = random(16)): Promise<string> {
+  const key = await subtle.importKey("raw", utf8(door), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return `${word}.${hex(new Uint8Array(await subtle.sign("HMAC", key, utf8(`paseo-slack-back ${word}`))))}`;
+}
+export async function isBack(door: string, state: string): Promise<boolean> { const m = /^([0-9a-f]{32})\.[0-9a-f]{64}$/.exec(state); return !!m && sameText(await backState(door, m[1]), state); }
+
 const SIGN = { name: "ECDSA", namedCurve: "P-256" }, SIGNED = { name: "ECDSA", hash: "SHA-256" }, BOX = { name: "ECDH", namedCurve: "P-256" };
 /** Two pairs: one that proves who it is, one its messages are sealed for. The private halves never leave the computer. */
 export type Keys = { sign: Jwk; box: Jwk };
@@ -101,6 +108,10 @@ export type Ask =
   | { do: "leave" }
   /** The owner's computer only. `app`: the key the app posts with. */
   | { do: "app"; bot: string }
+  /** Somebody will come back from Slack with this `state`. The answer, when they were here already. */
+  | { do: "expect"; state: string }
+  /** The owner is known without a code: the app writes to that account first, and its chat is where that arrived. */
+  | { do: "own"; user: string; text: string }
   /** The key was changed: only a line with this door joins from now on. */
   | { do: "door"; door: string }
   | { do: "people" } | { do: "approve"; device: string; user: string } | { do: "remove"; device: string };
@@ -117,6 +128,8 @@ export type FromPaseo =
   | { t: "ask"; id: number; ask: Ask };
 /** When something last came from Slack, for whoever sets the app up, and never what: Slack asking whether the address is there, a message that is no code, a code that nobody waits for. */
 export type Heard = { asked?: number; message?: number; code?: number };
+/** What Slack sent the browser back with: a code, worth nothing without the app's client secret, or why there is none. */
+export type Back = { code?: string; error?: string };
 export type FromRelay =
   /** `heard`: only until the owner has joined. A relay from before that doesn't say it. */
   | { t: "hello"; v: number; nonce: string; heard?: Heard }
@@ -126,6 +139,7 @@ export type FromRelay =
   /** The message menu and its pop-ups: Slack waits for the answer, so it is asked once and kept nowhere. */
   | { t: "live"; id: string; sealed: Sealed }
   | { t: "part"; id: number; data: string }
+  | ({ t: "back"; state: string } & Back)
   | { t: "answer"; id: number; value: unknown } | { t: "answer"; id: number; refused: Refused }
   | { t: "bye"; why: "replaced" | "removed" | "refused" | "old" | "busy" };
 

@@ -19,6 +19,8 @@ export const TOKEN_LINK = `https://dash.cloudflare.com/profile/api-tokens?permis
 /** Where a token is deleted again. */
 export const TOKENS_PAGE = "https://dash.cloudflare.com/profile/api-tokens";
 export const CLOUDFLARE_TOKEN = /^[\w-]{20,300}$/;
+/** Of an account Cloudflare made for this plugin (temporary.ts): nobody copied it, so it is only kept from breaking a header. */
+export const TEMPORARY_TOKEN = /^[\x21-\x7e]{20,1000}$/;
 
 export type Account = { id: string; name: string };
 /** In plain words, for the page. */
@@ -45,8 +47,8 @@ type Form = { set(name: string, value: unknown, file?: string): void };
 const { FormData: NewForm, Blob: NewBlob, AbortSignal: Signal } = globalThis as unknown as { FormData: new () => Form; Blob: new (parts: string[], o: { type: string }) => unknown; AbortSignal: { timeout(ms: number): AbortSignal } };
 type Said = { status: number; ok: boolean; result: any; words: string };
 /** `secret`: what was uploaded, should Cloudflare's own words ever quote it. */
-function api(token: string, base: string, where = "", secret: string[] = []) {
-  if (!CLOUDFLARE_TOKEN.test(token)) throw new CloudflareError("That isn't a Cloudflare token.", "Copy the token Cloudflare shows after Create Token. It is shown only once.");
+function api(token: string, base: string, where = "", secret: string[] = [], shape = CLOUDFLARE_TOKEN) {
+  if (!shape.test(token)) throw new CloudflareError("That isn't a Cloudflare token.", "Copy the token Cloudflare shows after Create Token. It is shown only once.");
   return async (method: string, path: string, body?: unknown): Promise<Said> => {
     const form = body instanceof NewForm;
     let r: Response;
@@ -60,7 +62,8 @@ function api(token: string, base: string, where = "", secret: string[] = []) {
   };
 }
 const must = (s: Said): any => { if (!s.ok) throw new CloudflareError(`Cloudflare refused it: ${s.words}`, "Try again. If it stays, check the account on Cloudflare's page."); return s.result; };
-const ID = /^[0-9a-f]{32}$/, LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+export const ID = /^[0-9a-f]{32}$/;
+const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /** What the relay is given. None of it is Slack's signing secret. */
 export type RelayEnv = { ADDRESS: string; DOOR: string; KEY: string; OWNER: string };
@@ -76,9 +79,10 @@ function upload(bindings: Record<string, unknown>[], more: Record<string, unknow
 }
 export type Placed = { account: string; script: string; host: string };
 
-export async function place(o: { token: string; account: string | null; env: RelayEnv; base?: string }): Promise<Placed> {
-  const call = api(o.token, o.base ?? cloudflareBase(), "", [o.env.ADDRESS, o.env.DOOR, o.env.KEY, (JSON.parse(o.env.KEY) as { d?: string }).d ?? ""]);
-  const accounts = (must(await call("GET", "/accounts?per_page=50")) as unknown[] ?? []).flatMap(a => { const { id, name } = (a ?? {}) as Partial<Account>; return typeof id === "string" && ID.test(id) ? [{ id, name: String(name ?? id).slice(0, 100) }] : []; });
+/** `own`: the account was made for this and is `account`, so nothing is asked about others. */
+export async function place(o: { token: string; account: string | null; own?: boolean; env: RelayEnv; base?: string }): Promise<Placed> {
+  const call = api(o.token, o.base ?? cloudflareBase(), "", [o.env.ADDRESS, o.env.DOOR, o.env.KEY, (JSON.parse(o.env.KEY) as { d?: string }).d ?? ""], o.own ? TEMPORARY_TOKEN : CLOUDFLARE_TOKEN);
+  const accounts = o.own ? [{ id: o.account!, name: "" }] : (must(await call("GET", "/accounts?per_page=50")) as unknown[] ?? []).flatMap(a => { const { id, name } = (a ?? {}) as Partial<Account>; return typeof id === "string" && ID.test(id) ? [{ id, name: String(name ?? id).slice(0, 100) }] : []; });
   const mine = o.account ? accounts.filter(a => a.id === o.account) : accounts;
   if (!accounts.length) throw new CloudflareError("This token sees no Cloudflare account.", "Create it with the link above, and leave all accounts selected.");
   if (mine.length !== 1) throw new CloudflareError("This token is for several accounts.", "Choose the one the relay goes to.", accounts);
@@ -113,7 +117,7 @@ export async function renew(o: { token: string; account: string; script: string;
   must(await call("PUT", `${at}?bindings_inherit=strict`, upload(GIVEN.map(name => ({ type: "inherit", name })), { code_update_strategy: { mode: "immediate" } })));
 }
 /** Gone with everything it kept. One that isn't there any more is fine. */
-export async function takeDown(o: { token: string; account: string; script: string; base?: string }): Promise<void> {
-  const r = await api(o.token, o.base ?? cloudflareBase(), THERE)("DELETE", `/accounts/${o.account}/workers/scripts/${o.script}?force=true`);
+export async function takeDown(o: { token: string; account: string; script: string; own?: boolean; base?: string }): Promise<void> {
+  const r = await api(o.token, o.base ?? cloudflareBase(), THERE, [], o.own ? TEMPORARY_TOKEN : CLOUDFLARE_TOKEN)("DELETE", `/accounts/${o.account}/workers/scripts/${o.script}?force=true`);
   if (r.status !== 404) must(r);
 }

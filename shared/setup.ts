@@ -33,7 +33,18 @@ export type RelayView = z.infer<typeof relayView>;
  * One's own relay for a team (server/relay/share.ts). none: not made. making: Cloudflare is asked. starting: it is there, and its
  * address doesn't answer yet. app: the Slack app can be made. done: the owner has joined.
  */
+/** Setting it up with a press at Cloudflare and one key from Slack (server/relay/quick.ts): the step that is next. */
+export const quickView = z.object({
+  /** making: Cloudflare makes an account and the relay. claim: the person keeps it. starting: its address doesn't answer long enough yet. key: Slack's key is needed. allow: the app is there. hello: today's code, when Slack didn't say who they are. */
+  step: z.enum(["making", "claim", "starting", "key", "allow", "hello"]),
+  /** claim: when Cloudflare deletes it. */ until: z.number().nullable(), /** claim: there is a link to keep it; without one the hour is over. */ claim: z.boolean(),
+  /** key: the last try can be made once more without pasting. */ again: z.boolean(),
+  /** allow: Slack's page. Null: it is being prepared. */ allow: z.string().nullable(), /** allow: somebody pressed it, and Slack is asked. */ busy: z.boolean().optional(),
+  wrong: z.string().nullable(),
+});
+export type QuickView = z.infer<typeof quickView>;
 export const shareView = z.object({
+  /** Null: by hand, or done. */ quick: quickView.nullable(), /** The key from Slack still has to be deleted there. ended: it does nothing any more. */ keyLeft: z.object({ ended: z.boolean() }).nullable(),
   state: z.enum(["none", "making", "starting", "app", "done"]), tokenLink: z.string(), /** Where a token is deleted again. */ tokensPage: z.string(), host: z.string().nullable(), trouble: words.nullable(),
   /** To choose from, when the token is for several. */ accounts: z.array(z.object({ id: z.string(), name: z.string() })),
   /** The app's link and settings, with the address Slack posts to in it: whoever has that and the signing secret can write as anybody. */
@@ -88,6 +99,12 @@ export const actInput = z.discriminatedUnion("do", [
   z.object({ do: z.literal("approve"), device: z.string().max(100), user: z.string().max(40) }),
   // One's own relay. Tokens and keys go where they are needed and are kept nowhere here, but for the signing secret.
   z.object({ do: z.literal("share"), token: z.string().max(400), account: z.string().max(40).optional() }),
+  // The same without a token. All five only by a person on the page: the first accepts Cloudflare's terms, and the key can change every app they have.
+  z.object({ do: z.literal("quick-start") }),
+  z.object({ do: z.literal("quick-claimed"), yes: z.boolean() }),
+  z.object({ do: z.literal("quick-app"), key: z.string().max(1000) }),
+  z.object({ do: z.literal("quick-again") }),
+  z.object({ do: z.literal("quick-key-gone") }),
   z.object({ do: z.literal("share-app"), secret: z.string().max(200), bot: z.string().max(400) }),
   /** The app has another signing secret: everybody else needs the new line then. */
   z.object({ do: z.literal("share-key"), secret: z.string().max(200) }),
@@ -98,4 +115,6 @@ export const actInput = z.discriminatedUnion("do", [
 export type ActInput = z.infer<typeof actInput>;
 /** The line for the team, when a person presses Copy. No view and no agent tool has it. */
 export const teamLineRpc = defineRpc({ name: "slack.team-line", input: z.object({}), output: z.object({ line: z.string().nullable() }) });
+/** Where the person keeps the relay at Cloudflare. Whoever opens it can take it: no view and no agent tool has it. */
+export const claimLinkRpc = defineRpc({ name: "slack.claim-link", input: z.object({}), output: z.object({ url: z.string().nullable() }) });
 export const actRpc = defineRpc({ name: "slack.act", input: actInput, output: setupView });

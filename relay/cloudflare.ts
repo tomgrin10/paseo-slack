@@ -1,6 +1,6 @@
 import { MAX_BODY, Relay, type Store, type Wire } from "./core.ts";
 import { slackWith } from "./slack.ts";
-import { PING, PONG, sameText, type Jwk } from "../shared/relay/protocol.ts";
+import { isBack, PING, PONG, sameText, type Jwk } from "../shared/relay/protocol.ts";
 
 /**
  * The relay on Cloudflare (docs/relay.md): a Worker at the door, and one Durable Object behind it that is the relay.
@@ -31,6 +31,9 @@ export const storeOn = (s: Storage): Store => ({
   write: async (put, gone = []) => { await Promise.all([...parts(Object.entries(put)).map(p => s.put(Object.fromEntries(p))), ...parts(gone).map(p => s.delete(p))]); },
 });
 
+/** After Allow. The same for everybody, with no script and nothing out of the address: whether it worked, Paseo says. */
+const BACK = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Go back to Paseo</title><style>body{font:18px/1.5 system-ui,sans-serif;max-width:32em;margin:20vh auto;padding:0 1em;color-scheme:light dark}</style><h1>Go back to Paseo</h1><p>It goes on there. You can close this page.</p></html>`;
+const BACK_HEADERS = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "x-robots-tag": "noindex", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
 const nothing = () => new Response(null, { status: 404 });
 /** Null when it is larger. A length that is said is not believed. */
 export async function bodyOf(r: Request): Promise<Uint8Array<ArrayBuffer> | null> {
@@ -69,6 +72,12 @@ export class RelayObject {
       await this.setting;
       return new Response(a.body, { status: a.status, headers: { "content-type": a.json ? "application/json" : "text/plain" } });
     }
+    if (what === "back") {
+      const q = new URL(r.url).searchParams;
+      await this.relay.back(q.get("state") ?? "", { code: q.get("code") ?? undefined, error: q.get("error") ?? undefined }).catch(() => undefined);
+      await this.setting;
+      return new Response(BACK, { headers: BACK_HEADERS });
+    }
     const heard = await this.relay.heard().catch(() => undefined), { 0: theirs, 1: ours } = new WebSocketPair();
     this.state.acceptWebSocket(ours);
     this.on.set(ours, this.relay.connect(this.wire(ours), undefined, r.headers.get("cf-connecting-ip") ?? undefined, heard));
@@ -89,10 +98,12 @@ export class RelayObject {
 /** The door: a wrong address or door ends here, and the relay sleeps on. Every no looks the same. */
 export default {
   async fetch(r: Request, env: Env): Promise<Response> {
-    const [, what, word = "", ...more] = new URL(r.url).pathname.split("/");
+    const url = new URL(r.url), [, what, word = "", ...more] = url.pathname.split("/");
+    // Slack sends the browser here after Allow. Whoever doesn't know the door can't make such an address.
+    const back = url.pathname === "/back" && r.method === "GET" && await isBack(env.DOOR, url.searchParams.get("state") ?? "");
     const slack = what === "slack" && r.method === "POST" && sameText(word, env.ADDRESS);
     const paseo = what === "paseo" && r.method === "GET" && r.headers.get("upgrade")?.toLowerCase() === "websocket" && sameText(word, env.DOOR);
-    if (more.length || !slack && !paseo) return nothing();
+    if (more.length || !slack && !paseo && !back) return nothing();
     try { return await env.RELAY.get(env.RELAY.idFromName("relay")).fetch(r); } catch { return new Response(null, { status: 500 }); }
   },
 };

@@ -1,4 +1,4 @@
-import { aboutItem, aboutLive, deviceId, FILES_AT_ONCE, isHalf, PARTS_AT_ONCE, PARTS_MORE, proof, PROTOCOL, publicKeys, random, sameText, seal, sha256, sign, text, toBase64, verify, type Ask, type Bytes, type FromPaseo, type FromRelay, type Heard, type Jwk, type PublicKeys, type Refused, type Request, type Sealed } from "../shared/relay/protocol.ts";
+import { aboutItem, aboutLive, deviceId, FILES_AT_ONCE, isHalf, PARTS_AT_ONCE, PARTS_MORE, proof, PROTOCOL, publicKeys, random, sameText, seal, sha256, sign, text, toBase64, verify, type Ask, type Back, type Bytes, type FromPaseo, type FromRelay, type Heard, type Jwk, type PublicKeys, type Refused, type Request, type Sealed } from "../shared/relay/protocol.ts";
 import { notSent, popup } from "../shared/relay/popup.ts";
 
 /**
@@ -16,7 +16,7 @@ export interface Store {
   list<T>(prefix: string): Promise<Map<string, T>>;
 }
 export type Slack = {
-  post(a: { channel: string; text: string; mrkdwn?: false; thread_ts?: string; blocks?: Record<string, unknown>[] }): Promise<{ ts: string }>;
+  post(a: { channel: string; text: string; mrkdwn?: false; thread_ts?: string; blocks?: Record<string, unknown>[] }): Promise<{ ts: string; /** Where it is: a person's own chat with the app, when it was sent to the person. */ channel?: string }>;
   update(a: { channel: string; ts: string; text: string; blocks?: Record<string, unknown>[] }): Promise<void>;
   open(a: { trigger_id: string; view: Record<string, unknown> }): Promise<void>;
   view(a: { view_id: string; view: Record<string, unknown>; hash?: string }): Promise<void>;
@@ -48,9 +48,11 @@ type Joining = { id: string; keys: PublicKeys; name: string; half: string; until
 /** A message that waits. Its sealed bytes lie beside it (`body:`), so looking through them all takes little memory. */
 type Kept = { n: number; size: number; at: number; dm: string; thread: string | null; told: boolean };
 type Known = { url: string; at: number };
+/** Somebody who is at Slack and comes back. `got`: what they came back with, once. */
+type Expected = { until: number; got?: Back };
 
 export const DAY = 24 * 60 * 60_000, HOUR = 60 * 60_000, JOIN_MS = 10 * 60_000, TELL_MS = 60_000;
-export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_WAITING_BYTES = 16 * 1024 * 1024, MAX_JOINING = 50, MAX_HELLOS = 100, MAX_FROM = 20, MAX_SEEN = 5, HELLO_MS = 10_000, MAX_FILES = 50;
+export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_WAITING_BYTES = 16 * 1024 * 1024, MAX_JOINING = 50, MAX_HELLOS = 100, MAX_FROM = 20, MAX_SEEN = 5, HELLO_MS = 10_000, MAX_FILES = 50, MAX_BACK = 20;
 /** Slack waits three seconds, and a trigger lives as long. */
 export const LIVE_MS = 2_600, TRIGGER_MS = 10_000, MAX_LIVE = 50;
 const MAX_VIEW = 250_000;
@@ -66,7 +68,7 @@ export const LINES = {
 } as const;
 
 const num = (n: number) => String(n).padStart(12, "0");
-const MEMBER = /^[UW][A-Z0-9]{6,20}$/, TS = /^\d{1,12}\.\d{1,8}$/;
+const STATE = /^[0-9a-f]{32}\.[0-9a-f]{64}$/, CHAT = /^D[A-Z0-9]{6,20}$/, MEMBER = /^[UW][A-Z0-9]{6,20}$/, TS = /^\d{1,12}\.\d{1,8}$/;
 /** An eight-letter code and nothing else: its first half. */
 export const halfOf = (t: unknown): string | null => { const s = String(t ?? "").replace(/[\s`-]/g, "").toUpperCase(); return s.length === 8 && isHalf(s.slice(0, 4)) && isHalf(s.slice(4)) ? s.slice(0, 4) : null; };
 class No extends Error { readonly code: string; constructor(code: string) { super(code); this.code = code; } }
@@ -148,6 +150,19 @@ export class Relay {
       if (said === "full" && r.dm) void this.post(r.dm, r.thread ?? r.ts, LINES.full);
       return { status: 200, body: "" };
     } catch (error) { this.say(`a message wasn't saved: ${(error as Error).name}`); return { status: 500, body: "" }; }
+  }
+
+  /** A browser that Slack sent back. Only what the owner's computer waits for counts, and only the first time. */
+  async back(state: string, came: Back): Promise<void> {
+    const got: Back = typeof came.code === "string" && /^[\w.-]{1,500}$/.test(came.code) ? { code: came.code } : typeof came.error === "string" && /^[\w-]{1,60}$/.test(came.error) ? { error: came.error } : {};
+    if (!STATE.test(state) || !got.code && !got.error) return;
+    const yes = await this.one(async () => {
+      const key = `back:${state}`, e = await this.o.store.get<Expected>(key);
+      if (!e || e.got || e.until <= this.now()) return false;
+      await this.o.store.write({ [key]: { ...e, got } satisfies Expected });
+      return true;
+    });
+    if (yes) this.live.get(this.o.owner)?.send({ t: "back", state, ...got });
   }
 
   /** Only until the owner has joined: afterwards nobody has to know, and it would be one more write for each stranger's message. */
@@ -236,6 +251,8 @@ export class Relay {
       await old<{ at: number }>("posted:", p => p.at + 30 * DAY);
       await old<{ at: number }>("key:", p => p.at + 3 * DAY);
       await old<{ at: number }>("view:", p => p.at + DAY);
+      // At its time and not an hour later: a code in it is of no use to anybody then.
+      for (const [key, e] of await this.o.store.list<Expected>("back:")) if (now >= e.until) gone.push(key); else at(e.until);
       for (const j of (await this.o.store.list<Joining>("joining:")).values()) {
         const over = j.claimed ? j.until + DAY : j.until;
         if (now < over) { at(over); continue; }
@@ -337,6 +354,33 @@ export class Relay {
       if (typeof a.bot !== "string" || !/^xoxb-[\w-]{10,300}$/.test(a.bot)) throw new No("invalid_arguments");
       await this.one(() => store.write({ bot: a.bot }));
       return {};
+    }
+    // The owner's only: Slack's code is traded where the client secret is.
+    if (a.do === "expect") {
+      if (me !== this.o.owner) throw new No("not_the_owner");
+      if (typeof a.state !== "string" || !STATE.test(a.state)) throw new No("invalid_arguments");
+      return this.one(async () => {
+        const key = `back:${a.state}`, all = [...await store.list<Expected>("back:")], was = all.find(([k]) => k === key)?.[1];
+        if (was) return was.got ?? {};
+        const out = all.length >= MAX_BACK ? all.sort((x, y) => x[1].until - y[1].until).slice(0, all.length - MAX_BACK + 1).map(([k]) => k) : [];
+        await store.write({ [key]: { until: this.now() + JOIN_MS } satisfies Expected }, out);
+        this.soon(JOIN_MS);
+        return {};
+      });
+    }
+    if (a.do === "own") {
+      if (me !== this.o.owner) throw new No("not_the_owner");
+      if (d && d.user === a.user) return { joined: true, dm: d.dm };
+      if (typeof a.user !== "string" || !MEMBER.test(a.user) || typeof a.text !== "string" || !a.text || a.text.length > 500) throw new No("invalid_arguments");
+      if (d || !await store.get<Joining>(`joining:${me}`)) throw new No("not_joining");
+      const { channel } = await (await this.slack()).post({ channel: a.user, text: a.text });
+      if (typeof channel !== "string" || !CHAT.test(channel)) throw new No("no_chat");
+      return this.one(async () => {
+        const j = await store.get<Joining>(`joining:${me}`);
+        if (!j) throw new No("not_joining");
+        await this.letIn({ ...j, seen: { [a.user]: channel } }, a.user, true); await store.write({}, ["heard"]);
+        return { joined: true, dm: channel };
+      });
     }
     if (a.do === "leave") return this.one(async () => {
       const now = await this.device(me);

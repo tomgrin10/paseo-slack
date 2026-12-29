@@ -5,7 +5,7 @@ import { agentTools, slackTools } from "./server/tools.ts";
 import { editRpc, fileRpc, sendRpc, statusRpc, takeRpc, viewRpc } from "./shared/contract.ts";
 import { pictureRpc, POSTED_KIND } from "./shared/chat.ts";
 import { RULES } from "./shared/message.ts";
-import { actRpc, agentsRpc, pasteRpc, setupRpc, teamLineRpc } from "./shared/setup.ts";
+import { actRpc, agentsRpc, claimLinkRpc, pasteRpc, setupRpc, teamLineRpc } from "./shared/setup.ts";
 
 export default function contribute(server: PluginServerContext) {
   const log = (line: string) => console.error(`[slack] ${line}`);
@@ -29,6 +29,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(pasteRpc, async ({ box, text }) => { const answer = await service.paste(text, box); return { answer, view: await service.setup() }; });
   server.handle(actRpc, async input => { await service.act(input); return service.setup(); });
 
+  server.handle(claimLinkRpc, async () => ({ url: await service.share.claimLink() }));
   server.handle(teamLineRpc, () => ({ line: service.link.lineForTeam() }));
 
   server.handle(pictureRpc, ({ file }) => service.files.picture(file));

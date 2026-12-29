@@ -5,13 +5,17 @@ import type { SocketLike } from "../slack-socket.ts";
 import { deviceId, makeKeys, publicKeys, random, type Heard, type Keys } from "../../shared/relay/protocol.ts";
 import { CLOUDFLARE_API, CloudflareError, cloudflareBase, CURRENT, isOlder, place, relayFront, renew, takeDown, type Account, type Placed } from "./cloudflare-api.ts";
 import { whyNot } from "./reach.ts";
+import { temporaryAccount } from "./temporary.ts";
+import type { Made } from "./make-app.ts";
 
 /**
  * The owner's side of setting a team's app up: the relay first, because the Slack app needs its address, then the app. The
  * address Slack posts to and this computer's keys are here only until the owner has joined; then the link has the keys, and
  * nobody needs the address any more.
  */
-type File = Placed & { version: 1; door: string; relayKey: string; /** It answered. */ up: boolean; /** Until the owner has joined. */ setup: { address: string; keys: Keys } | null; /** The version that was put there, and when. */ code?: string; put?: number; /** Updated, and the relay itself hasn't said the new version yet. */ unsaid?: true; /** The owner was told in Slack that this one is newer. */ told?: string };
+/** The app that Slack made with the person's key. `states`: the ways back that are open. `allowed`: Slack took their Allow. */
+export type OwnApp = Made & { states: { state: string; until: number }[]; allowed?: true };
+type File = Placed & { /** Made without a token: Cloudflare deletes it at `until` unless the person keeps it. `keep`: what only they and this computer may see, gone with the hour or their yes. */ temporary?: { until: number; keep: { claim: string; token: string } | null }; app?: OwnApp; /** Kept once the owner has joined, for people who join later. */ client?: { app: string; id: string; secret: string }; /** The person still has to delete their key at Slack. */ keyLeft?: { ended: boolean }; version: 1; door: string; relayKey: string; /** It answered. */ up: boolean; /** Until the owner has joined. */ setup: { address: string; keys: Keys } | null; /** Set up without a token. */ quick?: true; /** The version that was put there, and when. */ code?: string; put?: number; /** Updated, and the relay itself hasn't said the new version yet. */ unsaid?: true; /** The owner was told in Slack that this one is newer. */ told?: string };
 export type Trouble = { problem: string; fix: string; accounts: Account[] };
 const LOOK_MS = 3_000, HELLO_MS = 8_000;
 /** A new address took one to two minutes at the real Cloudflare. After this it is late, and the reason is asked for this often. */
@@ -38,16 +42,19 @@ export class Share {
     return f && { host: f.host, account: f.account, script: f.script, url: `wss://${f.host}/paseo/${f.door}`, door: f.door, relayKey: f.relayKey, keys: f.setup?.keys ?? null };
   }
   /** `address`: where Slack posts to, while the app still has to be made. */
-  async view(): Promise<{ state: "none" | "making" | "starting" | "app" | "done"; host: string | null; address: string | null; trouble: Trouble | null; late: { problem: string; fix: string } | null; /** It answers, and Slack gets a little longer to find it. */ answered: boolean; /** What came from Slack so far. Null: the relay doesn't say. */ heard: Heard | null }> {
+  async view(): Promise<{ /** Null: it was put there with a token. */ quick: { claimed: boolean; until: number; claim: boolean } | null; app: OwnApp | null; keyLeft: { ended: boolean } | null; state: "none" | "making" | "starting" | "app" | "done"; host: string | null; address: string | null; trouble: Trouble | null; late: { problem: string; fix: string } | null; /** It answers, and Slack gets a little longer to find it. */ answered: boolean; /** What came from Slack so far. Null: the relay doesn't say. */ heard: Heard | null }> {
     let f = await this.read();
-    if (!f) return { state: this.making ? "making" : "none", host: null, address: null, trouble: this.trouble, late: null, answered: false, heard: null };
+    if (f?.temporary?.keep && f.temporary.until <= this.now()) await this.save(f = { ...f, temporary: { ...f.temporary, keep: null } });
+    if (!f) return { quick: null, app: null, keyLeft: null, state: this.making ? "making" : "none", host: null, address: null, trouble: this.trouble, late: null, answered: false, heard: null };
     // A new address takes a while until it answers. Looked at only while somebody looks here.
     if (!f.up && Date.now() - this.looked > LOOK_MS) { this.looked = Date.now(); const yes = await this.look(f); this.since = yes ? this.since ?? this.now() : null;
       if (this.since !== null && this.now() - this.since >= (this.o.steadyMs ?? (cloudflareBase(this.o.base) === CLOUDFLARE_API ? STEADY_MS : Number(process.env.PASEO_SLACK_STEADY_MS) || 0))) await this.save(f = { ...f, up: true }); }
     // What came from Slack, while the app is made. Nobody waits for it.
     else if (f.up && f.setup && !this.looking && Date.now() - this.looked > LOOK_MS) { this.looked = Date.now(); this.looking = true; void this.look(f).finally(() => { this.looking = false; }); }
-    if (!f.up && this.since === null && this.now() - (f.put ?? 0) > LATE_MS && Date.now() - this.asked > WHY_MS) this.ask(f.host);
-    return { state: !f.up ? "starting" : f.setup ? "app" : "done", host: f.host, address: f.up && f.setup ? `https://${f.host}/slack/${f.setup.address}` : null, trouble: this.trouble, late: f.up || this.since !== null ? null : this.late, answered: !f.up && this.since !== null, heard: f.up && f.setup ? this.heard : null };
+    if (!f.up && this.since === null && this.now() - (f.put ?? 0) > LATE_MS && !(f.temporary && f.temporary.until <= this.now()) && Date.now() - this.asked > WHY_MS) this.ask(f.host);
+    // Nobody makes an app for a relay that may be gone in an hour, or that somebody else could take.
+    const kept = !f.temporary;
+    return { quick: f.quick ? { claimed: kept, until: f.temporary?.until ?? 0, claim: !!f.temporary?.keep } : null, app: f.setup ? f.app ?? null : null, keyLeft: f.keyLeft ?? null, state: !f.up || !kept ? "starting" : f.setup ? "app" : "done", host: f.host, address: f.up && f.setup && kept ? `https://${f.host}/slack/${f.setup.address}` : null, trouble: this.trouble, late: f.up || this.since !== null ? null : this.late, answered: f.up ? !kept : this.since !== null, heard: f.up && f.setup ? this.heard : null };
   }
   /** Nobody waits for it: the next look has it. */
   private ask(host: string): void {
@@ -55,15 +62,38 @@ export class Share {
     void (this.o.why ?? whyNot)(relayFront(host, this.o.base)).then(late => { if (this.file?.host === host) this.late = late; }, () => undefined);
   }
   /** One relay per computer. Answers at once; `view` shows how it goes on. */
-  async make(token: string, account: string | null): Promise<void> {
+  async make(token: string, account: string | null): Promise<void> { return this.begin(async () => ({ token, account })); }
+  /** The same without a token: an account Cloudflare makes for this, which the person then keeps. They accepted its terms. */
+  async makeQuick(): Promise<void> {
+    const stop = this.stopping = new AbortController();
+    return this.begin(async () => { const t = await temporaryAccount({ base: this.o.base, signal: stop.signal, now: this.now }); return { token: t.token, account: t.account, own: true, more: { quick: true, temporary: { until: t.until, keep: { claim: t.claim, token: t.token } } } }; });
+  }
+  private stopping: AbortController | null = null;
+  /** The plugin stops: nothing goes on counting. */
+  async stop(): Promise<void> { this.stopping?.abort(); await this.making; }
+  /** Only for the person's own page: whoever opens it can take the relay. */
+  async claimLink(): Promise<string | null> { const f = await this.read(); return f?.temporary?.keep && f.temporary.until > this.now() ? f.temporary.keep.claim : null; }
+  /** Yes: Cloudflare shows it in their account. No: it is thrown away. */
+  async claimed(yes: boolean): Promise<void> {
+    const f = await this.read();
+    if (!f?.temporary) return;
+    if (yes) { const { temporary: _over, ...rest } = f; await this.save(rest); return; }
+    if (f.temporary.keep) await takeDown({ token: f.temporary.keep.token, account: f.account, script: f.script, own: true, base: this.o.base }).catch(() => undefined);
+    await this.remove(null);
+  }
+  /** What changes of the app, while it is made. */
+  async setApp(app: OwnApp): Promise<void> { const f = await this.read(); if (!f?.setup) throw new Error("There is no relay from here."); await this.save({ ...f, app }); }
+  async setKeyLeft(keyLeft: { ended: boolean } | null): Promise<void> { const f = await this.read(); if (!f) return; const { keyLeft: _was, ...rest } = f; await this.save({ ...rest, ...(keyLeft ? { keyLeft } : {}) }); }
+  private async begin(where: () => Promise<{ token: string; account: string | null; own?: boolean; more?: Partial<File> }>): Promise<void> {
     if (this.making) return;
     if (await this.read()) throw new Error("There is a relay already.");
     this.trouble = null;
     this.making = (async () => {
       const keys = await makeKeys(), key = (await makeKeys()).sign, address = random(32), door = random(16);
-      const placed = await place({ token, account, base: this.o.base, env: { ADDRESS: address, DOOR: door, KEY: JSON.stringify(key), OWNER: await deviceId(publicKeys(keys)) } });
+      const { token, account, own, more } = await where(); this.o.at?.("account");
+      const placed = await place({ token, account, own, base: this.o.base, env: { ADDRESS: address, DOOR: door, KEY: JSON.stringify(key), OWNER: await deviceId(publicKeys(keys)) } });
       this.o.at?.("placed");
-      try { await this.save({ version: 1, ...placed, door, relayKey: publicKeys({ sign: key, box: key }).sign, up: false, setup: { address, keys }, code: CURRENT, put: this.now() }); } catch (error) { await takeDown({ token, ...placed, base: this.o.base }).catch(() => undefined); throw error; }
+      try { await this.save({ version: 1, ...placed, ...more, door, relayKey: publicKeys({ sign: key, box: key }).sign, up: false, setup: { address, keys }, code: CURRENT, put: this.now() }); } catch (error) { await takeDown({ token, ...placed, own, base: this.o.base }).catch(() => undefined); throw error; }
     })().catch((error: unknown) => {
       this.trouble = error instanceof CloudflareError ? { problem: error.message, fix: error.fix, accounts: error.accounts } : { problem: "The relay couldn't be made.", fix: "Try again.", accounts: [] };
     }).finally(() => { this.making = null; });
@@ -89,7 +119,7 @@ export class Share {
   async tell(): Promise<boolean> { const f = await this.read(); if (!f || f.told === CURRENT || await this.newer(null) !== "old") return false; await this.save({ ...f, told: CURRENT }); return true; }
   async idle(): Promise<void> { await this.making; }
   /** The owner has joined. */
-  async done(): Promise<void> { const f = await this.read(); if (f?.setup) await this.save({ ...f, up: true, setup: null }); }
+  async done(): Promise<void> { const f = await this.read(); if (!f?.setup) return; const { app, ...rest } = f; await this.save({ ...rest, up: true, setup: null, ...(app?.allowed ? { client: { app: app.id, id: app.client, secret: app.clientSecret } } : {}) }); }
   /** Null: only forgotten here. */
   async remove(token: string | null): Promise<void> {
     const f = await this.read();
