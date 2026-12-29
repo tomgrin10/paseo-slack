@@ -176,7 +176,7 @@ export async function teamShots({ out, slack, cf, act, setup, until, sleep, chec
     // A picture in a message: in the agent's chat it says that nobody checked it.
     const drawer = await first.context().newPage(); await drawer.setContent('<body style="margin:0;width:640px;height:360px;background:#fff;font:16px system-ui;color:#222"><div style="padding:26px"><b>Orders this week</b><div style="display:flex;align-items:flex-end;gap:22px;height:240px;margin-top:22px"><i style="width:90px;height:190px;background:#6b8afd"></i><i style="width:90px;height:60px;background:#6b8afd"></i><i style="width:90px;height:210px;background:#6b8afd"></i><i style="width:90px;height:230px;background:#6b8afd"></i></div></div></body>');
     const png = await drawer.screenshot({ clip: { x: 0, y: 0, width: 640, height: 360 } }); await drawer.close();
-    const at = `https://files.slack.com/files-pri/T0ACME0001-F0ORDERS01/orders.png`; cf.slack.files.set(new URL(at).pathname, png);
+    const at = `https://files.slack.com/files-pri/T0ACME0001-F0ORDERS01/orders.png`; cf.slack.files.set(new URL(at).pathname, png); cf.slack.records.set("F0ORDERS01", { id: "F0ORDERS01", user: DANA.user, ims: [DANA.dm], url_private: at });
     await post("Why does this dip on Tuesday?", DANA, { files: [{ id: "F0ORDERS01", name: "orders.png", mimetype: "image/png", size: png.length, user: DANA.user, url_private: at }] });
     const chosen = (await setup()).chat.agent; await until("answered through the relay", () => cf.slack.posts().some(p => /^Echo: \(Not checked: what the pictures show/.test(p.text)), 60_000).catch(async error => {
       const v = await setup(), a = (await client.fetchAgent(chosen)).agent;

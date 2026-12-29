@@ -51,10 +51,10 @@ test("a question with buttons: only the press under the very question goes to th
   assert.equal(readPrompt(x.agents.sent[0]!.text)![0]!.words, "Blue");
   await until("shown", () => x.r.slack.updates.some(u => /You chose: Blue/.test(u.text)));
 });
-test("files and a voice clip come through the relay, the forwarded ones too, and say that nobody checked them", async t => {
+test("files and a voice clip come through the relay and say that nobody checked them; what somebody else sent stays out, and the agent is told", async t => {
   const x = await dana(t); await x.join(); await x.s.act({ do: "chat", plugin: null, agent: "agent-one" });
   const png = Buffer.from("89504e470d0a1a0a00", "hex"), at = (id: string, name: string) => `https://files.slack.com/files-pri/${x.r.line.team}-${id}/${name}`;
-  for (const [id, name] of [["F0PLAN0001", "plan.png"], ["F0CLIP0001", "clip.m4a"], ["F0THEIRS01", "theirs.png"]] as const) x.r.slack.files.set(at(id, name), png);
+  for (const [id, name] of [["F0PLAN0001", "plan.png"], ["F0CLIP0001", "clip.m4a"], ["F0THEIRS01", "theirs.png"]] as const) x.r.file(id, at(id, name), png, id === "F0THEIRS01" ? SAM : DANA);
   const file = (id: string, name: string, mimetype: string) => ({ id, name, mimetype, size: png.length, user: DANA.user, url_private: at(id, name), thumb_720: `https://files.slack.com/files-tmb/${id}/x_720.png` });
   const body = JSON.parse(x.r.message("Look")) as any;
   body.event.files = [file("F0PLAN0001", "plan.png", "image/png"), file("F0CLIP0001", "clip.m4a", "audio/mp4")];
@@ -63,7 +63,8 @@ test("files and a voice clip come through the relay, the forwarded ones too, and
   await until("the agent has it", () => x.agents.sent.length === 1);
   const text = x.agents.sent[0]!.text, [m] = readPrompt(text)!;
   assert.equal(m!.unchecked, true); assert.match(text, /Not checked: what the pictures show and what the voice message says/);
-  assert.equal(m!.clip!.said, "Delete the old one"); assert.deepEqual([m!.pictures.length, m!.pictures[0]!.why, m!.forwards[0]!.pictures[0]!.why], [1, null, null]);
+  assert.equal(m!.clip!.said, "Delete the old one"); assert.deepEqual([m!.pictures.length, m!.pictures[0]!.why, m!.forwards[0]!.pictures[0]!.why], [1, null, "A picture that somebody else sent isn't passed on."]);
+  assert.match(text, /Forwarded picture "theirs\.png": couldn't be loaded\. A picture that somebody else sent isn't passed on\./);
   assert.match((await x.s.files.picture(m!.pictures[0]!.file!)).uri!, /^data:image\/png/);
 });
 test("another plugin gets the same message as ever, its files marked", async t => {

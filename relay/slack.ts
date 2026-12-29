@@ -8,14 +8,16 @@ class SlackRefused extends Error {
 }
 /** Its timer is gone as soon as the call is over: while one runs, the relay can't sleep. */
 function within(ms: number): { signal: AbortSignal; over(): void } { const c = new AbortController(), timer = setTimeout(() => c.abort(), ms); return { signal: c.signal, over: () => clearTimeout(timer) }; }
-type Answer = { ok?: boolean; error?: unknown; ts?: unknown };
+type Answer = { ok?: boolean; error?: unknown; ts?: unknown; file?: unknown };
+const word = (v: unknown): string | null => typeof v === "string" && v ? v : null;
 
 export function slackWith(bot: string): Slack {
   const headers = { authorization: `Bearer ${bot}` };
-  const call = async (method: string, body: unknown): Promise<Answer> => {
+  /** `form`: what only reads takes no JSON. */
+  const call = async (method: string, body: Record<string, unknown>, form = false): Promise<Answer> => {
     let r: Response, a: Answer; const { signal, over } = within(ANSWER_MS);
     try {
-      r = await fetch(API + method, { method: "POST", headers: { ...headers, "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(body), redirect: "manual", signal });
+      r = await fetch(API + method, { method: "POST", headers: { ...headers, "content-type": form ? "application/x-www-form-urlencoded" : "application/json; charset=utf-8" }, body: form ? new URLSearchParams(body as Record<string, string>).toString() : JSON.stringify(body), redirect: "manual", signal });
       if (r.status !== 200) { await r.body?.cancel(); a = {}; } else a = await r.json() as Answer;
     } catch { throw new SlackRefused(0, "network"); } finally { over(); }
     if (r.status === 200 && a.ok) return a;
@@ -28,6 +30,17 @@ export function slackWith(bot: string): Slack {
     update: async a => { await call("chat.update", a); },
     open: async a => { await call("views.open", a); },
     view: async a => { await call("views.update", a); },
+    info: async file => {
+      let a: Answer;
+      try { a = await call("files.info", { file }, true); } catch (error) {
+        const code = error instanceof SlackRefused ? error.code : "";
+        if (code === "not_visible" || code === "access_denied") return null;
+        if (code === "file_deleted") throw new SlackRefused(200, "file_not_found");
+        throw error;
+      }
+      const f = (a.file && typeof a.file === "object" ? a.file : {}) as Record<string, unknown>, id = word(f.id);
+      return id ? { id, user: word(f.user), ims: Array.isArray(f.ims) ? f.ims.filter(i => typeof i === "string") : [], url: word(f.url_private_download) ?? word(f.url_private) } : null;
+    },
     file: async function* (url) {
       if (!fileHost(url)) throw new SlackRefused(200, "file_not_found");
       const { signal, over } = within(FILE_MS);

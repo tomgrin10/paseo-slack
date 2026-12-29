@@ -15,11 +15,14 @@ export interface Store {
   /** In the order of the keys. */
   list<T>(prefix: string): Promise<Map<string, T>>;
 }
+export type FileRecord = { id: string; user: string | null; ims: string[]; url: string | null };
 export type Slack = {
   post(a: { channel: string; text: string; mrkdwn?: false; thread_ts?: string; blocks?: Record<string, unknown>[] }): Promise<{ ts: string }>;
   update(a: { channel: string; ts: string; text: string; blocks?: Record<string, unknown>[] }): Promise<void>;
   open(a: { trigger_id: string; view: Record<string, unknown> }): Promise<void>;
   view(a: { view_id: string; view: Record<string, unknown>; hash?: string }): Promise<void>;
+  /** What Slack itself has on a file: who sent it, the direct chats it is in, where it lies. Null: the app may not see it. */
+  info(file: string): Promise<FileRecord | null>;
   /** The bytes of a file, from Slack's file host only. */
   file(url: string): AsyncIterable<Uint8Array>;
 };
@@ -47,7 +50,7 @@ type Device = { id: string; keys: PublicKeys; name: string; user: string; dm: st
 type Joining = { id: string; keys: PublicKeys; name: string; half: string; until: number; seen: Record<string, string>; claimed: string | null; /** Where it called from, as a hash. */ from?: string };
 /** A message that waits. Its sealed bytes lie beside it (`body:`), so looking through them all takes little memory. */
 type Kept = { n: number; size: number; at: number; dm: string; thread: string | null; told: boolean };
-type Known = { url: string; at: number };
+type Known = { at: number };
 
 export const DAY = 24 * 60 * 60_000, HOUR = 60 * 60_000, JOIN_MS = 10 * 60_000, TELL_MS = 60_000;
 export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_WAITING_BYTES = 16 * 1024 * 1024, MAX_JOINING = 50, MAX_HELLOS = 100, MAX_FROM = 20, MAX_SEEN = 5, HELLO_MS = 10_000, MAX_FILES = 50;
@@ -178,7 +181,7 @@ export class Relay {
       const n = (await this.o.store.get<number>(`count:${c.id}`) ?? 0) + 1;
       more[`item:${c.id}:${num(n)}`] = { n, size, at: now, dm: c.dm, thread: r.thread ?? (TS.test(r.ts) ? r.ts : null), told: false } satisfies Kept;
       more[`body:${c.id}:${num(n)}`] = await seal(c.keys.box, aboutItem(c.id, n), JSON.stringify(request)); more[`count:${c.id}`] = n;
-      for (const f of r.files) if (fileHost(f.url)) more[`file:${c.id}:${f.id}`] = { url: f.url, at: now } satisfies Known;
+      for (const f of r.files) if (fileHost(f.url)) more[`file:${c.id}:${f.id}`] = { at: now } satisfies Known;
       came.push([c.id, n]);
     }
     await this.o.store.write({ ...more, [`seen:${r.id}`]: now });
@@ -377,14 +380,17 @@ export class Relay {
         await (await this.slack()).view({ view_id: a.id, view: a.view, ...(a.hash ? { hash: a.hash } : {}) });
         return {};
       case "file": {
-        const f = await store.get<Known>(`file:${me}:${String(a.file)}`);
-        if (!f || !fileHost(f.url)) throw new No("file_not_found");
+        if (typeof a.file !== "string" || !await store.get<Known>(`file:${me}:${a.file}`)) throw new No("file_not_found");
         const busy = this.files.get(me) ?? 0;
         if (busy >= FILES_AT_ONCE) throw new No("too_many_files");
         this.files.set(me, busy + 1);
         try {
+        // Being named in a message isn't enough: what counts is Slack's own record, also for where the file lies.
+        const slack = await this.slack(), f = await slack.info(a.file);
+        if (!f || f.id !== a.file || f.user !== d.user && !f.ims.includes(d.dm)) throw new No("not_their_file");
+        if (!f.url || !fileHost(f.url)) throw new No("file_not_found");
         let size = 0;
-        for await (const bytes of (await this.slack()).file(f.url)) {
+        for await (const bytes of slack.file(f.url)) {
           size += bytes.length;
           if (size > MAX_FILE) throw new No("file_too_big");
           for (let i = 0; i < bytes.length; i += PART) { await c.room(id); c.send({ t: "part", id, data: toBase64(bytes.subarray(i, i + PART)) }); }

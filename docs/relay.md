@@ -68,7 +68,11 @@ comes a second time after leaving and joining again.
 ## From a Paseo to Slack
 
 A joined computer can ask for its messages, a file of one of its messages, post, change what it posted, open and change a
-pop-up, "I have it", and "I leave". It never names a channel or a person: the relay takes both from its list. Each post has a key, so asking twice posts once.
+pop-up, "I have it", and "I leave". For a file the relay first asks Slack (`files.info`) what it has on it. It serves the file only
+when **Slack's own record** says that this person sent it, or that it is in this person's chat with the app, and loads it from the
+address in that record. What the message says about a file doesn't count. Everything else is refused, also when Slack can't be
+asked. So a forwarded picture that somebody else sent may not arrive: then the agent is told "A picture that somebody else sent
+isn't passed on." A computer never names a channel or a person: the relay takes both from its list. Each post has a key, so asking twice posts once.
 
 ## The message menu
 
@@ -215,6 +219,8 @@ Slack's "Delayed Events" (every hour, for a day; a switch on the app's page, not
 
 ## Known limits
 
+- **A forwarded picture of somebody else usually stays out**, see "From a Paseo to Slack". Whether Slack adds the person's chat to
+  a file's record when they forward it wasn't tried on a real app.
 - **Cloudflare's free plan ends a day at 100,000 requests**, until midnight UTC. Then Slack gets an error instead of the relay,
   and nobody's messages arrive. With "Delayed Events" on, Slack brings them again later. This is from Cloudflare's and Slack's
   pages; nobody has used the plan up to see it.
