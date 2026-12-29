@@ -1,0 +1,36 @@
+import { fileHost, type Slack } from "./core.ts";
+
+/** Slack's Web API, as little of it as the relay needs: `fetch` and nothing of a host's own. */
+const API = "https://slack.com/api/", ANSWER_MS = 10_000;
+class SlackRefused extends Error {
+  readonly code: string; readonly status: number; readonly retryAfterS: number | null;
+  constructor(status: number, code: string, retryAfterS: number | null = null) { super(code); this.name = "SlackRefused"; this.status = status; this.code = code; this.retryAfterS = retryAfterS; }
+}
+type Answer = { ok?: boolean; error?: unknown; ts?: unknown };
+
+export function slackWith(bot: string): Slack {
+  const headers = { authorization: `Bearer ${bot}` };
+  const call = async (method: string, body: unknown): Promise<Answer> => {
+    let r: Response, a: Answer;
+    try {
+      r = await fetch(API + method, { method: "POST", headers: { ...headers, "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(body), redirect: "manual", signal: (AbortSignal as unknown as { timeout(ms: number): AbortSignal }).timeout(ANSWER_MS) });
+      if (r.status !== 200) { await r.body?.cancel(); a = {}; } else a = await r.json() as Answer;
+    } catch { throw new SlackRefused(0, "network"); }
+    if (r.status === 200 && a.ok) return a;
+    const code = typeof a.error === "string" && /^[\w-]{1,80}$/.test(a.error) ? a.error : `http_${r.status}`;
+    throw new SlackRefused(r.status, code, Number(r.headers.get("retry-after")) || null);
+  };
+  return {
+    // No preview of a link: Slack would fetch it.
+    post: async a => { const { ts } = await call("chat.postMessage", { ...a, unfurl_links: false, unfurl_media: false }); if (typeof ts !== "string") throw new SlackRefused(200, "no_ts"); return { ts }; },
+    update: async a => { await call("chat.update", a); },
+    file: async function* (url) {
+      if (!fileHost(url)) throw new SlackRefused(200, "file_not_found");
+      const r = await fetch(url, { headers, redirect: "manual" });
+      // Without the right to files Slack answers with its sign-in page.
+      if (r.status !== 200 || !r.body || /^text\/html/i.test(r.headers.get("content-type") ?? "") && !/\.html?(?:$|\?)/i.test(url)) { await r.body?.cancel(); throw new SlackRefused(r.status, "file_not_available"); }
+      const reader = r.body.getReader();
+      try { for (;;) { const { done, value } = await reader.read(); if (done) return; yield value; } } finally { await reader.cancel().catch(() => undefined); }
+    },
+  };
+}

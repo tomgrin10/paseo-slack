@@ -53,6 +53,10 @@ computer's id and the relay's key. The computer checks the relay against the key
 same address gets nothing. Signatures: ECDSA P-256. Seal: an ECDH P-256 key made for this one message, HKDF-SHA256,
 AES-256-GCM, bound to the computer and the message's number. All of it is WebCrypto, the same code in Node and Cloudflare.
 
+Every half minute without a word the computer sends `ping` and hears `pong`; without it, it connects again. A closed laptop
+doesn't say that it is gone, so a message nobody confirmed for a minute counts as waiting, also when that computer looks
+connected. A file comes in parts of 256 KB, at most sixteen before the computer says it has room for more.
+
 ## Joining
 
 1. Paste the line. Paseo makes its keys and shows a code, `K7M2-QX4T`, good once and for ten minutes. The relay is told only
@@ -63,6 +67,25 @@ AES-256-GCM, bound to the computer and the message's number. All of it is WebCry
    is sent. It could hold it back and let somebody else send the same one. Until the person says yes, nothing reaches an agent.
 4. The owner approves in their own Paseo, or with a button in Slack that their own Paseo checks. The relay takes an approval
    only from the owner's computer: it can't check a signature, so a press alone proves nothing to it.
+
+The owner's computer joins the same way, so Slack's signed message says who the owner is too. The relay knows that computer by
+its id from the start: it needs nobody's OK, and it alone brings the key the app posts with. That key comes over this
+connection because the Slack app is made after the relay, whose address it needs.
+
+## On Cloudflare
+
+A Worker at the door and one Durable Object behind it (`relay/cloudflare.ts`). The door answers two addresses,
+`/slack/<address>` and `/paseo/<door>`; everything else is the same empty 404 and wakes nothing. The object sleeps after a few
+quiet seconds while every computer stays connected, and an alarm wakes it when something is due, so an idle relay costs
+nothing. Whose a connection is stays with the connection; everything else is in the object's storage.
+
+What it is given when it is put there: the address, the door, its own private key and the id of the owner's computer.
+
+It has 128 MB of memory. So for one computer at most 500 messages or 16 MB wait, sealed bytes lie apart from the list of what
+waits, and nothing large is read before its turn.
+
+`scripts/relay-modules.mjs` makes the files that go there: the ones in this repository with only the types blanked out, no
+bundle. `tests/cloudflare.test.ts` runs them in Cloudflare's own engine (`workerd`) on this computer, without an account.
 
 ## What a relay that was taken over can still do
 
@@ -79,5 +102,5 @@ Slack's "Delayed Events" (every hour, for a day) brings what the relay missed, s
 
 ## Not in this draft
 
-The message menu and its pop-ups, Cloudflare itself, moving to another address, two computers for one person, the settings
-pages.
+The message menu and its pop-ups, putting it on Cloudflare from the settings, moving to another address, two computers for
+one person, the settings pages. Not tried yet: a real Cloudflare account, and Slack's real servers reaching it.

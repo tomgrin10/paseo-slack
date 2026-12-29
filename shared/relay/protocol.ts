@@ -93,12 +93,15 @@ export type Ask =
   | { do: "file"; file: string }
   /** While joining: the account that sent the code, after the person said it is theirs. */
   | { do: "claim"; user: string }
-  /** The owner's computer only. */
+  /** The owner's computer only. `app`: the key the app posts with. */
+  | { do: "app"; bot: string }
   | { do: "people" } | { do: "approve"; device: string; user: string } | { do: "remove"; device: string };
 export type Refused = { code: string; status: number; retryAfterS: number | null };
 export type FromPaseo =
   | { t: "hello"; v: number; nonce: string; proof: string; device: string; join?: { door: string; keys: PublicKeys; name: string; half: string } }
   | { t: "have"; n: number }
+  /** Room for more parts of a file. */
+  | { t: "more"; id: number }
   | { t: "ask"; id: number; ask: Ask };
 export type FromRelay =
   | { t: "hello"; v: number; nonce: string }
@@ -107,7 +110,12 @@ export type FromRelay =
   | { t: "joined" }
   | { t: "part"; id: number; data: string }
   | { t: "answer"; id: number; value: unknown } | { t: "answer"; id: number; refused: Refused }
-  | { t: "bye"; why: "replaced" | "removed" | "refused" | "old" };
+  | { t: "bye"; why: "replaced" | "removed" | "refused" | "old" | "busy" };
+
+/** Said now and then while nothing else is: a frame of its own, which Cloudflare answers without waking the relay. */
+export const PING = "ping", PONG = "pong";
+/** A file comes in parts, and only so many before the computer says it has room for more. */
+export const PARTS_AT_ONCE = 16, PARTS_MORE = 8;
 
 /** The line for the team. It holds the signing secret: from person to person, never to the relay. */
 export type TeamLine = { url: string; relayKey: string; door: string; app: string; team: string; secret: string };

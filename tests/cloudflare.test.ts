@@ -1,0 +1,127 @@
+// The relay in Cloudflare's own engine (docs/relay.md), with real connections from the plugin's side. Slack is a stand-in.
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { LINES } from "../relay/core.ts";
+import { RelayLink } from "../server/relay/link.ts";
+import type { Envelope } from "../server/slack-socket.ts";
+import { deviceId, makeKeys, publicKeys, slackSignature, utf8, writeLine, type TeamLine } from "../shared/relay/protocol.ts";
+import { dmEvent, FAKE_APP, FAKE_TEAM } from "./support/fake-slack.ts";
+import { ADDRESS, BOT, DANA, DOOR, OWNER, SECRET } from "./support/team.ts";
+import { slackHost, workerd } from "./support/workerd.ts";
+import { until } from "./support/until.ts";
+
+const words = (e: Envelope) => String(e.payload?.event?.text);
+/** `ahead`: an alarm comes at once, and the clock there is then past what it was set for. */
+const HURRY = `import relay, { RelayObject as Real } from "./relay/cloudflare.js";
+const real = Date.now; let ahead = 0; Date.now = () => real() + ahead;
+export default relay;
+export class RelayObject extends Real {
+  constructor(state, env) {
+    const s = state.storage, set = s.setAlarm.bind(s);
+    s.setAlarm = async at => { await s.put({ "test:at": at }); await set(real() + 300); };
+    super(state, env); this.kept = s; console.log("made anew");
+  }
+  async alarm() { ahead = Math.max(ahead, (await this.kept.get("test:at")) - real() + 1); await super.alarm(); }
+}`;
+const COUNTED = `import relay, { RelayObject as Real } from "./relay/cloudflare.js";
+export default relay;
+export class RelayObject extends Real { constructor(state, env) { super(state, env); console.log("made anew"); } }`;
+
+async function rig(t: TestContext, entry?: string) {
+  const slack = await slackHost(), key = (await makeKeys()).sign, ownerKeys = await makeKeys(), folders: string[] = [], links: RelayLink[] = [];
+  const w = await workerd({ internet: slack.port, entry, env: { ADDRESS, DOOR, KEY: JSON.stringify(key), OWNER: await deviceId(publicKeys(ownerKeys)) } });
+  t.after(async () => { for (const l of links) await l.stop(); await w.end(); await slack.close(); for (const f of folders) await rm(f, { recursive: true, force: true }); });
+  const line: TeamLine = { url: `ws://127.0.0.1:${w.port}/paseo/${DOOR}`, relayKey: publicKeys({ sign: key, box: key }).sign, door: DOOR, app: FAKE_APP, team: FAKE_TEAM.id, secret: SECRET };
+  let n = 0;
+  const c = {
+    slack, w, line,
+    async computer(name: string, got: string[] = []) {
+      const directory = await mkdtemp(join(tmpdir(), "slack-relay-")); folders.push(directory);
+      const l = new RelayLink({ directory, name, onEnvelope: async e => { got.push(words(e)); }, backoff: { min: 50, max: 200 } }); links.push(l);
+      return l;
+    },
+    message: (text: string, who = DANA, o: Parameters<typeof dmEvent>[1] = {}) => JSON.stringify(dmEvent(text, { user: who.user, channel: who.dm, ts: `${Math.floor(Date.now() / 1000)}.${String(++n).padStart(6, "0")}`, ...o })),
+    async post(body: string, path = `/slack/${ADDRESS}`) {
+      const at = String(Math.floor(Date.now() / 1000));
+      return fetch(`http://127.0.0.1:${w.port}${path}`, { method: "POST", body, headers: { "content-type": "application/json", "x-slack-request-timestamp": at, "x-slack-signature": await slackSignature(SECRET, at, utf8(body)) } });
+    },
+    async owner() {
+      const l = await c.computer("Owner's computer"); await l.own(line, ownerKeys); await until("a code", () => l.status().state === "joining");
+      await l.bringApp(BOT); await c.post(c.message(l.status().code!, OWNER)); await until("an account", () => l.status().account === OWNER.user);
+      await l.thatIsMe(true); await until("connected", () => l.status().state === "connected"); return l;
+    },
+    async team(got: string[] = []) {
+      const owner = await c.owner(), l = await c.computer("Dana's laptop", got); await l.join(writeLine(line)); await until("a code", () => l.status().state === "joining");
+      await c.post(c.message(l.status().code!)); await until("an account", () => l.status().account === DANA.user); await l.thatIsMe(true);
+      const { asking } = await owner.people() as { asking: { device: string; user: string }[] }; await owner.approve(asking[0]!.device, asking[0]!.user);
+      await until("joined", () => l.status().state === "connected"); return { owner, l };
+    },
+  };
+  return c;
+}
+
+test("on Cloudflare: joining, a message, its answer, a file, and a restart in between", async t => {
+  const c = await rig(t), got: string[] = [], { l } = await c.team(got);
+  assert.equal((await c.post(c.message("Is the deploy done?"))).status, 200);
+  await until("came", () => got.length === 1);
+  const a = await l.post({ key: "a", text: "Yes." }), again = await l.post({ key: "a", text: "Yes." }); assert.equal(a.ts, again.ts);
+  assert.deepEqual(c.slack.posts(), [{ channel: DANA.dm, text: "Yes.", unfurl_links: false, unfurl_media: false }]);
+  assert.deepEqual([c.slack.said.at(-1)!.host, c.slack.said.at(-1)!.token], ["slack.com", BOT]);
+  const big = new Uint8Array(6 * 1024 * 1024).map((_, i) => i % 251); c.slack.files.set("/files-pri/T0-F1/plan.png", big);
+  await c.post(c.message("look", DANA, { files: [{ id: "F1", name: "plan.png", url_private: "https://files.slack.com/files-pri/T0-F1/plan.png" }] })); await until("came", () => got.length === 2);
+  assert.equal(Buffer.compare(Buffer.from((await l.file("F1")).bytes), Buffer.from(big)), 0);
+  // The machine it ran on is gone, with a message that waits.
+  await l.stop(); await c.post(c.message("wait for me")); await c.w.kill(); await c.w.start(); await l.start();
+  await until("came after the restart", () => got.length === 3); assert.equal(got[2], "wait for me");
+  assert.equal((await l.post({ key: "a", text: "Yes." })).ts, a.ts, "it still knows what it posted");
+  assert.equal(l.status().thrownAway, 0);
+  assert.ok(!c.w.output.join("").includes(ADDRESS) && !c.w.output.join("").includes(BOT));
+});
+
+test("on Cloudflare: Slack refuses, says slow down, or sends its sign-in page", async t => {
+  const c = await rig(t), got: string[] = [], { l } = await c.team(got);
+  c.slack.answers.push({ status: 200, body: { ok: false, error: "msg_too_long" } }, { status: 429, headers: { "retry-after": "7" }, body: {} }, { status: 302, headers: { location: "https://example.com/" }, body: {} });
+  await assert.rejects(l.post({ key: "1", text: "x" }), (e: { code?: string; status?: number }) => e.code === "msg_too_long" && e.status === 200);
+  await assert.rejects(l.post({ key: "1", text: "x" }), (e: { status?: number; retryAfterS?: number }) => e.status === 429 && e.retryAfterS === 7);
+  await assert.rejects(l.post({ key: "1", text: "x" }), /http_302/);
+  assert.ok(!c.slack.said.some(s => s.host === "example.com"), "the key never follows to another place");
+  assert.ok((await l.post({ key: "1", text: "x" })).ts, "the same key goes out once it can");
+  await c.post(c.message("look", DANA, { files: [{ id: "F1", name: "plan.png", url_private: "https://files.slack.com/files-pri/T0-F1/plan.png" }] })); await until("came", () => got.length === 1);
+  c.slack.answers.push({ status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: "sign in" });
+  await assert.rejects(l.file("F1"), /file_not_available/);
+});
+
+test("on Cloudflare: nothing but the two right addresses answers, and a wrong one doesn't wake the relay", async t => {
+  const c = await rig(t, COUNTED), at = (path: string, o: RequestInit = {}) => fetch(`http://127.0.0.1:${c.w.port}${path}`, o).then(async r => [r.status, await r.text()]);
+  const no = [404, ""];
+  for (const path of ["/", "/slack", "/slack/", `/slack/${"cd".repeat(24)}`, `/slack/${ADDRESS}/x`, `/slack/${ADDRESS}x`, `/${ADDRESS}`, `/paseo/${DOOR}`, "/paseo/x"]) for (const method of ["GET", "POST"]) if (!(method === "POST" && path === `/slack/${ADDRESS}`)) assert.deepEqual(await at(path, { method }), no, `${method} ${path}`);
+  assert.deepEqual(await at(`/slack/${ADDRESS}`), no);
+  const s = new WebSocket(`ws://127.0.0.1:${c.w.port}/paseo/${"x".repeat(DOOR.length)}`); await new Promise(r => { s.onerror = r; s.onclose = r; });
+  assert.ok(!c.w.output.join("").includes("made anew"));
+  assert.deepEqual(await at(`/slack/${ADDRESS}`, { method: "POST", headers: { "x-slack-request-timestamp": "1", "x-slack-signature": "v0=1" }, body: JSON.stringify({ type: "url_verification", challenge: "abc" }) }), [200, "abc"]);
+  assert.deepEqual(await at(`/slack/${ADDRESS}`, { method: "POST", body: "{}" }), [400, ""]);
+  assert.deepEqual((await at(`/slack/${ADDRESS}`, { method: "POST", body: "x".repeat(1024 * 1024 + 1) }))[0], 413);
+  assert.ok(c.w.output.join("").includes("made anew"));
+});
+
+test("on Cloudflare: it sleeps with everybody connected, wakes up for a message, and nobody connects again", { timeout: 60_000 }, async t => {
+  const c = await rig(t, COUNTED), got: string[] = [], { l, owner } = await c.team(got), made = () => c.w.output.join("").split("made anew").length - 1;
+  assert.equal(made(), 1);
+  // It is put to sleep after ten quiet seconds.
+  await new Promise(r => setTimeout(r, 13_000));
+  await c.post(c.message("are you awake?")); await until("came", () => got.length === 1);
+  assert.equal(made(), 2, "it slept");
+  await l.post({ key: "a", text: "Yes." }); assert.equal(c.slack.posts().length, 1);
+  assert.ok((await owner.people() as { people: { connected: boolean }[] }).people.every(p => p.connected));
+  assert.deepEqual([l.status().lastError, owner.status().lastError], [null, null]);
+});
+
+test("on Cloudflare: it wakes itself to say that a message waits, and a day later that it is over", async t => {
+  const c = await rig(t, HURRY), { l } = await c.team(); await l.stop();
+  await c.post(c.message("anybody there?"));
+  await until("said", () => c.slack.posts().length >= 1); assert.equal(c.slack.posts()[0]!.text, LINES.waiting);
+  await until("over", () => c.slack.posts().length >= 2); assert.equal(c.slack.posts()[1]!.text, LINES.expired);
+});

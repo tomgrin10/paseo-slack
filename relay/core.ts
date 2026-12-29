@@ -1,4 +1,4 @@
-import { aboutItem, deviceId, proof, PROTOCOL, publicKeys, random, sameText, seal, sha256, sign, text, toBase64, verify, type Ask, type Bytes, type FromPaseo, type FromRelay, type Jwk, type PublicKeys, type Refused, type Request, type Sealed } from "../shared/relay/protocol.ts";
+import { aboutItem, deviceId, PARTS_AT_ONCE, PARTS_MORE, proof, PROTOCOL, publicKeys, random, sameText, seal, sha256, sign, text, toBase64, verify, type Ask, type Bytes, type FromPaseo, type FromRelay, type Jwk, type PublicKeys, type Refused, type Request, type Sealed } from "../shared/relay/protocol.ts";
 
 /**
  * The relay (docs/relay.md): it holds the Slack app's bot token, knows who is who, keeps a message until it arrived, and
@@ -9,9 +9,8 @@ import { aboutItem, deviceId, proof, PROTOCOL, publicKeys, random, sameText, sea
  */
 export interface Store {
   get<T>(key: string): Promise<T | undefined>;
-  /** All of them or none. */
-  put(entries: Record<string, unknown>): Promise<void>;
-  delete(keys: string[]): Promise<void>;
+  /** Puts and deletes: all of it or nothing. */
+  write(put: Record<string, unknown>, gone?: string[]): Promise<void>;
   /** In the order of the keys. */
   list<T>(prefix: string): Promise<Map<string, T>>;
 }
@@ -22,26 +21,32 @@ export type Slack = {
   file(url: string): AsyncIterable<Uint8Array>;
 };
 export type RelayOptions = {
-  store: Store; slack: Slack;
+  store: Store;
+  /** Slack's Web API with the app's key, which the owner's computer brings. */
+  slack: (bot: string) => Slack;
   /** The long random end of the address Slack posts to. */
   address: string;
   /** The key the team's line names, and what a computer has to know to ask to join. */
   key: Jwk; door: string;
-  /** The keys of the computer that made this relay. */
-  owner: { keys: PublicKeys; user: string; dm: string; name: string };
+  /** The computer that made this relay, by its id. It joins with a code like everybody, and needs nobody's OK. */
+  owner: string;
+  /** `tick` has something to do then. It may be asked earlier too. */
+  wake?: (at: number) => void;
   now?: () => number; log?: (line: string) => void;
 };
-export type Wire = { send(m: FromRelay): void; close(): void };
+/** `keep`: where the program can sleep with its connections open, whose this one is. Null: nobody's any more. */
+export type Wire = { send(m: FromRelay): void; close(): void; keep?(device: string | null): void };
 
 type Device = { id: string; keys: PublicKeys; name: string; user: string; dm: string; owner: boolean; since: number };
 /** `seen`: accounts that sent a code with its first half, with the chat they wrote it in. */
 type Joining = { id: string; keys: PublicKeys; name: string; half: string; until: number; seen: Record<string, string>; claimed: string | null };
-type Kept = { n: number; sealed: Sealed; at: number; dm: string; thread: string | null; told: boolean };
+/** A message that waits. Its sealed bytes lie beside it (`body:`), so looking through them all takes little memory. */
+type Kept = { n: number; size: number; at: number; dm: string; thread: string | null; told: boolean };
 type Known = { url: string; at: number };
 
-export const DAY = 24 * 60 * 60_000, JOIN_MS = 10 * 60_000, TELL_MS = 60_000;
-export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_JOINING = 50, MAX_SEEN = 5, HELLO_MS = 10_000;
-const PART = 256 * 1024, MAX_FILE = 50 * 1024 * 1024;
+export const DAY = 24 * 60 * 60_000, HOUR = 60 * 60_000, JOIN_MS = 10 * 60_000, TELL_MS = 60_000;
+export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_WAITING_BYTES = 16 * 1024 * 1024, MAX_JOINING = 50, MAX_HELLOS = 100, MAX_SEEN = 5, HELLO_MS = 10_000;
+const PART = 256 * 1024, MAX_FILE = 50 * 1024 * 1024, ROOM_MS = 30_000;
 export const LINES = {
   waiting: "Your computer isn't connected right now. I'll pass this on when it is back.",
   expired: "Your computer wasn't connected for a day, so this wasn't passed on. Send it again when it is.",
@@ -74,6 +79,7 @@ export class Relay {
   private readonly o: RelayOptions;
   private readonly now: () => number;
   private readonly live = new Map<string, Connection>();
+  private readonly greeting = new Set<Connection>();
   private readonly posting = new Map<string, Promise<unknown>>();
   private queue: Promise<unknown> = Promise.resolve();
   readonly key: string;
@@ -82,16 +88,12 @@ export class Relay {
     this.o = o; this.now = o.now ?? Date.now; this.key = publicKeys({ sign: o.key, box: o.key }).sign;
   }
 
-  /** The owner's computer, once. */
-  async start(): Promise<void> {
-    const { keys, user, dm, name } = this.o.owner, id = await deviceId(keys);
-    await this.one(async () => { if (!await this.device(id)) await this.o.store.put({ [`device:${id}`]: { id, keys, name, user, dm, owner: true, since: this.now() } satisfies Device, [`person:${user}`]: id }); });
-  }
-
   /** One change of the store at a time. Nothing slow in here: no Slack, no waiting for a computer. */
   private one<T>(fn: () => Promise<T>): Promise<T> { const run = this.queue.then(fn); this.queue = run.catch(() => undefined); return run; }
   private device(id: string): Promise<Device | undefined> { return this.o.store.get<Device>(`device:${id}`); }
   private say(line: string): void { this.o.log?.(line); }
+  private soon(ms: number): void { this.o.wake?.(this.now() + ms); }
+  private async slack(): Promise<Slack> { const bot = await this.o.store.get<string>("bot"); if (!bot) throw new No("no_app_yet"); return this.o.slack(bot); }
 
   /** A POST from Slack. 200 only once it is saved; anything that isn't for a computer here is 200 too, so Slack stops. */
   async intake(path: string, headers: { timestamp: string | null; signature: string | null }, body: Bytes): Promise<{ status: number; body: string }> {
@@ -131,44 +133,65 @@ export class Relay {
       to = d;
     }
     const waiting = await this.o.store.list<Kept>(`item:${to.id}:`);
-    if (waiting.size >= MAX_WAITING) return "full";
+    const sealed = (n: number) => seal(to.keys.box, aboutItem(to.id, n), JSON.stringify(request)), size = request.body.length;
+    if (waiting.size >= MAX_WAITING || [...waiting.values()].reduce((sum, k) => sum + k.size, size) > MAX_WAITING_BYTES) return "full";
     const n = (await this.o.store.get<number>(`count:${to.id}`) ?? 0) + 1;
-    const kept: Kept = { n, sealed: await seal(to.keys.box, aboutItem(to.id, n), JSON.stringify(request)), at: now, dm: to.dm, thread: r.thread ?? (TS.test(r.ts) ? r.ts : null), told: false };
+    const kept: Kept = { n, size, at: now, dm: to.dm, thread: r.thread ?? (TS.test(r.ts) ? r.ts : null), told: false };
     for (const f of r.files) if (fileHost(f.url)) more[`file:${to.id}:${f.id}`] = { url: f.url, at: now } satisfies Known;
-    await this.o.store.put({ ...more, [`item:${to.id}:${num(n)}`]: kept, [`count:${to.id}`]: n, [`seen:${r.id}`]: now });
-    this.live.get(to.id)?.item(kept);
+    await this.o.store.write({ ...more, [`item:${to.id}:${num(n)}`]: kept, [`body:${to.id}:${num(n)}`]: await sealed(n), [`count:${to.id}`]: n, [`seen:${r.id}`]: now });
+    this.soon(TELL_MS);
+    this.live.get(to.id)?.item(n);
     return "saved";
   }
 
   private async post(dm: string, thread: string | null, words: string): Promise<void> {
-    try { await this.o.slack.post({ channel: dm, text: words, ...(thread ? { thread_ts: thread } : {}) }); } catch (error) { this.say(`a line wasn't posted: ${(error as Error).name}`); }
+    try { await (await this.slack()).post({ channel: dm, text: words, ...(thread ? { thread_ts: thread } : {}) }); } catch (error) { this.say(`a line wasn't posted: ${(error as Error).name}`); }
   }
 
-  /** Every half minute or so: says what waits, forgets what is over. */
-  async tick(): Promise<void> {
+  /** Says what waits, forgets what is over. Returns when it has something to do again, or null: nothing is kept that ends. */
+  async tick(): Promise<number | null> {
     const now = this.now(), say: [string, string | null, string][] = [];
+    let next: number | null = null;
+    const at = (t: number) => { next = Math.min(next ?? t, t); };
     await this.one(async () => {
       const gone: string[] = [], put: Record<string, unknown> = {};
       for (const [key, k] of await this.o.store.list<Kept>("item:")) {
         const id = key.split(":")[1]!;
-        if (now - k.at > DAY) { gone.push(key); say.push([k.dm, k.thread, LINES.expired]); }
-        else if (!k.told && now - k.at > TELL_MS && !this.live.has(id)) { put[key] = { ...k, told: true }; say.push([k.dm, k.thread, LINES.waiting]); }
+        if (now - k.at >= DAY) { gone.push(key, `body:${id}:${num(k.n)}`); say.push([k.dm, k.thread, LINES.expired]); continue; }
+        // Also when it looks connected: a laptop that was closed doesn't say so, and a computer that is there has it at once.
+        if (!k.told && now - k.at >= TELL_MS) { put[key] = { ...k, told: true }; say.push([k.dm, k.thread, LINES.waiting]); }
+        at(k.told || put[key] ? k.at + DAY : k.at + TELL_MS);
       }
-      for (const [key, at] of await this.o.store.list<number>("seen:")) if (now - at > 3 * DAY) gone.push(key);
-      for (const [key, f] of await this.o.store.list<Known>("file:")) if (now - f.at > 2 * DAY) gone.push(key);
-      for (const [key, p] of await this.o.store.list<{ at: number }>("posted:")) if (now - p.at > 30 * DAY) gone.push(key);
-      for (const [key, p] of await this.o.store.list<{ at: number }>("key:")) if (now - p.at > 3 * DAY) gone.push(key);
-      for (const [key, j] of await this.o.store.list<Joining>("joining:")) if (now > j.until && !j.claimed || now > j.until + DAY) { gone.push(key, `count:${j.id}`, ...(await this.o.store.list(`item:${j.id}:`)).keys()); this.live.get(j.id)?.bye("removed"); }
-      if (Object.keys(put).length) await this.o.store.put(put);
-      if (gone.length) await this.o.store.delete([...new Set(gone)]);
+      const old = async <T>(kind: string, over: (v: T) => number) => { for (const [key, v] of await this.o.store.list<T>(kind)) if (now >= over(v)) gone.push(key); else at(Math.max(over(v), now + HOUR)); };
+      await old<number>("seen:", at => at + 3 * DAY);
+      await old<Known>("file:", f => f.at + 2 * DAY);
+      await old<{ at: number }>("posted:", p => p.at + 30 * DAY);
+      await old<{ at: number }>("key:", p => p.at + 3 * DAY);
+      for (const j of (await this.o.store.list<Joining>("joining:")).values()) {
+        const over = j.claimed ? j.until + DAY : j.until;
+        if (now < over) { at(over); continue; }
+        gone.push(...await this.traces(j.id));
+        this.live.get(j.id)?.bye("removed");
+      }
+      for (const key of gone) delete put[key];
+      if (gone.length || Object.keys(put).length) await this.o.store.write(put, [...new Set(gone)]);
     });
     await Promise.all(say.map(s => this.post(...s)));
+    return next;
   }
 
-  connect(wire: Wire): { receive(m: unknown): Promise<void>; closed(): void } {
-    const c = new Connection(wire, { hello: (c, m) => this.hello(c, m), have: (id, n) => this.one(() => this.o.store.delete([`item:${id}:${num(n)}`])), ask: (c, id, ask) => this.ask(c, id, ask), closed: c => { if (c.device && this.live.get(c.device) === c) this.live.delete(c.device); } });
-    wire.send({ t: "hello", v: PROTOCOL, nonce: c.nonce });
-    return { receive: m => c.receive(m), closed: () => c.closed() };
+  /** `was`: the computer that proved itself on this connection before the program slept. */
+  connect(wire: Wire, was?: string): { receive(m: unknown): Promise<void>; closed(): void } {
+    const c = new Connection(wire, {
+      hello: (c, m) => this.hello(c, m), have: (id, n) => this.one(() => this.o.store.write({}, [`item:${id}:${num(n)}`, `body:${id}:${num(n)}`])), ask: (c, id, ask) => this.ask(c, id, ask),
+      sealed: (id, n) => this.o.store.get<Sealed>(`body:${id}:${num(n)}`), greeted: c => { this.greeting.delete(c); },
+      closed: c => { this.greeting.delete(c); if (c.device && this.live.get(c.device) === c) this.live.delete(c.device); },
+    });
+    const on = { receive: (m: unknown) => c.receive(m), closed: () => c.closed() };
+    if (was) { c.resume(was); this.live.set(was, c); return on; }
+    this.greeting.add(c);
+    if (this.greeting.size > MAX_HELLOS) c.bye("busy"); else c.greet();
+    return on;
   }
 
   private async hello(c: Connection, m: Extract<FromPaseo, { t: "hello" }>): Promise<void> {
@@ -183,12 +206,12 @@ export class Relay {
         const busy = [...all.values()].some(j => j.half === half && j.id !== m.device && j.until > now);
         if (!sameText(door, this.o.door) || !HALF.test(half) || busy || !before && [...all.values()].filter(j => j.until > now).length >= MAX_JOINING) return null;
         // The same code again is only a new connection; another one starts over.
-        if (before?.half !== half) await this.o.store.put({ [`joining:${m.device}`]: { id: m.device, keys, name: plainName(name), half, until: now + JOIN_MS, seen: {}, claimed: null } satisfies Joining });
+        if (before?.half !== half) { await this.o.store.write({ [`joining:${m.device}`]: { id: m.device, keys, name: plainName(name), half, until: now + JOIN_MS, seen: {}, claimed: null } satisfies Joining }); this.soon(JOIN_MS); }
       } else if (!d) { const j = await this.o.store.get<Joining>(`joining:${m.device}`); if (!j || j.until < this.now() && !j.claimed) return null; }
       this.live.get(m.device)?.bye("replaced");
       c.device = m.device;
       this.live.set(m.device, c);
-      return { joined: !!d, owner: !!d?.owner, items: [...(await this.o.store.list<Kept>(`item:${m.device}:`)).values()] };
+      return { joined: !!d, owner: m.device === this.o.owner, items: [...(await this.o.store.list<Kept>(`item:${m.device}:`)).values()] };
     });
     if (!state) return c.bye("refused");
     c.ready({ t: "ready", proof: await sign(this.o.key, proof("relay", words)), state: state.joined ? "joined" : "waiting", owner: state.owner }, state.items);
@@ -207,9 +230,18 @@ export class Relay {
     if (a.do === "claim") return this.one(async () => {
       const j = await store.get<Joining>(`joining:${me}`);
       if (!j || !j.seen[a.user]) throw new No("no_code_from_them");
-      await store.put({ [`joining:${me}`]: { ...j, claimed: a.user } satisfies Joining });
-      return {};
+      if (me === this.o.owner) { await this.letIn(j, a.user, true); return { joined: true }; }
+      await store.write({ [`joining:${me}`]: { ...j, claimed: a.user } satisfies Joining });
+      this.soon(j.until + DAY - this.now());
+      return { joined: false };
     });
+    // Before the owner has joined: the code comes from Slack, but the first answer already needs the key.
+    if (a.do === "app") {
+      if (me !== this.o.owner) throw new No("not_the_owner");
+      if (typeof a.bot !== "string" || !/^xoxb-[\w-]{10,300}$/.test(a.bot)) throw new No("invalid_arguments");
+      await this.one(() => store.write({ bot: a.bot }));
+      return {};
+    }
     // Everything else only for a computer the owner let in.
     if (!d) throw new No("not_joined");
     switch (a.do) {
@@ -220,8 +252,9 @@ export class Relay {
         const run = (async () => {
           const before = await store.get<{ ts: string }>(key);
           if (before) return { ts: before.ts, dm: d.dm };
-          const { ts } = await this.o.slack.post({ channel: d.dm, text: String(a.text), ...(a.mrkdwn === false ? { mrkdwn: false as const } : {}), ...(a.thread ? { thread_ts: a.thread } : {}), ...(a.blocks ? { blocks: a.blocks } : {}) });
-          await this.one(() => store.put({ [key]: { ts, at: this.now() }, [`posted:${me}:${ts}`]: { at: this.now() } }));
+          const { ts } = await (await this.slack()).post({ channel: d.dm, text: String(a.text), ...(a.mrkdwn === false ? { mrkdwn: false as const } : {}), ...(a.thread ? { thread_ts: a.thread } : {}), ...(a.blocks ? { blocks: a.blocks } : {}) });
+          await this.one(() => store.write({ [key]: { ts, at: this.now() }, [`posted:${me}:${ts}`]: { at: this.now() } }));
+          this.soon(HOUR);
           return { ts, dm: d.dm };
         })().finally(() => this.posting.delete(key));
         this.posting.set(key, run);
@@ -229,16 +262,16 @@ export class Relay {
       }
       case "update":
         if (typeof a.ts !== "string" || !TS.test(a.ts) || !await store.get(`posted:${me}:${a.ts}`)) throw new No("not_ours");
-        await this.o.slack.update({ channel: d.dm, ts: a.ts, text: String(a.text), ...(a.blocks ? { blocks: a.blocks } : {}) });
+        await (await this.slack()).update({ channel: d.dm, ts: a.ts, text: String(a.text), ...(a.blocks ? { blocks: a.blocks } : {}) });
         return { ts: a.ts, dm: d.dm };
       case "file": {
         const f = await store.get<Known>(`file:${me}:${String(a.file)}`);
         if (!f || !fileHost(f.url)) throw new No("file_not_found");
         let size = 0;
-        for await (const bytes of this.o.slack.file(f.url)) {
+        for await (const bytes of (await this.slack()).file(f.url)) {
           size += bytes.length;
           if (size > MAX_FILE) throw new No("file_too_big");
-          for (let i = 0; i < bytes.length; i += PART) c.send({ t: "part", id, data: toBase64(bytes.subarray(i, i + PART)) });
+          for (let i = 0; i < bytes.length; i += PART) { await c.room(id); c.send({ t: "part", id, data: toBase64(bytes.subarray(i, i + PART)) }); }
         }
         return { size };
       }
@@ -253,11 +286,7 @@ export class Relay {
         const j = await store.get<Joining>(`joining:${a.device}`);
         // The account the owner saw, not one that was claimed since.
         if (!j?.claimed || j.claimed !== a.user) throw new No("not_asking");
-        const old = await store.get<string>(`person:${a.user}`), was = old && await this.device(old);
-        if (was && was.owner) throw new No("is_the_owner");
-        await store.put({ [`device:${j.id}`]: { id: j.id, keys: j.keys, name: j.name, user: j.claimed, dm: j.seen[j.claimed]!, owner: false, since: this.now() } satisfies Device, [`person:${j.claimed}`]: j.id });
-        await store.delete([`joining:${j.id}`, ...(was ? await this.traces(was.id) : [])]);
-        if (was) this.live.get(was.id)?.bye("removed");
+        await this.letIn(j, a.user, false);
         this.live.get(j.id)?.send({ t: "joined" });
         return {};
       });
@@ -265,16 +294,24 @@ export class Relay {
         const p = await this.device(a.device) ?? await store.get<Joining>(`joining:${a.device}`);
         if (!p) return {};
         if ("owner" in p && p.owner) throw new No("is_the_owner");
-        await store.delete([...await this.traces(p.id), ...("user" in p ? [`person:${p.user}`] : [])]);
+        await store.write({}, [...await this.traces(p.id), ...("user" in p ? [`person:${p.user}`] : [])]);
         this.live.get(p.id)?.bye("removed");
         return {};
       });
       default: throw new No("unknown");
     }
   }
+  /** One computer for one person: the one from before goes. */
+  private async letIn(j: Joining, user: string, owner: boolean): Promise<void> {
+    const old = await this.o.store.get<string>(`person:${user}`), was = old && old !== j.id ? await this.device(old) : undefined;
+    if (was?.owner) throw new No("is_the_owner");
+    await this.o.store.write({ [`device:${j.id}`]: { id: j.id, keys: j.keys, name: j.name, user, dm: j.seen[user]!, owner, since: this.now() } satisfies Device, [`person:${user}`]: j.id },
+      [`joining:${j.id}`, ...(was ? await this.traces(was.id) : [])]);
+    if (was) this.live.get(was.id)?.bye("removed");
+  }
   /** All that is kept of one computer. */
   private async traces(id: string): Promise<string[]> {
-    const lists = await Promise.all(["item", "file", "posted", "key"].map(k => this.o.store.list(`${k}:${id}:`)));
+    const lists = await Promise.all(["item", "body", "file", "posted", "key"].map(k => this.o.store.list(`${k}:${id}:`)));
     return [`device:${id}`, `joining:${id}`, `count:${id}`, ...lists.flatMap(l => [...l.keys()])];
   }
 }
@@ -284,19 +321,53 @@ export function fileHost(url: string): boolean { try { const u = new URL(url); r
 /** Shown to the owner: one short line without markup. */
 const plainName = (n: unknown): string => String(n ?? "").replace(/[\p{C}<>&*_~`@]/gu, "").replace(/\s+/g, " ").trim().slice(0, 60) || "A computer";
 
-type Handlers = { hello(c: Connection, m: Extract<FromPaseo, { t: "hello" }>): Promise<void>; have(device: string, n: number): Promise<void>; ask(c: Connection, id: number, a: Ask): Promise<void>; closed(c: Connection): void };
+type Handlers = {
+  hello(c: Connection, m: Extract<FromPaseo, { t: "hello" }>): Promise<void>; have(device: string, n: number): Promise<void>; ask(c: Connection, id: number, a: Ask): Promise<void>;
+  sealed(device: string, n: number): Promise<Sealed | undefined>; greeted(c: Connection): void; closed(c: Connection): void;
+};
 class Connection {
   readonly nonce = random(32);
   device: string | null = null;
   private readonly wire: Wire; private readonly h: Handlers;
-  private asked = false; private open = true; private isReady = false; private readonly early: Kept[] = [];
-  private readonly timer: ReturnType<typeof setTimeout>;
-  constructor(wire: Wire, h: Handlers) { this.wire = wire; this.h = h; this.timer = setTimeout(() => this.bye("refused"), HELLO_MS); (this.timer as { unref?: () => void }).unref?.(); }
+  private asked = false; private open = true; private isReady = false; private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly todo: number[] = []; private going: Promise<void> | null = null;
+  private readonly rooms = new Map<number, { left: number; more: (() => void) | null }>();
+  constructor(wire: Wire, h: Handlers) { this.wire = wire; this.h = h; }
+  greet(): void { this.timer = setTimeout(() => this.bye("refused"), HELLO_MS); (this.timer as { unref?: () => void }).unref?.(); this.send({ t: "hello", v: PROTOCOL, nonce: this.nonce }); }
+  resume(device: string): void { this.device = device; this.asked = this.isReady = true; }
   send(m: FromRelay): void { if (this.open) try { this.wire.send(m); } catch { this.closed(); } }
-  item(k: Kept): void { if (this.isReady) this.send({ t: "item", n: k.n, sealed: k.sealed }); else this.early.push(k); }
-  ready(m: Extract<FromRelay, { t: "ready" }>, items: Kept[]): void { clearTimeout(this.timer); this.send(m); this.isReady = true; for (const k of [...items, ...this.early.splice(0)]) this.item(k); }
-  bye(why: Extract<FromRelay, { t: "bye" }>["why"]): void { this.send({ t: "bye", why }); const was = this.open; this.closed(); if (was) try { this.wire.close(); } catch { /* closed */ } }
-  closed(): void { clearTimeout(this.timer); this.open = false; this.h.closed(this); }
+  /** One after the other, each read from the store only when it is its turn. */
+  item(n: number): void { this.todo.push(n); if (this.isReady) this.pump(); }
+  private pump(): void {
+    this.going ??= (async () => {
+      for (let n = this.todo.shift(); n !== undefined && this.open; n = this.todo.shift()) { const sealed = await this.h.sealed(this.device!, n); if (sealed) this.send({ t: "item", n, sealed }); }
+    // What couldn't be read comes with the next connection.
+    })().catch(() => this.bye("busy")).finally(() => { this.going = null; if (this.todo.length && this.open) this.pump(); });
+  }
+  ready(m: Extract<FromRelay, { t: "ready" }>, items: Kept[]): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.h.greeted(this);
+    if (!this.open) return;
+    this.wire.keep?.(this.device);
+    this.send(m); this.isReady = true;
+    const early = this.todo.splice(0);
+    for (const n of new Set([...items.map(k => k.n), ...early])) this.todo.push(n);
+    this.pump();
+  }
+  /** Until the computer has room for one more part of this file. */
+  async room(id: number): Promise<void> {
+    let r = this.rooms.get(id);
+    if (!r) this.rooms.set(id, r = { left: PARTS_AT_ONCE, more: null });
+    if (!r.left) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([new Promise<void>(resolve => { r.more = resolve; }), new Promise<void>(resolve => { timer = setTimeout(resolve, ROOM_MS); })]);
+      clearTimeout(timer); r.more = null;
+    }
+    if (!this.open || !r.left) throw new No("closed");
+    r.left--;
+  }
+  bye(why: Extract<FromRelay, { t: "bye" }>["why"]): void { this.send({ t: "bye", why }); const was = this.open; this.closed(); if (was) try { this.wire.keep?.(null); this.wire.close(); } catch { /* closed */ } }
+  closed(): void { if (this.timer) clearTimeout(this.timer); this.open = false; for (const r of this.rooms.values()) r.more?.(); this.h.closed(this); }
   /** Nothing before the hello, and one hello only. */
   async receive(m: unknown): Promise<void> {
     const f = m as FromPaseo;
@@ -304,7 +375,8 @@ class Connection {
     if (f.t === "hello") { if (this.asked) return this.bye("refused"); this.asked = true; return this.h.hello(this, f).catch(() => this.bye("refused")); }
     if (!this.isReady || !this.device) return this.bye("refused");
     if (f.t === "have" && Number.isSafeInteger(f.n)) return this.h.have(this.device, f.n);
-    if (f.t === "ask" && Number.isSafeInteger(f.id) && f.ask && typeof f.ask === "object") return this.h.ask(this, f.id, f.ask);
+    if (f.t === "more") { const r = this.rooms.get(f.id); if (r) { r.left = Math.min(r.left + PARTS_MORE, PARTS_AT_ONCE); r.more?.(); } return; }
+    if (f.t === "ask" && Number.isSafeInteger(f.id) && f.ask && typeof f.ask === "object") return this.h.ask(this, f.id, f.ask).finally(() => { this.rooms.delete(f.id); });
   }
 }
 
@@ -312,8 +384,7 @@ class Connection {
 export class MemoryStore implements Store {
   private readonly m = new Map<string, string>();
   async get<T>(key: string) { const v = this.m.get(key); return v === undefined ? undefined : JSON.parse(v) as T; }
-  async put(e: Record<string, unknown>) { for (const [k, v] of Object.entries(e)) this.m.set(k, JSON.stringify(v)); }
-  async delete(keys: string[]) { for (const k of keys) this.m.delete(k); }
+  async write(put: Record<string, unknown>, gone: string[] = []) { for (const [k, v] of Object.entries(put)) this.m.set(k, JSON.stringify(v)); for (const k of gone) this.m.delete(k); }
   async list<T>(prefix: string) { return new Map([...this.m].filter(([k]) => k.startsWith(prefix)).sort(([a], [b]) => a < b ? -1 : 1).map(([k, v]) => [k, JSON.parse(v) as T])); }
   /** Everything as one text, to look for what must not be there. */
   dump(): string { return JSON.stringify([...this.m]); }
