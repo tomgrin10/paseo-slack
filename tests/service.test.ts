@@ -319,3 +319,10 @@ test("a post that never gets an answer doesn't keep it from stopping", async t =
   const at = Date.now(); await s.stop();
   assert.ok(Date.now() - at < 10_000);
 });
+test("a plugin that has no message menu is asked for one only once: Paseo writes every such call into its log as an error", async t => {
+  let asked = 0, away = true;
+  const { s, connect } = await computer(t, { running: async () => new Set(["send-to-paseo"]), offersMs: 0,
+    call: async (_p, rpc) => { if (rpc !== "send-to-paseo.slack.offer") return { status: "absent", reason: "not-installed" } as PluginCallResult; asked++; return { status: "absent", reason: away ? "not-installed" : "no-method" } as PluginCallResult; } });
+  await connect(); const before = asked; await s.setup(); await s.setup(); assert.ok(asked >= before + 2, "one that is being updated is asked again");
+  away = false; await s.setup(); const once = asked; await s.setup(); await s.setup(); assert.equal(asked, once);
+});

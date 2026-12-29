@@ -46,7 +46,7 @@ export type ServiceOptions = {
   suggestName?: () => Promise<string | null>;
   log?: (line: string) => void;
   base?: string; now?: () => number; open?: (url: string) => SocketLike;
-  trialMs?: number; asideMs?: { min: number; max: number }; backoff?: { min: number; max: number }; tellMs?: number; holdMs?: number; othersMs?: number;
+  trialMs?: number; asideMs?: { min: number; max: number }; backoff?: { min: number; max: number }; tellMs?: number; holdMs?: number; othersMs?: number; offersMs?: number;
   lock?: { beatMs?: number; staleMs?: number; pollMs?: number };
   /** A step was reached (tests stop the process there). */
   at?: (step: string) => void;
@@ -78,6 +78,8 @@ export class SlackService {
   private others = 0;
   private asked = 0;
   private offersAsked = 0;
+  /** Has no menu to offer. A newer one offers it by itself when it starts. */
+  private readonly menuless = new Set<string>();
   private othersTimer: ReturnType<typeof setTimeout> | null = null;
   private offers: Record<string, Offer> | null = null;
   private suggested: Promise<string | null> | null = null;
@@ -465,11 +467,12 @@ export class SlackService {
   }
   /** A plugin that started before this one was installed offered its menu to nobody: asked once a minute at most, while Settings is open. */
   private async askOffers(running: ReadonlySet<string> | null): Promise<void> {
-    if (!running || Date.now() - this.offersAsked < OFFERS_MS) return;
-    const known = await this.readOffers(), ask = MENU_TAKERS.filter(t => running.has(t.plugin) && !known[t.plugin]?.menu);
+    if (!running || Date.now() - this.offersAsked < (this.o.offersMs ?? OFFERS_MS)) return;
+    const known = await this.readOffers(), ask = MENU_TAKERS.filter(t => running.has(t.plugin) && !this.menuless.has(t.plugin) && !known[t.plugin]?.menu);
     if (!ask.length) return;
     this.offersAsked = Date.now();
-    await Promise.all(ask.map(t => this.o.call(t.plugin, t.rpc, { v: 1 }, OFFER_MS)));
+    // Paseo writes a call that isn't there into its log as an error: once is enough.
+    await Promise.all(ask.map(async t => { const r = await this.o.call(t.plugin, t.rpc, { v: 1 }, OFFER_MS); if (r.status === "absent" && r.reason === "no-method") this.menuless.add(t.plugin); }));
   }
   private async offer(plugin: string, f: Partial<Offer> & { label: string }): Promise<void> {
     const all = await this.readOffers(), next = { label: f.label, chat: f.chat ?? null, menu: f.menu ?? null };
