@@ -210,7 +210,7 @@ test("stopping it forgets the key, the app and the way back", async t => {
 
 test("the key from Slack makes one app and nothing else: no call that lists, changes or deletes one is in the code", async () => {
   const server = new URL("../server/", import.meta.url), all = (await Promise.all((await readdir(server, { recursive: true })).filter(f => f.endsWith(".ts")).map(f => readFile(new URL(f, server), "utf8")))).join("\n");
-  assert.deepEqual([...new Set(all.match(/\b(?:apps|tooling|admin)\.[a-z][\w.]*(?=["'`])/g))].filter(m => !/\.(json|lock)$/.test(m)).sort(), ["apps.connections.open", "apps.manifest.create"]);
+  assert.deepEqual([...new Set(all.match(/\b(?:apps|tooling|admin)\.[a-z][\w.]*(?=["'`])/g))].filter(m => !/\.(json|lock|ts)$/.test(m)).sort(), ["apps.connections.open", "apps.manifest.create"]);
   const maker = await readFile(new URL("../server/relay/make-app.ts", import.meta.url), "utf8"), withKey = [...maker.matchAll(/formCall\(this\.base, "([\w.]+)"/g)].map(m => m[1]!);
   assert.deepEqual([...new Set(withKey)].sort(), [...KEY_FOR].sort()); assert.equal(maker.match(/formCall\(/g)!.length - 1, withKey.length + 1, "the one more is oauth.v2.access, which has no key");
   const x = await fakeSlack(); try { const m = new AppMaker({ base: x.base }), made: unknown[] = []; m.take(STRONG); await m.make({ name: null, address: "https://relay.example/slack/a", back: "https://relay.example/back", keep: async a => { made.push(a); } });
