@@ -13,7 +13,8 @@ Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/desi
   `tests/move.test.ts`: each side in a process of its own, killed or frozen at every step, ending with one connection and
   each message once.
 - **One app is in use**, and at most one is kept or set up beside it (`server/apps.ts`). A change there runs `tests/apps.test.ts`: stopped at
-  every step of the switch, one app is used afterwards. What a service keeps belongs in its own folder, never in `slack/` by name.
+  every step of the switch, one app is used afterwards. What a service keeps belongs in its own folder, never in `slack/` by name;
+  only `key-left.json` is there, since that key is the person's, not the app's.
 - **Couldn't ask is never "no"**: when another plugin doesn't answer, don't connect, and say why.
 - **An agent's words go to Slack only when it is sure whose they are**: every prompt of the turn came from Slack, from one
   person, and the agent didn't write there itself. Otherwise one of the fixed `LINES`, never silence and never a word of the
@@ -27,8 +28,8 @@ Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/desi
 - Every message, file and setting carries its person's id.
 - Everything a person can do in Settings, an agent can do with `slack_setup`; what can't simply be undone asks for `confirm`.
   Two things are only a person's. Setting the team's app up without a token (`quick-*`): the first press accepts Cloudflare's terms, and
-  the key from Slack can change every app they have, so it is in memory only and never in a file, tool, log, error or answer
-  (`tests/quick.test.ts`). And **who the app answers is set in Settings (person-set-by-a-person).** No answer to an agent
+  the key from Slack can change every app they have, so it is in memory only and never in a file, tool, log, error or answer,
+  and is ended at Slack whenever it is dropped (`tests/quick.test.ts`, `tests/quick-safety.test.ts`). And **who the app answers is set in Settings (person-set-by-a-person).** No answer to an agent
   has the one-time code, and an agent opens a new one only while nobody is connected (`tests/service.test.ts`).
 - UI text: plain words, no names of our own for things. Colours from the theme only. Phone and desktop.
 - `shared/slack-setup`, `server/call-plugin` and `server/daemon-endpoint` come from paseo-plugin-kit: change them there.
