@@ -7,6 +7,7 @@ import { CLIENT_SPECIFIER, daemonAccess, describeConnectFailure, findWebSocket, 
 import type { DaemonAccess } from "./daemon-endpoint/index.mjs";
 import { pluginCaller, PluginUnreachableError, type CallPlugin } from "./call-plugin/index.ts";
 import type { AgentInfo, Agents, Turn } from "./agent-chat.ts";
+import { wholeTurnRows, type TimelineAsk, type TimelinePage } from "./turn-rows.ts";
 import { cleanName } from "../shared/slack-setup/index.mjs";
 
 /**
@@ -19,7 +20,7 @@ type Client = {
   fetchAgent(id: string): Promise<{ agent: Snapshot; project: Project } | null>;
   fetchAgents(o: Record<string, unknown>): Promise<{ entries: { agent: Snapshot; project: Project }[] }>;
   sendAgentMessage(id: string, text: string, o: { messageId: string; activeTurnBehavior: "queue" }): Promise<unknown>;
-  fetchAgentTimeline(id: string, o: { direction: "tail"; limit: number; wholeTurns: true }): Promise<{ entries: Row[] }>;
+  fetchAgentTimeline(id: string, o: TimelineAsk): Promise<TimelinePage>;
   refreshAgent(id: string): Promise<unknown>;
 };
 type Project = { projectName?: string } | null;
@@ -27,7 +28,6 @@ type Snapshot = { id: string; title: string | null; status: string; archivedAt?:
 export type Row = { provider?: string; turnId?: string | null; timestamp: string; item: { type: string; text?: string; callId?: string; name?: string; metadata?: { title?: unknown } | null; clientMessageId?: string; messageId?: string } };
 /** What Paseo shows as a line of its own, though it asked the agent something: another agent, a schedule, a pull request. */
 const ASKED = /^paseo-(agent-message|system|change-request):/;
-const TURN_ROWS = 30;
 const IDLE_MS = 60_000, CONNECT_MS = 10_000;
 
 export class PaseoLink {
@@ -53,7 +53,7 @@ export class PaseoLink {
     // Newest first, and only those a person started: helpers of other agents come and go.
     list: async () => (await (await this.get()).fetchAgents({ sort: [{ key: "updated_at", direction: "desc" }], filter: { excludeSubagents: true }, page: { limit: 200 } })).entries.filter(e => !e.agent.archivedAt && !e.agent.labels?.["paseo.parent-agent-id"]).map(e => infoOf(e.agent, e.project)),
     send: async (id, text, messageId) => { await (await this.get()).sendAgentMessage(id, text, { messageId, activeTurnBehavior: "queue" }); },
-    turns: async id => turnsOf((await (await this.get()).fetchAgentTimeline(id, { direction: "tail", limit: TURN_ROWS, wholeTurns: true })).entries),
+    turns: async id => { const client = await this.get(); return turnsOf(await wholeTurnRows(ask => client.fetchAgentTimeline(id, ask))); },
     refresh: async id => { await (await this.get()).refreshAgent(id); },
   };
   keepWarm = (on: boolean): void => { this.warm = on; if (on) void this.get().catch(() => undefined); else this.rest(); };
