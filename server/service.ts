@@ -118,7 +118,8 @@ export class SlackService {
     this.share = new Share({ directory: this.directory, base: o.cloudflare, open: o.open, now: o.now, at: o.at });
     this.home = new Home({
       file: join(this.directory, "home.json"), log: o.log, clock: o.now, now: () => this.whoAnswers(),
-      server: async () => (await readIfThere(join(home, "server-id")))?.trim() || null,
+      // As Paseo itself finds it.
+      server: async () => process.env.PASEO_SERVER_ID?.trim() || (await readIfThere(join(home, "server-id")))?.trim() || null,
       publish: (user_id, view) => this.line.withApi(api => api.publishHome({ user_id, view })),
     });
     this.files = new Files({ directory: this.directory, token: () => this.line.botToken(), base: this.line.base,

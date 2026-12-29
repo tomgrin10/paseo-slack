@@ -238,7 +238,14 @@ try {
   await until("the list", async () => (await call("slack.agents")).agents.length === 3);
   await shot("agents", "slack-chat", ["slack-chat", "slack-agents"], pickAgent);
   await shot("agents-find", "slack-chat", ["slack-agents"], async (page, id) => { await pickAgent(page, id); await id("slack-agent-find").fill("login"); await id(`slack-agent-${one}`).waitFor({ state: "hidden" }); });
+  // The Home tab: switched off in an app from before, then on.
+  const homes = () => slack.calls.filter(c => c.method === "views.publish").map(c => JSON.stringify(c.body.view)), says = words => until(`Home: ${words}`, () => words.test(homes().at(-1) ?? ""), 60_000);
+  slack.fail("views.publish", { error: "not_enabled" }, 1_000);
   await act({ do: "chat", plugin: null, agent: one });
+  await until("seen to be off", async () => (await setup()).homeOff, 60_000); await shot("home-off", "slack-home-off", ["slack-home-off"], undefined, true);
+  slack.fail("views.publish", { error: "not_enabled" }, 0); await until("on again", async () => !(await setup()).homeOff, 60_000); await says(/answers your new messages here/);
+  check("the Home tab opens the chosen agent on this computer", homes().at(-1).includes(`#h/srv_slackshots/agent/${one}`));
+
   const tools = async () => (await fs.readFile(join(root, "echo.log"), "utf8")).trim().split("\n").map(l => JSON.parse(l).tools);
   await until("its session opened again with the tools", async () => (await tools()).some(t => t.includes("slack_send") && t.includes("slack_ask")));
   // Sessions Paseo opens only to look at the provider have no tools at all.
@@ -283,12 +290,15 @@ try {
   await client.archiveAgent(three); slack.say("are you there", { thread_ts: third }); await answered("Echo: are you there"); await until("the line", () => answers().some(m => m.text === "Fix the login page isn't there any more. Release notes answers in this thread from now on." && m.thread_ts === third));
   check("the thread of an archived agent goes to the chosen one, and the thread says so", await got(two, "are you there"));
   await act({ do: "chat", plugin: null, agent: one });
+  await cli("agent", "update", one, "--name", "Shop site");
   slack.say("please wait"); await until("it runs again", async () => (await client.fetchAgent(one)).agent.status === "running");
   await cli("plugin", "reload", "slack"); await fs.writeFile(join(root, "go"), "");
   await until("the answer after a reload", () => answers().filter(m => m.text === "Echo: please wait").length === 2, 40_000);
   check("an answer that ended while the plugin was reloaded comes once", true);
+  await says(/"Shop site"/); check("the Home tab has the agent's new name", true);
   await client.archiveAgent(one); slack.say("anybody there?");
   await until("it waits", async () => { const s = await setup(); return s.waiting.count === 1 && !s.chat.there; });
+  await says(/chat is archived/); check("the Home tab says that its chat is archived, without a button", !homes().at(-1).includes("button"));
   await shot("agent-gone", "slack-waiting", ["slack-waiting", "slack-chat"]);
   await until("connected still", async () => (await setup()).state === "connected");
   await act({ do: "chat", plugin: "follow-up" }); await until("the plugin has it", async () => (await setup()).waiting.count === 0);
@@ -303,6 +313,7 @@ try {
   await shot("reconnecting", "slack-status", ["slack-status"]);
   slack.fail("apps.connections.open", {}, 0);
   await act({ do: "disconnect" });
+  await says(/No agent answers here yet/); check("after disconnecting the Home tab names nobody", true); await fs.writeFile(join(out, "home.json"), JSON.stringify([...new Set(homes())].map(v => JSON.parse(v)), null, 1));
   const left = (await fs.readdir(join(home, "plugin-data", "slack"))).filter(f => /token|lock/.test(f));
   check("disconnected: no keys, no lock, no connection", left.length === 0 && slack.open() === 0);
 
