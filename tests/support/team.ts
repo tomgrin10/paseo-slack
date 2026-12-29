@@ -13,12 +13,12 @@ export const OWNER = { user: "U0OWNER001", dm: "D0OWNERDM1" }, DANA = { user: "U
 /** A relay, a stand-in for Slack on both its sides, and computers on lines in memory. */
 export async function team() {
   const clock = { now: 1_800_000_000_000 }, store = new MemoryStore(), key = (await makeKeys()).sign, ownerKeys = await makeKeys(), ownerId = await deviceId(publicKeys(ownerKeys)), wakes: number[] = [], logs: string[] = [], sent: string[] = [], got: FromRelay[] = [];
-  const slack = { posts: [] as { channel: string; text: string; ts: string; thread_ts?: string; blocks?: unknown }[], updates: [] as { channel: string; ts: string; text: string }[], files: new Map<string, Uint8Array>(), homes: [] as { user_id: string; view: Record<string, unknown> }[], /** What Slack has on a file, by its id, and the addresses the relay loaded from. */ records: new Map<string, FileRecord | Error>(), loaded: [] as string[], /** What the relay says when a code comes: apart, so a test counts its own. */ codes: [] as { channel: string; text: string }[], fail: null as Error | null, views: [] as { op: string; to: string; view: any }[] };
+  const slack = { /** Each person's chat with the app. */ chats: new Map<string, string>([OWNER, DANA, SAM].map(p => [p.user, p.dm])), posts: [] as { channel: string; text: string; ts: string; thread_ts?: string; blocks?: unknown }[], updates: [] as { channel: string; ts: string; text: string }[], files: new Map<string, Uint8Array>(), homes: [] as { user_id: string; view: Record<string, unknown> }[], /** What Slack has on a file, by its id, and the addresses the relay loaded from. */ records: new Map<string, FileRecord | Error>(), loaded: [] as string[], /** What the relay says when a code comes: apart, so a test counts its own. */ codes: [] as { channel: string; text: string }[], fail: null as Error | null, views: [] as { op: string; to: string; view: any }[] };
   let count = 0, triggers = 0;
   const make = () => new Relay({
     store, key, address: ADDRESS, door: DOOR, now: () => clock.now, log: l => logs.push(l), owner: ownerId, wake: at => { wakes.push(at); },
     slack: bot => ({
-      post: async a => { if (slack.fail) throw slack.fail; if (a.text.startsWith("This code connects")) { slack.codes.push(a); return { ts: "1700000000.000001" }; } const ts = `${Math.floor(clock.now / 1000)}.${String(++count).padStart(6, "0")}`; slack.posts.push({ ...a, ts }); return { ts }; },
+      post: async a => { if (slack.fail) throw slack.fail; if (a.text.startsWith("This code connects")) { slack.codes.push(a); return { ts: "1700000000.000001" }; } const ts = `${Math.floor(clock.now / 1000)}.${String(++count).padStart(6, "0")}`; slack.posts.push({ ...a, ts }); return { ts, ...(/^[UW]/.test(a.channel) && slack.chats.has(a.channel) ? { channel: slack.chats.get(a.channel)! } : {}) }; },
       update: async a => { slack.updates.push(a); }, home: async a => { slack.homes.push(a); }, open: async a => { slack.views.push({ op: "open", to: a.trigger_id, view: a.view }); }, view: async a => { slack.views.push({ op: "update", to: a.view_id, view: a.view }); }, 
       info: async file => { const r = slack.records.get(file); if (r instanceof Error) throw r; return r ?? null; },
       file: async function* (url) { slack.loaded.push(url); yield slack.files.get(url)!; },
@@ -43,15 +43,15 @@ export async function team() {
       });
       return { addEventListener: (type: string, f: (e: { data?: unknown }) => void) => { (on[type] ??= []).push(f); }, close, send: (d: string) => { sent.push(d); if (d === PING) { if (!me?.deaf) say("message", { data: PONG }); return; } void c?.receive(JSON.parse(d)); } };
     },
-    async computer(name: string, onEnvelope: LinkOptions["onEnvelope"] = async () => undefined, folder?: string, pingMs?: number, onLive?: LinkOptions["onLive"]) {
+    async computer(name: string, onEnvelope: LinkOptions["onEnvelope"] = async () => undefined, folder?: string, pingMs?: number, onLive?: LinkOptions["onLive"], more: Partial<LinkOptions> = {}) {
       const directory = folder ?? await mkdtemp(join(tmpdir(), "slack-relay-"));
       if (!folder) t.folders.push(directory);
-      const link = new RelayLink({ directory, name, onEnvelope, onLive, open: t.open, now: () => clock.now, backoff: { min: 5, max: 20 }, answerMs: 3_000, ...(pingMs ? { pingMs } : {}), log: l => logs.push(l) });
+      const link = new RelayLink({ directory, name, onEnvelope, onLive, open: t.open, now: () => clock.now, backoff: { min: 5, max: 20 }, answerMs: 3_000, ...(pingMs ? { pingMs } : {}), log: l => logs.push(l), ...more });
       t.links.push(link);
       return Object.assign(link, { directory });
     },
-    async owner(onEnvelope?: LinkOptions["onEnvelope"]) {
-      const l = await t.computer("Owner's computer", onEnvelope); await l.own(t.line, ownerKeys);
+    async owner(onEnvelope?: LinkOptions["onEnvelope"], more: Partial<LinkOptions> = {}) {
+      const l = await t.computer("Owner's computer", onEnvelope, undefined, undefined, undefined, more); await l.own(t.line, ownerKeys);
       await until("a code", () => l.status().state === "joining"); await l.bringApp(BOT);
       await t.post(t.message(l.status().code!, OWNER)); await until("an account", () => l.status().account === OWNER.user); await l.thatIsMe(true);
       await until("the owner is connected", async () => l.status().state === "connected" && (await store.list("item:")).size === 0); return l; },

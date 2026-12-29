@@ -53,11 +53,13 @@ type Joining = { id: string; keys: PublicKeys; name: string; half: string; until
 /** A message that waits. Its sealed bytes lie beside it (`body:`), so looking through them all takes little memory. */
 type Kept = { n: number; size: number; at: number; dm: string; thread: string | null; told: boolean };
 type Known = { at: number };
+/** A letter of the owner's for one computer. */
+type Note = { n: number; box: Sealed };
 /** Somebody who is at Slack and comes back. `got`: what they came back with, once. */
 type Expected = { until: number; got?: Back };
 
 export const DAY = 24 * 60 * 60_000, HOUR = 60 * 60_000, JOIN_MS = 10 * 60_000, TELL_MS = 60_000;
-export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_WAITING_BYTES = 16 * 1024 * 1024, MAX_JOINING = 50, MAX_HELLOS = 100, MAX_FROM = 20, MAX_SEEN = 5, HELLO_MS = 10_000, MAX_FILES = 50, MAX_BACK = 20;
+export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_WAITING_BYTES = 16 * 1024 * 1024, MAX_JOINING = 50, MAX_HELLOS = 100, MAX_FROM = 20, MAX_SEEN = 5, HELLO_MS = 10_000, MAX_FILES = 50, MAX_BACK = 20, MAX_NOTES = 8, MAX_LETTER = 12_000, MAX_TELLS = 60;
 /** Slack waits three seconds, and a trigger lives as long. */
 export const LIVE_MS = 2_600, TRIGGER_MS = 10_000, MAX_LIVE = 50;
 const MAX_VIEW = 250_000, MAX_HOME = 20_000;
@@ -120,6 +122,8 @@ export class Relay {
   /** What Slack waits for now, and the triggers that just came: both are over in seconds. */
   private readonly questions = new Map<string, { device: string; done: (ack: Record<string, unknown> | null | undefined) => void }>();
   private readonly triggers = new Map<string, { device: string; until: number }>();
+  /** How many letters each connection sent the owner. */
+  private readonly tells = new WeakMap<Connection, number>();
   private queue: Promise<unknown> = Promise.resolve();
   readonly key: string;
   constructor(o: RelayOptions) {
@@ -292,7 +296,7 @@ export class Relay {
     const from = address && placeOf(address);
     const c = new Connection(wire, from, {
       here: (c, device) => this.here(c, device),
-      hello: (c, m) => this.hello(c, m), have: (id, n) => this.have(id, n), ask: (c, id, ask) => this.ask(c, id, ask), said: (id, m) => this.said(id, m),
+      hello: (c, m) => this.hello(c, m), have: (id, n) => this.have(id, n), noted: (id, n) => this.one(() => this.o.store.write({}, [`note:${id}:${num(n)}`])), ask: (c, id, ask) => this.ask(c, id, ask), said: (id, m) => this.said(id, m),
       sealed: (id, n) => this.o.store.get<Sealed>(`body:${id}:${num(n)}`), greeted: c => this.gone(c),
       closed: c => { this.gone(c); if (c.device && this.live.get(c.device) === c) this.live.delete(c.device); },
     });
@@ -316,24 +320,24 @@ export class Relay {
     const words = { relayKey: this.key, device: m.device, relayNonce: c.nonce, deviceNonce: m.nonce };
     if (!keys || String(m.nonce).length < 32 || m.device !== await deviceId(keys) || !await verify(keys.sign, proof("computer", words), m.proof)) return c.bye("refused");
     const from = c.from && (await sha256(c.from)).slice(0, 16);
-    const state = await this.one(async (): Promise<{ joined: boolean; owner: boolean; items: Kept[] } | null> => {
+    const state = await this.one(async (): Promise<{ joined: boolean; owner: boolean; items: Kept[]; notes: Note[] } | null> => {
       const d = await this.device(m.device);
       if (!d && m.join) {
-        const { door, name, half } = m.join, all = await this.o.store.list<Joining>("joining:"), now = this.now(), before = all.get(`joining:${m.device}`);
-        const busy = [...all.values()].some(j => j.half === half && j.id !== m.device && j.until > now);
-        if (!sameText(door, await this.o.store.get<string>("door") ?? this.o.door) || !isHalf(half) || busy) return null;
+        const { door, name, half = "" } = m.join, all = await this.o.store.list<Joining>("joining:"), now = this.now(), before = all.get(`joining:${m.device}`);
+        const busy = [...all.values()].some(j => half && j.half === half && j.id !== m.device && j.until > now);
+        if (!sameText(door, await this.o.store.get<string>("door") ?? this.o.door) || half !== "" && !isHalf(half) || busy) return null;
         const out = before ? undefined : this.crowd([...all.values()].filter(j => j.until > now && !j.claimed).map(j => ({ id: j.id, from: j.from, until: j.until })).sort((a, b) => a.until - b.until), MAX_JOINING, from);
         if (out) { await this.o.store.write({}, await this.traces(out.id)); this.live.get(out.id)?.bye("refused"); }
         // The same code again is only a new connection; another one starts over.
-        if (before?.half !== half) { await this.o.store.write({ [`joining:${m.device}`]: { id: m.device, keys, name: plainName(name), half, until: now + JOIN_MS, seen: {}, claimed: null, ...(from ? { from } : {}) } satisfies Joining }); this.soon(JOIN_MS); }
+        if (before?.half !== half || !half && !before.claimed && before.until <= now + JOIN_MS / 2) { await this.o.store.write({ [`joining:${m.device}`]: { id: m.device, keys, name: plainName(name), half, until: now + JOIN_MS, seen: half ? {} : before?.seen ?? {}, claimed: null, ...(from ? { from } : {}) } satisfies Joining }); this.soon(JOIN_MS); }
       } else if (!d) { const j = await this.o.store.get<Joining>(`joining:${m.device}`); if (!j || j.until < this.now() && !j.claimed) return null; }
       this.live.get(m.device)?.bye("replaced");
       c.device = m.device;
       this.live.set(m.device, c);
-      return { joined: !!d, owner: m.device === this.o.owner, items: [...(await this.o.store.list<Kept>(`item:${m.device}:`)).values()] };
+      return { joined: !!d, owner: m.device === this.o.owner, items: [...(await this.o.store.list<Kept>(`item:${m.device}:`)).values()], notes: [...(await this.o.store.list<Note>(`note:${m.device}:`)).values()] };
     });
     if (!state) return c.bye("refused");
-    c.ready({ t: "ready", proof: await sign(this.o.key, proof("relay", words)), state: state.joined ? "joined" : "waiting", owner: state.owner }, state.items);
+    c.ready({ t: "ready", proof: await sign(this.o.key, proof("relay", words)), state: state.joined ? "joined" : "waiting", owner: state.owner }, state.items, state.notes);
   }
 
   private async ask(c: Connection, id: number, ask: Ask): Promise<void> {
@@ -348,7 +352,7 @@ export class Relay {
     const store = this.o.store, me = c.device!, d = await this.device(me);
     if (a.do === "claim") return this.one(async () => {
       // Said before, and the answer didn't arrive.
-      if (d && d.user === a.user) return { joined: true };
+      if (d && d.user === a.user) return { joined: true, dm: d.dm };
       const j = await store.get<Joining>(`joining:${me}`);
       if (!j || typeof a.user !== "string" || !MEMBER.test(a.user) || !Object.hasOwn(j.seen, a.user)) throw new No("no_code_from_them");
       if (me === this.o.owner) { await this.letIn(j, a.user, true); await store.write({}, ["heard"]); return { joined: true }; }
@@ -389,6 +393,13 @@ export class Relay {
         await this.letIn({ ...j, seen: { [a.user]: channel } }, a.user, true); await store.write({}, ["heard"]);
         return { joined: true, dm: channel };
       });
+    }
+    if (a.do === "tell") {
+      const to = this.live.get(this.o.owner), n = (this.tells.get(c) ?? 0) + 1;
+      if (!isLetter(a.box) || n > MAX_TELLS) throw new No("invalid_arguments");
+      if (!to || !await this.device(this.o.owner)) throw new No("owner_away");
+      this.tells.set(c, n); to.send({ t: "told", device: me, box: a.box });
+      return {};
     }
     if (a.do === "leave") return this.one(async () => {
       const now = await this.device(me);
@@ -470,6 +481,32 @@ export class Relay {
         this.live.get(j.id)?.send({ t: "joined" });
         return {};
       });
+      case "note": {
+        if (typeof a.device !== "string" || !isLetter(a.box)) throw new No("invalid_arguments");
+        const note = await this.one(async (): Promise<Note> => {
+          if (!await this.device(a.device) && !await store.get<Joining>(`joining:${a.device}`)) throw new No("not_there");
+          const all = [...await store.list<Note>(`note:${a.device}:`)], n = (await store.get<number>(`notes:${a.device}`) ?? 0) + 1;
+          await store.write({ [`note:${a.device}:${num(n)}`]: { n, box: a.box } satisfies Note, [`notes:${a.device}`]: n }, all.slice(0, Math.max(0, all.length - MAX_NOTES + 1)).map(([k]) => k));
+          return { n, box: a.box };
+        });
+        this.live.get(a.device)?.send({ t: "note", ...note });
+        return {};
+      }
+      case "vouch": {
+        if (typeof a.user !== "string" || !MEMBER.test(a.user) || typeof a.text !== "string" || !a.text || a.text.length > 500) throw new No("invalid_arguments");
+        const j = await store.get<Joining>(`joining:${a.device}`);
+        if (!j) throw new No("not_joining");
+        if (j.claimed === a.user) return {};
+        const { channel } = await (await this.slack()).post({ channel: a.user, text: a.text });
+        if (typeof channel !== "string" || !CHAT.test(channel)) throw new No("no_chat");
+        return this.one(async () => {
+          const now = await store.get<Joining>(`joining:${a.device}`);
+          if (!now) throw new No("not_joining");
+          await store.write({ [`joining:${a.device}`]: { ...now, claimed: a.user, seen: { [a.user]: channel } } satisfies Joining });
+          this.soon(now.until + DAY - this.now());
+          return {};
+        });
+      }
       // Whoever waited with the line from before has to paste the new one.
       case "door": return this.one(async () => {
         if (typeof a.door !== "string" || !/^[0-9a-f]{32}$/.test(a.door)) throw new No("invalid_arguments");
@@ -501,13 +538,15 @@ export class Relay {
   }
   /** All that is kept of one computer. */
   private async traces(id: string): Promise<string[]> {
-    const lists = await Promise.all(["item", "body", "file", "posted", "key", "view"].map(k => this.o.store.list(`${k}:${id}:`)));
-    return [`device:${id}`, `joining:${id}`, `count:${id}`, ...lists.flatMap(l => [...l.keys()])];
+    const lists = await Promise.all(["item", "body", "file", "posted", "key", "view", "note"].map(k => this.o.store.list(`${k}:${id}:`)));
+    return [`device:${id}`, `joining:${id}`, `count:${id}`, `notes:${id}`, ...lists.flatMap(l => [...l.keys()])];
   }
 }
 
 /** The token goes along with a file's download, so nowhere else than Slack's own file host. */
 export function fileHost(url: string): boolean { try { const u = new URL(url); return u.protocol === "https:" && u.hostname === "files.slack.com" && !u.username && !u.port; } catch { return false; } }
+/** Sealed for somebody else: only its shape and size can be looked at. */
+const isLetter = (b: unknown): b is Sealed => { const s = b as Sealed; return object(b) && [s.from, s.iv, s.data].every(x => typeof x === "string") && JSON.stringify(b).length <= MAX_LETTER; };
 /** Shown to the owner: one short line without markup. */
 const plainName = (n: unknown): string => String(n ?? "").replace(/[\p{C}<>&*_~`@]/gu, "").replace(/\s+/g, " ").trim().slice(0, 60) || "A computer";
 
@@ -525,7 +564,7 @@ export function placeOf(ip: string): string {
 
 type Handlers = {
   here(c: Connection, device: string): Promise<void>;
-  hello(c: Connection, m: Extract<FromPaseo, { t: "hello" }>): Promise<void>; have(device: string, n: number): Promise<void>; ask(c: Connection, id: number, a: Ask): Promise<void>; said(device: string, m: Extract<FromPaseo, { t: "said" }>): void;
+  hello(c: Connection, m: Extract<FromPaseo, { t: "hello" }>): Promise<void>; have(device: string, n: number): Promise<void>; noted(device: string, n: number): Promise<void>; ask(c: Connection, id: number, a: Ask): Promise<void>; said(device: string, m: Extract<FromPaseo, { t: "said" }>): void;
   sealed(device: string, n: number): Promise<Sealed | undefined>; greeted(c: Connection): void; closed(c: Connection): void;
 };
 class Connection {
@@ -548,12 +587,14 @@ class Connection {
     // What couldn't be read comes with the next connection.
     })().catch(() => this.bye("busy")).finally(() => { this.going = null; if (this.todo.length && this.open) this.pump(); });
   }
-  ready(m: Extract<FromRelay, { t: "ready" }>, items: Kept[]): void {
+  ready(m: Extract<FromRelay, { t: "ready" }>, items: Kept[], notes: Note[] = []): void {
     if (this.timer) clearTimeout(this.timer);
     this.h.greeted(this);
     if (!this.open) return;
     this.wire.keep?.(this.device);
     this.send(m); this.isReady = true;
+    // Before the messages: the key they are checked with may be in one.
+    for (const n of notes) this.send({ t: "note", ...n });
     const early = this.todo.splice(0);
     for (const n of new Set([...items.map(k => k.n), ...early])) this.todo.push(n);
     this.pump();
@@ -580,6 +621,7 @@ class Connection {
     if (f.t === "hello") { if (this.asked) return this.bye("refused"); this.asked = true; return this.h.hello(this, f).catch(() => this.bye("refused")); }
     if (!this.isReady || !this.device) return this.bye("refused");
     if (f.t === "have" && Number.isSafeInteger(f.n)) return this.h.have(this.device, f.n);
+    if (f.t === "noted" && Number.isSafeInteger(f.n)) return this.h.noted(this.device, f.n);
     if (f.t === "said") return this.h.said(this.device, f);
     if (f.t === "more") { const r = this.rooms.get(f.id); if (r) { r.left = Math.min(r.left + PARTS_MORE, PARTS_AT_ONCE); r.more?.(); } return; }
     if (f.t === "ask" && Number.isSafeInteger(f.id) && f.ask && typeof f.ask === "object") return this.h.ask(this, f.id, f.ask).finally(() => { this.rooms.delete(f.id); });

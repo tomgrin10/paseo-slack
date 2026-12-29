@@ -1,7 +1,7 @@
 // A local fake of Slack for tests: the few Web API methods this plugin calls and a Socket Mode
 // WebSocket, on 127.0.0.1. No dependency: the WebSocket side is a minimal RFC 6455 server (text, ping, close).
 // Every id, name and token here is invented; tests and CI never call the real Slack.
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createSign, generateKeyPairSync, randomUUID, type KeyObject } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import type { AddressInfo } from "node:net";
@@ -10,6 +10,14 @@ export const FAKE_TEAM = { id: "T0ACME0001", name: "Acme Example" };
 export const FAKE_APP = "A0ACME0042";
 /** The key that makes apps, and what the new app is given. */
 export const STRONG = `xoxe.xoxp-1-${"s".repeat(60)}`, CLIENT = "1111111111.2222222222", CLIENT_SECRET = "c1".repeat(16), SIGNING = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+/** Sign in with Slack: a key pair of the stand-in's own, and an answer signed with it. */
+let pair: { publicKey: KeyObject; privateKey: KeyObject } | null = null;
+const openIdKeys = () => pair ??= generateKeyPairSync("rsa", { modulusLength: 2048 });
+export function signedAnswer(o: { user: string; nonce: string; name?: string } & Record<string, unknown>, key: KeyObject = openIdKeys().privateKey): string {
+  const { user, name = "Sam Example", ...more } = o, now = Math.floor(Date.now() / 1000), part = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+  const words = `${part({ alg: "RS256", typ: "JWT", kid: "fake" })}.${part({ iss: "https://slack.com", sub: user, aud: CLIENT, exp: now + 300, iat: now, "https://slack.com/user_id": user, "https://slack.com/team_id": FAKE_TEAM.id, name, ...more })}`;
+  return `${words}.${createSign("RSA-SHA256").update(words).sign(key).toString("base64url")}`;
+}
 export const FAKE_BOT_USER = "U0ACMEB0T1";
 export const FAKE_DEVELOPER = "U0DANA0007";
 
@@ -68,6 +76,8 @@ export type FakeSlack = {
   file(name: string, bytes: Uint8Array, o?: { type?: string; scope?: boolean; lie?: boolean }): string;
   /** The key that makes apps. `user`: whose it is, or null when Slack doesn't say. `ends`: auth.revoke works on it. */
   strong: { user: string | null; ends: boolean; ended: boolean; made: Record<string, any>[]; codes: Map<string, { user: string; app?: string; team?: string }> };
+  /** Who comes back from Sign in with Slack with which code, and the keys of theirs that were ended. */
+  signIn: { codes: Map<string, { user: string; nonce: string; name?: string } & Record<string, unknown>>; ended: string[] };
   close(): Promise<void>;
 };
 
@@ -104,7 +114,7 @@ function parse(buffer: Buffer, on: (opcode: number, data: Buffer) => void): Buff
 export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): Promise<FakeSlack> {
   const appToken = `xapp-1-${FAKE_APP}-1111111111-${"f".repeat(40)}`;
   const botToken = `xoxb-1111111111-2222222222-${"a".repeat(24)}`;
-  const calls: Call[] = [], strong: FakeSlack["strong"] = { user: FAKE_DEVELOPER, ends: true, ended: false, made: [], codes: new Map() };
+  const calls: Call[] = [], strong: FakeSlack["strong"] = { user: FAKE_DEVELOPER, ends: true, ended: false, made: [], codes: new Map() }, signIn: FakeSlack["signIn"] = { codes: new Map(), ended: [] };
   const sockets: Socket[] = [];
   const failures = new Map<string, { how: { error?: string; errors?: unknown[]; status?: number; retryAfter?: number }; count: number; after: number }>();
   const appTokens = new Set([appToken]), botTokens = new Map([[botToken, FAKE_BOT_USER]]);
@@ -156,6 +166,13 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
       if (f.how.status) return reply(res, f.how.status, { ok: false, error: f.how.error ?? "ratelimited" }, f.how.retryAfter ? { "retry-after": String(f.how.retryAfter) } : {});
       return reply(res, 200, { ok: false, error: f.how.error ?? "internal_error", ...(f.how.errors ? { errors: f.how.errors } : {}) });
     }
+    if (method === "/openid/connect/keys") return reply(res, 200, { keys: [{ ...openIdKeys().publicKey.export({ format: "jwk" }), kid: "fake", alg: "RS256", use: "sig" }] });
+    if (method === "openid.connect.token") {
+      const c = signIn.codes.get(String(body.code)); signIn.codes.delete(String(body.code));
+      if (!c || body.client_id !== CLIENT || body.client_secret !== CLIENT_SECRET) return reply(res, 200, { ok: false, error: "invalid_code" });
+      return reply(res, 200, { ok: true, access_token: `xoxp-signin-${String(body.code)}`, token_type: "Bearer", id_token: signedAnswer(c) });
+    }
+    if (token?.startsWith("xoxp-signin-")) { if (method === "auth.revoke") signIn.ended.push(token); return reply(res, 200, { ok: method === "auth.revoke" }); }
     if (method === "oauth.v2.access") {
       const c = strong.codes.get(String(body.code)), app = strong.made.at(-1);
       if (body.client_id !== CLIENT || body.client_secret !== CLIENT_SECRET) return reply(res, 200, { ok: false, error: "invalid_client_id" });
@@ -234,7 +251,7 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
   await new Promise<void>(resolve => server.listen(wanted, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
   return {
-    base: `http://127.0.0.1:${port}/api`, appToken, botToken, calls, sockets, scopes, dm, answers, strong,
+    base: `http://127.0.0.1:${port}/api`, appToken, botToken, calls, sockets, scopes, dm, answers, strong, signIn,
     get page() { return page_; }, set page(n) { page_ = n; },
     get connections() { return connections; }, set connections(n) { connections = n; },
     most: () => most,

@@ -106,6 +106,8 @@ export type Ask =
   | { do: "home"; view: Record<string, unknown> }
   /** While joining: the account that sent the code, after the person said it is theirs. */
   | { do: "claim"; user: string }
+  /** While joining with a link: a letter for the owner's computer. It is sealed, and refused while that one isn't there. */
+  | { do: "tell"; box: Sealed }
   /** This computer isn't one of the team's any more. */
   | { do: "leave" }
   /** The owner's computer only. `app`: the key the app posts with. */
@@ -114,6 +116,10 @@ export type Ask =
   | { do: "expect"; state: string }
   /** The owner is known without a code: the app writes to that account first, and its chat is where that arrived. */
   | { do: "own"; user: string; text: string }
+  /** The owner's: a letter for one computer, kept until it has it. */
+  | { do: "note"; device: string; box: Sealed }
+  /** The owner's: Slack said to their computer that this account is joining from there. The app tells that person. */
+  | { do: "vouch"; device: string; user: string; text: string }
   /** The key was changed: only a line with this door joins from now on. */
   | { do: "door"; door: string }
   | { do: "people" } | { do: "approve"; device: string; user: string } | { do: "remove"; device: string };
@@ -121,8 +127,9 @@ export type Refused = { code: string; status: number; retryAfterS: number | null
 export type FromPaseo =
   /** Said at once, before anything is proved: a computer that is already in keeps its place while many others knock. */
   | { t: "here"; device: string }
-  | { t: "hello"; v: number; nonce: string; proof: string; device: string; join?: { door: string; keys: PublicKeys; name: string; half: string } }
+  | { t: "hello"; v: number; nonce: string; proof: string; device: string; join?: { door: string; keys: PublicKeys; name: string; /** Of the code. Without it: somebody has a link, and only the owner's computer can say who they are. */ half?: string } }
   | { t: "have"; n: number }
+  | { t: "noted"; n: number }
   /** The answer to a live question, for Slack as it is. `failed`: there is none. */
   | { t: "said"; id: string; ack?: Record<string, unknown>; failed?: true }
   /** Room for more parts of a file. */
@@ -142,6 +149,8 @@ export type FromRelay =
   | { t: "live"; id: string; sealed: Sealed }
   | { t: "part"; id: number; data: string }
   | ({ t: "back"; state: string } & Back)
+  /** Letters between the owner's computer and one that joins with a link: the relay can read none. */
+  | { t: "told"; device: string; box: Sealed } | { t: "note"; n: number; box: Sealed }
   | { t: "answer"; id: number; value: unknown } | { t: "answer"; id: number; refused: Refused }
   | { t: "bye"; why: "replaced" | "removed" | "refused" | "old" | "busy" };
 

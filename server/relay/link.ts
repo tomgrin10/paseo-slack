@@ -6,14 +6,14 @@ import { CODE_ALPHABET } from "../events.ts";
 import { readJson, writeFileAtomic } from "../files-atomic.ts";
 import { redactAll, SlackError } from "../slack-api.ts";
 import type { Envelope, SocketLike } from "../slack-socket.ts";
-import { aboutItem, aboutLive, CODE_HALF, deviceId, FILES_AT_ONCE, fromBase64, isHalf, makeKeys, PARTS_MORE, PING, PONG, proof, PROTOCOL, publicKeys, random, readLine, sameText, writeLine, sign, unseal, verify, type Ask, type Back, type FromPaseo, type FromRelay, type Keys, type Request, type TeamLine } from "../../shared/relay/protocol.ts";
+import { aboutItem, aboutLive, CODE_HALF, deviceId, FILES_AT_ONCE, fromBase64, isHalf, makeKeys, PARTS_MORE, PING, PONG, proof, PROTOCOL, publicKeys, random, readLine, sameText, writeLine, sign, unseal, verify, type Ask, type Back, type FromPaseo, type FromRelay, type Keys, type PublicKeys, type Request, type Sealed, type TeamLine } from "../../shared/relay/protocol.ts";
 import { check, named, namedView, Seen, type Why } from "./check.ts";
 
 /**
  * This computer's line to a relay (docs/relay.md): it takes the place of the Socket Mode connection and of Slack's Web API.
  * Everything the relay brings goes through `check` first, and is acked only once it is saved.
  */
-type Kept = { version: 1; /** The owner's: the app's own account in Slack, to open the chat with before the app's id is known. */ bot?: string; line: TeamLine; keys: Keys; name: string; /** The account that is this person's, after they said so. */ user: string | null; /** Their chat with the app. */ dm: string | null; /** The relay lets this computer in. */ joined: boolean; /** When they wrote the code, as Slack signed it. */ since?: string; /** The relay was made from here. */ owner?: true; /** The owner is known without a code: what the app writes to them first. Until they are in. */ first?: string };
+type Kept = { version: 1; /** The owner's: the app's own account in Slack, to open the chat with before the app's id is known. */ bot?: string; line: TeamLine; keys: Keys; name: string; /** The account that is this person's, after they said so. */ user: string | null; /** Their chat with the app. */ dm: string | null; /** The relay lets this computer in. */ joined: boolean; /** When they wrote the code, as Slack signed it. */ since?: string; /** The relay was made from here. */ owner?: true; /** The owner is known without a code: what the app writes to them first. Until they are in. */ first?: string; /** Came with a link: the owner's computer says who this is, and only its sealed letter brings the signing secret. Until then the line has none. */ invited?: true };
 export type LinkState = {
   state: "off" | "connecting" | "joining" | "is-this-you" | "waiting-for-ok" | "connected" | "removed" | "refused";
   code: string | null; /** Whose code came: shown with a link to that account's page, before anything else happens. */ account: string | null;
@@ -31,6 +31,10 @@ export type LinkOptions = {
   onJoined?: (greeted: boolean) => void;
   /** Somebody came back from Slack. The relay's word only: what it is worth, Slack says. */
   onBack?: (state: string, back: Back) => void;
+  /** A letter: for the owner from a computer that wants to join, or for this one from the owner's. Sealed, and the relay's word until it is read. */
+  onTold?: (device: string, letter: Sealed) => Promise<void>; onNote?: (letter: Sealed) => Promise<void>;
+  /** The relay is there, whether this computer is in or not. */
+  onOpen?: () => void;
   /** Connected as one of the team. */
   onReady?: () => void;
   open?: (url: string) => SocketLike; now?: () => number; backoff?: { min: number; max: number }; answerMs?: number; pingMs?: number; log?: (line: string) => void;
@@ -89,6 +93,27 @@ export class RelayLink {
     this.fresh(); this.run();
     return true;
   }
+  /** Keys for somebody with a link. The relay takes this computer in as one that asks, and nothing else happens until the owner's letter. */
+  async asInvited(line: TeamLine): Promise<PublicKeys> {
+    await this.stop();
+    const keys = await makeKeys();
+    await this.keep({ version: 1, line, keys, name: this.o.name, user: null, dm: null, joined: false, invited: true });
+    this.code = null; this.status_ = { ...OFF(), state: "connecting" }; this.run();
+    return publicKeys(keys);
+  }
+  /** Who this is, checked by its caller out of Slack's signed answer. Nothing from before `since` counts. */
+  async is(user: string, since: string): Promise<void> { if (!this.me?.invited || this.me.joined) return; await this.change({ user, since }); this.status_ = { ...this.status_, state: "waiting-for-ok" }; }
+  /** What Slack signs with, out of the owner's letter. What came before it is brought again. */
+  async useSecret(secret: string): Promise<void> { if (!this.me?.invited) return; await this.change({ line: { ...this.me.line, secret } }); this.threwSeen(); this.drop(); this.wake(); }
+  isOpen(): boolean { return this.ready; }
+  called(): string { return this.o.name; }
+  /** Only for the letters: nobody else needs the private halves. */
+  self(): { device: string; keys: Keys } | null { return this.me && { device: this.me.id, keys: this.me.keys }; }
+  /** The owner's own line, whole. */
+  lineOf(): TeamLine | null { return this.me?.owner ? this.me.line : null; }
+  async tell(box: Sealed): Promise<void> { await this.ask({ do: "tell", box }); }
+  async note(device: string, box: Sealed): Promise<void> { await this.ask({ do: "note", device, box }); }
+  async vouch(device: string, user: string, text: string): Promise<void> { await this.ask({ do: "vouch", device, user, text }); }
   /** The owner's computer, whose id the relay was made with. It shows a code like the others: Slack's signed answer says who the owner is. */
   async own(line: TeamLine, keys: Keys, bot?: string): Promise<void> { await this.stop(); await this.keep({ version: 1, line, keys, name: this.o.name, user: null, dm: null, joined: false, owner: true, ...(bot ? { bot } : {}) }); this.fresh(); this.run(); }
   /** What Slack said about the app since `own`: its workspace and its own account. */
@@ -132,7 +157,7 @@ export class RelayLink {
   async bringApp(bot: string): Promise<void> { await this.ask({ do: "app", bot }); }
   /** Another code: the last one ran out, or the relay doesn't know this computer any more. False: it is somebody's already. */
   async again(): Promise<boolean> {
-    if (!this.me || this.me.user && !this.out()) return false;
+    if (!this.me || this.me.invited || this.me.user && !this.out()) return false;
     if (this.me.user) await this.change({ user: null, dm: null, joined: false });
     this.fresh(); this.drop(); this.wake();
     return true;
@@ -168,9 +193,9 @@ export class RelayLink {
   }
   /** The person read that something was thrown away. */
   threwSeen(): void { this.status_ = { ...this.status_, thrownAway: 0, lastWhy: null }; }
-  private async claim(user: string): Promise<void> { const r = await this.ask({ do: "claim", user }) as { joined?: boolean } | null; this.status_ = { ...this.status_, state: r?.joined ? "connected" : "waiting-for-ok" }; if (r?.joined) await this.entered(); }
+  private async claim(user: string): Promise<void> { const r = await this.ask({ do: "claim", user }) as { joined?: boolean; dm?: unknown } | null; if (r?.joined && !this.me!.dm && typeof r.dm === "string" && /^D[A-Z0-9]{6,20}$/.test(r.dm)) await this.change({ dm: r.dm }); this.status_ = { ...this.status_, state: r?.joined && this.me!.line.secret ? "connected" : "waiting-for-ok" }; if (r?.joined) await this.entered(); }
   /** Written down, so it is said once. */
-  private async entered(): Promise<void> { if (!this.me?.user || this.me.joined) return; const greeted = !!this.me.first; await this.change({ joined: true, first: undefined }); this.o.onJoined?.(greeted); }
+  private async entered(): Promise<void> { if (!this.me?.user || this.me.joined || !this.me.line.secret || !this.me.dm) return; const greeted = !!this.me.first; await this.change({ joined: true, first: undefined }); this.o.onJoined?.(greeted); }
   async stop(): Promise<void> {
     this.running = false; this.drop(); this.wakeUp?.();
     await this.loop; this.loop = null;
@@ -188,7 +213,7 @@ export class RelayLink {
   private drop(): void { try { this.socket?.close(1000); } catch { /* closed */ } }
   private send(m: FromPaseo): void {
     const words = JSON.stringify(m), secret = this.me!.line.secret;
-    if (words.includes(secret)) throw new SlackError(0, "The key that Slack signs with never goes to the relay.");
+    if (secret && words.includes(secret)) throw new SlackError(0, "The key that Slack signs with never goes to the relay.");
     if (!this.socket) throw new SlackError(0, "The relay isn't connected.");
     this.socket.send(words);
   }
@@ -235,7 +260,7 @@ export class RelayLink {
           if (m.t !== "hello" || typeof m.nonce !== "string" || m.nonce.length < 32) return end("Not a relay.");
           words = { relayKey: me.line.relayKey, device: me.id, relayNonce: m.nonce, deviceNonce: nonce };
           this.send({ t: "hello", v: PROTOCOL, nonce, device: me.id, proof: await sign(me.keys.sign, proof("computer", words)),
-            ...(this.code ? { join: { door: me.line.door, keys: publicKeys(me.keys), name: me.name, half: this.code.text.slice(0, CODE_HALF) } } : {}) });
+            ...(this.code ? { join: { door: me.line.door, keys: publicKeys(me.keys), name: me.name, half: this.code.text.slice(0, CODE_HALF) } } : me.invited && !me.joined ? { join: { door: me.line.door, keys: publicKeys(me.keys), name: me.name } } : {}) });
           return;
         }
         if (!this.ready) {
@@ -245,16 +270,20 @@ export class RelayLink {
           // A connection can be gone without a word, after a sleep or another network.
           pings = setInterval(() => { if (!heard) return end("The relay stopped answering."); heard = false; try { socket.send(PING); } catch { end("The relay closed the connection."); } }, this.o.pingMs ?? PING_MS);
           pings.unref?.();
-          this.status_ = { ...this.status_, lastError: null, state: m.state === "joined" && this.me!.user ? "connected" : this.me!.first ? "connecting" : this.me!.user ? "waiting-for-ok" : this.status_.account ? "is-this-you" : "joining" };
+          this.status_ = { ...this.status_, lastError: null, state: m.state === "joined" && this.me!.user && (this.me!.joined || !this.me!.invited) ? "connected" : this.me!.first ? "connecting" : this.me!.user ? "waiting-for-ok" : this.status_.account ? "is-this-you" : "joining" };
           // Said yes, and the relay didn't hear it: the connection closed in between.
           if (this.me!.first) void this.greet().catch(async e => { this.o.log?.(`the owner isn't in yet: ${(e as SlackError).code ?? (e as Error).name}`); if (!(e instanceof SlackError && e.status === 0)) { await this.change({ user: null, first: undefined }); await this.again(); } });
+          else if (this.me!.invited && !this.me!.joined) { if (m.state === "joined" && this.me!.user) this.goIn(); }
           else if (m.state === "joined") { await this.entered(); this.o.onReady?.(); }
           else if (m.state === "waiting" && this.me!.user) void this.claim(this.me!.user).catch(e => { this.o.log?.(`the relay didn't take who this is: ${(e as SlackError).code ?? (e as Error).name}`); });
+          this.o.onOpen?.();
           return;
         }
-        if (m.t === "joined") { if (this.me!.user) { this.status_ = { ...this.status_, state: "connected" }; await this.entered(); } return; }
+        if (m.t === "joined") { if (this.me!.invited) return this.goIn(); if (this.me!.user) { this.status_ = { ...this.status_, state: "connected" }; await this.entered(); } return; }
         if (m.t === "item") { this.taking = this.taking.then(() => this.item(m, () => end("A message couldn't be saved."))); return; }
         if (m.t === "live") { const run = this.question(m).finally(() => this.noting.delete(run)); this.noting.add(run); return; }
+        if (m.t === "told") { if (this.me!.owner && typeof m.device === "string" && this.o.onTold) this.letter(() => this.o.onTold!(m.device, m.box)); return; }
+        if (m.t === "note") { if (this.o.onNote) this.letter(async () => { await this.o.onNote!(m.box); if (this.socket === socket) this.send({ t: "noted", n: m.n }); }); return; }
         if (m.t === "back") { if (typeof m.state === "string") this.o.onBack?.(m.state, backOf(m)); return; }
         if (m.t === "part" || m.t === "answer") this.answer(m);
       };
@@ -266,12 +295,16 @@ export class RelayLink {
     });
   }
 
+  /** Read beside the messages. One that couldn't be read for now is brought again with the next connection. */
+  private letter(read: () => Promise<void>): void { const run = read().catch(e => { this.o.log?.(`a letter wasn't read: ${(e as SlackError).code ?? (e as Error).name}`); }).finally(() => this.noting.delete(run)); this.noting.add(run); }
+  /** The relay lets this computer in: which chat is this person's, and then it is one of the team, if the owner's letter is here. */
+  private goIn(): void { if (this.me?.user && this.me.line.secret) this.letter(async () => { await this.claim(this.me!.user!); if (this.me?.joined) this.o.onReady?.(); }); }
   private threw(why: Why, press: Envelope | null = null): void { if (this.me?.joined) this.o.onThrown?.(why, press); this.status_ = { ...this.status_, thrownAway: this.status_.thrownAway + 1, lastWhy: why }; this.o.log?.(`a message from the relay was thrown away: ${why}`); }
   /** Slack waits for the answer, so it doesn't stand in line behind the messages. */
   private async question(m: Extract<FromRelay, { t: "live" }>): Promise<void> {
     const me = this.me!, socket = this.socket, say = (a: { ack?: Record<string, unknown>; failed?: true }) => { if (this.socket === socket) this.send({ t: "said", id: m.id, ...a }); };
     try {
-      if (!me.user || !me.joined || !this.o.onLive) return say({ failed: true });
+      if (!me.user || !me.joined || !me.line.secret || !this.o.onLive) return say({ failed: true });
       let request: Request;
       try { request = JSON.parse(await unseal(me.keys.box, aboutLive(me.id, m.id), m.sealed)) as Request; } catch { this.threw("damaged"); return say({ failed: true }); }
       const c = await check(request, { secret: me.line.secret, app: me.line.app || null, team: me.line.team, user: me.user, since: me.since }, this.seen, this.now(), true);
@@ -288,6 +321,8 @@ export class RelayLink {
     const me = this.me!, socket = this.socket;
     const have = () => { if (this.socket === socket) this.send({ t: "have", n: m.n }); };
     const thrown = (why: Why, press?: Envelope) => { this.threw(why, press); have(); };
+    // Nothing to check it with yet: not taken, so it comes again once the owner's letter is here.
+    if (!me.line.secret) return;
     try {
       let request: Request;
       try { request = JSON.parse(await unseal(me.keys.box, aboutItem(me.id, m.n), m.sealed)) as Request; } catch { return thrown("damaged"); }
