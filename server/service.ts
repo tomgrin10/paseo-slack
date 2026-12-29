@@ -451,7 +451,7 @@ export class SlackService {
       const said = await Promise.race([this.link.people().catch(() => null), new Promise<null>(r => { timer = setTimeout(() => r(null), LINK_MS); })]);
       clearTimeout(timer);
       const team = relayPeople.safeParse(said), asking = new Map((await this.door.asking()).map(({ device, ...x }) => [device, x])), names = await this.door.names(), page = <T extends { user: string }>(p: T) => ({ ...p, url: accountUrl(t.home, t.team, p.user) });
-      this.asking = { at: Date.now(), team: team.success ? { people: team.data.people.map(p => ({ ...page(p), person: names.get(p.device) ?? null })), asking: team.data.asking.map(p => ({ ...page(p), link: asking.get(p.device) ?? null })) } : null, version: team.success ? team.data.version ?? "" : null };
+      this.asking = { at: Date.now(), team: team.success ? { people: team.data.people.map(p => ({ ...page(p), person: names.get(p.device) ?? null })), asking: team.data.asking.map(p => { const { replaces, ...link } = asking.get(p.device) ?? { replaces: null, none: true as const }, r = replaces ?? p.replaces; return { ...page(p), link: "none" in link ? null : link, ...(r ? { replaces: r } : {}) }; }) } : null, version: team.success ? team.data.version ?? "" : null };
     }
     return { state: s.state, host: new URL(t.url).host, owner: s.owner, invited: this.link.invited(), code: s.code, account: s.account, accountUrl: s.account && accountUrl(t.home, t.team, s.account), thrownAway: s.thrownAway, why: s.lastWhy, lastError: s.lastError, team: this.asking.team };
   }

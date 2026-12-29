@@ -102,7 +102,7 @@ test("neither Slack's signing secret nor the line is in an answer, a post, a log
 const run = async (s: SlackService, input: Record<string, unknown>) => await (slackTools(s)[0]! as any).execute({ do: "look", ...input }, { agent: { id: "agent-two" } }) as { text: string; structuredContent: any };
 test("an agent can join from an attached secret, but never sees the code, says who it is, or lets anybody in", async t => {
   const x = await dana(t), secrets = join(x.home, "secrets"); await mkdir(secrets, { recursive: true }); await writeFile(join(secrets, "LINE"), `${x.line}\n`);
-  assert.match((await run(x.s, { do: "join" })).text, /attach the line/);
+  assert.match((await run(x.s, { do: "join" })).text, /it holds a key: they attach it as a secret/);
   const said = await run(x.s, { do: "join", lineFile: join(secrets, "LINE") }); assert.equal(said.structuredContent.done, true, said.text);
   await until("a code", async () => (await x.s.setup()).relay?.state === "joining");
   const code = (await x.s.setup()).relay!.code!, look = await run(x.s, {});
@@ -141,7 +141,7 @@ test("put out by the owner: it says so, and a new code starts over", async t => 
 });
 test("one app at a time, and a wrong line changes nothing", async t => {
   const x = await dana(t);
-  await assert.rejects(x.s.act({ do: "join", line: "hello" }), /isn't a line for a team/);
+  await assert.rejects(x.s.act({ do: "join", line: "hello" }), /isn't a link or a line for a team/);
   assert.deepEqual(await readdir(x.home), [], "nothing was written");
   await x.join();
   assert.match((await x.s.paste("not a key", "bot"))!.problem!, /team's app/);

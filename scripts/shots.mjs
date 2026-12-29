@@ -5,6 +5,7 @@
 // With --chat it takes pictures of messages in a chat instead (scripts/shots-chat.mjs), with the plugins in --with <folder,folder> beside this one.
 // With --team it takes pictures of one app for a team instead: sharing one and joining one (scripts/shots-team.mjs), with a stand-in for Cloudflare.
 // With --quick, of the same without a token: a press at Cloudflare and one key from Slack (scripts/shots-quick.mjs).
+// With --invite, of joining with a link, on both sides (scripts/shots-invite.mjs).
 // Needs PLAYWRIGHT_CORE (a playwright-core folder), CHROMIUM (a browser binary) and the Paseo CLI (0.21 or newer) on PATH.
 // Its Paseo has a temporary home, a port of its own and one agent provider, which only repeats (tests/support/echo-agent.mjs). Follow-up is a stand-in built here from
 // tests/support/fake-follow-up.ts: the real one has no handover yet. All names, ids and keys are invented.
@@ -19,20 +20,21 @@ import { promisify } from "node:util";
 import { chatShots } from "./shots-chat.mjs";
 import { teamShots } from "./shots-team.mjs";
 import { quickShots } from "./shots-quick.mjs";
+import { inviteShots } from "./shots-invite.mjs";
 import { fakeCloudflare } from "../tests/support/fake-cloudflare.ts";
 import { FAKE_APP, FAKE_DEVELOPER, FAKE_DM, FAKE_TEAM, dmEvent, fakeSlack, pressPayload } from "../tests/support/fake-slack.ts";
 
 const exec = promisify(execFile), sleep = ms => new Promise(r => setTimeout(r, ms));
 const arg = name => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
 const out = resolve(arg("--out") ?? "shots"), secret = process.argv.includes("--password") ? "an-invented-password" : null, only = secret ? [] : arg("--only")?.split(",") ?? null;
-const chat = process.argv.includes("--chat"), guide = process.argv.includes("--guide"), quick = process.argv.includes("--quick"), beside = arg("--with")?.split(",").map(d => resolve(d)) ?? [];
+const chat = process.argv.includes("--chat"), guide = process.argv.includes("--guide"), quick = process.argv.includes("--quick"), invite = process.argv.includes("--invite"), beside = arg("--with")?.split(",").map(d => resolve(d)) ?? [];
 const repo = resolve(import.meta.dirname, "..");
 await fs.mkdir(out, { recursive: true });
 const root = await fs.mkdtemp(join(tmpdir(), "paseo-slack-shots-")), home = join(root, "paseo"), user = join(root, "user");
 await fs.mkdir(home, { recursive: true }); await fs.mkdir(user, { recursive: true });
 const port = await new Promise(done => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => done(p)); }); });
 const paseo = realpathSync(process.env.PATH.split(delimiter).map(d => join(d, "paseo")).find(p => { try { return realpathSync(p); } catch { return false; } }));
-const slack = await fakeSlack(), team = process.argv.includes("--team") || process.argv.includes("--quick"), cf = team ? await fakeCloudflare() : null;
+const slack = await fakeSlack(), team = process.argv.includes("--team") || quick || invite, cf = team ? await fakeCloudflare() : null;
 const hashed = secret && (() => { const load = createRequire(paseo); return createRequire(load.resolve("@getpaseo/server"))("bcryptjs").hashSync(secret, 12); })();
 await fs.writeFile(join(user, ".gitconfig"), "[user]\n\tname = Dana Example\n");
 await fs.writeFile(join(root, "host.cjs"), 'const os = require("node:os"); os.hostname = () => "dev-box"; require("node:module").syncBuiltinESMExports();\n');
@@ -124,7 +126,7 @@ try {
   /** One state in several sizes at once, the setup's own in all six. `marks`: what to look at. `before`: what a person does on the page first. */
   const shot = async (name, wait, marks, before, all = false) => {
     // The short way goes on from the pages of the states before, so with --only they are opened too, in one size.
-    const skip = !!only && !only.includes(name); if (skip && !quick) return;
+    const skip = !!only && !only.includes(name); if (skip && !quick && !invite) return;
     await Promise.all(pages.slice(0, skip ? 1 : all ? 6 : 3).map(async ({ name: size, page, scale }) => {
       const id = i => page.getByTestId(i).filter({ visible: true }).first();
       try {
@@ -151,6 +153,7 @@ try {
   states: {
   if (chat) { await chatShots({ slack, call, act, setup, until, sleep, check, results, pages, client, cli, root, home, port, out, exec }); break states; }
   if (quick) { await quickShots({ out, slack, cf, act, setup, until, check, shot, keys, call, home, pages, cli, root, exec }); break states; }
+  if (invite) { await inviteShots({ slack, cf, act, setup, until, check, shot, keys, call, home, pages, cli, root }); break states; }
   if (team) { await teamShots({ out, slack, cf, act, setup, until, sleep, check, shot, keys, client, cli, root, home, exec, pages, still: freeze }); break states; }
   // A new app.
   { const p = await pages[0].page.context().newPage(); await p.setContent('<body style="margin:0;width:900px;height:640px;background:linear-gradient(120deg,#f4b860,#c83e4d)"><div style="position:absolute;left:290px;top:160px;width:320px;height:320px;border-radius:50%;background:#fff"></div></body>'); await fs.writeFile(join(root, "mine.png"), await p.screenshot({ clip: { x: 0, y: 0, width: 900, height: 640 } })); await p.close(); }

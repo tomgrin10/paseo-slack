@@ -63,3 +63,5 @@ export function Code({ kit, code, chat }: { kit: Kit; code: string; chat: string
 export const codeText = (kit: Kit) => ({ ...mono, fontSize: 12, lineHeight: 17, color: kit.theme.colors.foreground }) as const;
 export const fieldStyle = ({ theme: { colors: c }, compact }: Kit) => ({ flex: 1, minWidth: 0, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, fontSize: compact ? 15 : 13, backgroundColor: c.surface0 }) as const;
 export const row = { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 } as const;
+/** A day as people say it, with the year only when it isn't this one. */
+export const day = (ms: number) => { const d = new Date(ms); return d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }); };

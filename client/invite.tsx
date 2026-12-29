@@ -4,7 +4,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { inviteLinkRpc, sayWhoRpc, type JoinView, type RelayView } from "../shared/setup.ts";
 import { Button, errorText } from "./kit";
-import { Busy, codeText, Link, open, row, Warning, type Kit } from "./parts";
+import { Busy, codeText, day, Link, open, row, Warning, type Kit } from "./parts";
 import { useLong } from "./quick";
 import { Secret, useSend } from "./send";
 import type { Page } from "./settings";
@@ -85,6 +85,7 @@ export function AsksWithLink({ kit, a }: { kit: Kit; a: Asks & { link: NonNullab
     <Text style={t.meta}>From the computer {a.name}. <Link kit={kit} title="See the Slack account" url={a.url} /></Text>
     <Same kit={kit} code={code} testID="slack-asking-code" />
     <Text style={t.meta}>Does {person} see the same code? Ask {WHERE_TO_ASK}.</Text>
+    {a.replaces && <Warning kit={kit} testID="slack-asking-replaces" words={`This replaces their computer ${a.replaces.name}, in since ${day(a.replaces.since)}. If they didn't tell you about it, ask them first.`} />}
     {twin && <Warning kit={kit} testID="slack-asking-twin" words={`Somebody called ${person} is in already, with another Slack account. Look at both accounts first.`} />}
     {times > 1 && <Warning kit={kit} testID="slack-asking-times" words={`This account asked ${times} times today. If ${person} doesn't know about that, say no.`} />}
   </View>;

@@ -7,7 +7,7 @@ import { teamLineRpc, type ActInput, type RelayView, type SetupView } from "../s
 import { appName } from "../shared/slack.ts";
 import { Create } from "./create";
 import { Button, errorText } from "./kit";
-import { Busy, Card, Code, Lines, Link, open, row, Step, Warning, type Kit } from "./parts";
+import { Busy, Card, Code, day, Lines, Link, open, row, Step, Warning, type Kit } from "./parts";
 import { AsksWithLink, InviteLink, TheirOk, TRUST, WhoYouAre } from "./invite";
 import { KeyLeft, Quick } from "./quick";
 import { Back, Secret, useSend } from "./send";
@@ -205,7 +205,6 @@ export function People(p: Page) {
   </View></SettingsSection>;
 }
 
-const day = (ms: number) => { const d = new Date(ms); return d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }); };
 /** Another signing secret, made in Slack: the line from before is worth nothing then, and everybody pastes the new one once. */
 function ChangeKey(p: Page) {
   const { kit, v } = p, { theme, compact, t } = kit, [open_, setOpen] = useState(false), [secret, setSecret] = useState(""), [done, setDone] = useState(false), s = useSend(p);

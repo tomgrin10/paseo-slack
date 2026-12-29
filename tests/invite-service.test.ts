@@ -92,6 +92,13 @@ test("the owner says no; and one who changes their mind before that is nobody", 
   // The account that is asked for has to be the one that Slack signed.
   const again = await x.asks(sam); await assert.rejects(x.owner.s.act({ do: "approve", device: again.a.device, user: OWNER.user }), /another account/); assert.equal(again.a.link?.times, 2);
 });
+test("somebody who is in asks from another computer: the owner hears which one goes, from their own list, and only the new one stays", async t => {
+  const x = await rig(t), sam = await x.paseo("Sam's laptop"), next = await x.paseo("Sam's new laptop"), first = await x.lets(sam); assert.equal(first.replaces, undefined);
+  // The relay leaves it out.
+  const people = x.owner.s.link.people.bind(x.owner.s.link); (x.owner.s.link as any).people = async () => { const p = JSON.parse(JSON.stringify(await people())); for (const a of p.asking) delete a.replaces; return p; };
+  const { a } = await x.asks(next); assert.equal(a.replaces?.name, "Sam's laptop"); assert.match((await x.owner.tool({})).text, /in place of their computer "Sam's laptop"/);
+  await x.owner.s.act({ do: "approve", device: a.device, user: a.user }); await next.see("the new one is in", v => v.connected && v.person); await sam.see("the old one is out", v => v.relay?.state === "removed");
+});
 test("Slack doesn't let them: they say so, try again, or paste the line instead, which works as ever", async t => {
   const x = await rig(t), sam = await x.paseo("Sam's laptop"); await sam.s.act({ do: "join", line: await x.link() }); await sam.s.act({ do: "invite-press" });
   const url = new URL((await sam.see("the way to Slack", v => v.join?.link))!); await fetch(x.cf.here(`https://${x.cf.script}.${x.cf.sub}.workers.dev/back?state=${url.searchParams.get("state")}&error=access_denied`));

@@ -15,7 +15,7 @@ type State = { state: string; until: number };
 type Asks = { id: string; device: string; keys: PublicKeys; name: string; hash: string; r: string; b: string; at: number; a?: string; states: State[]; /** As Slack signed it. */ user?: string; person?: string; /** Slack's answer, until the computer has it. */ token?: string; /** The relay knows it too, and the person was told in Slack. */ told?: true };
 type In = { device: string; keys: PublicKeys; name: string; user: string; person: string; at: number; /** Of the signing secret it was sent, so another one is noticed. */ has: string };
 type File = { version: 1; word: string; /** Of the letters with the secret: a number is never used twice. */ n: number; /** Of the signing secret the links are for. */ key?: string; /** Slack's signed answer about the owner. */ by?: { token: string; name: string }; me?: State; asks: Asks[]; list: In[]; /** Who asked, and when, for the last day. */ lately: { user: string; at: number }[] };
-export type Asking = { device: string; code: string; person: string; /** How often as this account in the last day, with this one. */ times: number; /** Somebody in with the same name and another account. */ twin: boolean };
+export type Asking = { device: string; code: string; person: string; /** How often as this account in the last day, with this one. */ times: number; /** Somebody in with the same name and another account. */ twin: boolean; /** Their computer that goes when this one is let in, from the own list. */ replaces: { name: string; since: number } | null };
 export type DoorOptions = { directory: string; link: RelayLink; client: () => Promise<{ app: string; id: string; secret: string } | null>; /** The computer's name. */ base?: string; now?: () => number; log?: (line: string) => void };
 const GO_MS = 10 * 60_000, KEEP_MS = 24 * 60 * 60_000, MAX_ASKS = 50, FEW_MS = 10 * 60_000, FEW = 100, LETTER = 12_000;
 
@@ -110,7 +110,8 @@ export class Door {
   async asking(): Promise<Asking[]> {
     const f = await this.read(); if (!f || !this.o.link.lineOf()) return [];
     const t = this.team();
-    return Promise.all(f.asks.filter(a => a.user).map(async a => ({ device: a.device, person: a.person!, code: await codeOf(t, a.keys, a.a!, a.b), times: f.lately.filter(x => x.user === a.user && this.now() - x.at < KEEP_MS).length, twin: f.list.some(x => x.user !== a.user && x.person.toLowerCase() === a.person!.toLowerCase()) })));
+    const was = (a: Asks) => f.list.find(x => x.user === a.user && x.device !== a.device);
+    return Promise.all(f.asks.filter(a => a.user).map(async a => ({ replaces: was(a) ? { name: was(a)!.name, since: was(a)!.at } : null, device: a.device, person: a.person!, code: await codeOf(t, a.keys, a.a!, a.b), times: f.lately.filter(x => x.user === a.user && this.now() - x.at < KEEP_MS).length, twin: f.list.some(x => x.user !== a.user && x.person.toLowerCase() === a.person!.toLowerCase()) })));
   }
   /** Whose computers these are, for the ones that came with a link. */
   async names(): Promise<Map<string, string>> { return new Map((await this.read())?.list.map(x => [x.device, x.person])); }
