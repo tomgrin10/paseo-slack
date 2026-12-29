@@ -1,0 +1,110 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Text, View } from "react-native";
+import { useRpc } from "@getpaseo/plugin/client";
+import { SettingsSection } from "@getpaseo/plugin/client/ui";
+import { claimLinkRpc } from "../shared/setup.ts";
+import { Button } from "./kit";
+import { Busy, Card, Lines, Link, open, row, Step, Warning, type Kit } from "./parts";
+import { Secret, useSend } from "./send";
+import type { Page } from "./settings";
+
+/** One app for a team with a press at Cloudflare, one key from Slack and a press there (server/relay/quick.ts). */
+const TERMS = "https://www.cloudflare.com/terms/", PRIVACY = "https://www.cloudflare.com/privacypolicy/", APPS = "https://api.slack.com/apps";
+
+/** Whether this has been on the page for longer than it should take. */
+function useLong(on: boolean, ms: number): boolean {
+  const [long, setLong] = useState(false);
+  useEffect(() => { setLong(false); if (!on) return; const timer = setTimeout(() => setLong(true), ms); return () => clearTimeout(timer); }, [on, ms]);
+  return long;
+}
+function Wait({ kit, words, usual, late }: { kit: Kit; words: string; usual: string; late: string | null }) {
+  return <View style={{ gap: 6 }}><Busy kit={kit} words={words} />{late ? <Warning kit={kit} testID="slack-quick-late" words={`This takes longer than usual. ${late}`} /> : <Text style={kit.t.meta}>{usual}</Text>}</View>;
+}
+
+export function Quick({ hello, onHand, ...p }: Page & { /** The code, when Slack didn't say who they are. */ hello: ReactNode; onHand: () => void }) {
+  const { kit, v } = p, { t, theme, compact } = kit, q = v.share.quick, step = q?.step ?? "none", at = ["none", "making", "claim", "starting"].includes(step) ? 1 : step === "key" ? 2 : step === "allow" ? 3 : 4;
+  const s = (n: number) => n < at ? "done" as const : n === at ? "now" as const : "later" as const;
+  return <>
+    <SettingsSection title="Share one app with your team"><Card kit={kit} testID="slack-quick">
+      {step === "none" && <Text style={t.body}>Your team writes to one Slack app, and each message goes to the Paseo of whoever wrote it. As its owner you can read what your team writes to the app, and the messages they use its menu on.</Text>}
+      <Step kit={kit} n={1} first={step !== "none"} title="Put the relay on Cloudflare" state={s(1)} testID="slack-quick-1">{at === 1 && <Relay {...p} />}</Step>
+      <Step kit={kit} n={2} title="Get a key from Slack" state={s(2)} testID="slack-quick-2">{at === 2 && <Key {...p} />}</Step>
+      <Step kit={kit} n={3} title="Allow the app in Slack" state={s(3)} testID="slack-quick-3">{at === 3 && <Allow {...p} />}</Step>
+      {at === 4 && <Step kit={kit} n={4} title="Say hello" state="now" testID="slack-quick-4">{hello}</Step>}
+    </Card></SettingsSection>
+    {at > 2 && v.share.keyLeft && <View style={{ marginBottom: 20 }}><KeyLeft {...p} /></View>}
+    {(step === "none" || step === "key") && <View style={{ ...row, marginBottom: 20 }}><Button theme={theme} compact={compact} kind="ghost" icon="ChevronRight" title="Do it by hand" onPress={onHand} testID="slack-quick-hand" /></View>}
+  </>;
+}
+
+function Relay({ kit, v, act }: Page) {
+  const { t, theme, compact } = kit, { share } = v, q = share.quick, link = useRpc(claimLinkRpc), [url, setUrl] = useState<string | null>(null), waits = q?.step === "claim" && q.claim, long = useLong(q?.step === "making", 4 * 60_000);
+  // Asked for once and kept only here, so the press opens it at once.
+  useEffect(() => { let on = true; setUrl(null); if (waits) void link({}).then(r => { if (on) setUrl(r.url); }, () => undefined); return () => { on = false; }; }, [waits]);
+  if (q?.step === "making") return <Wait kit={kit} words="Making the relay" usual="That usually takes about a minute: Cloudflare gives this computer something to work out first. You can leave this page." late={long ? "This computer may be busy. After ten minutes it stops by itself, and says so here." : null} />;
+  if (q?.step === "starting") return <Wait kit={kit} words={share.answered || !share.late ? "It is yours. Waiting until Slack can find it too" : "It is yours. Waiting for its address to answer"} usual="That usually takes 1 to 2 minutes, because the address is new. Then the next step opens by itself." late={share.late && `${share.late.problem} ${share.late.fix}`} />;
+  if (q?.step === "claim") {
+    const left = Math.max(1, Math.ceil((q.until! - Date.now()) / 60_000));
+    return <>
+      <Text style={t.body}>{q.claim ? `The relay is there. It passes your team's messages on. Open Cloudflare, sign in or make a free account, and claim it there. Otherwise Cloudflare deletes it in ${left === 1 ? "a minute" : `${left} minutes`}.` : "The hour is over. If you didn't claim the relay, Cloudflare has deleted it."}</Text>
+      {q.claim && <View style={row}><Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title="Keep it at Cloudflare" disabled={!url} onPress={() => { if (url) open(url); }} testID="slack-quick-keep" /></View>}
+      <View style={{ gap: 8 }}>
+        <View style={{ gap: 2 }}><Text style={t.label}>Does Cloudflare show it in your account?</Text><Text style={t.meta}>If it didn't work, or Cloudflare says that somebody has it already, press No. Then this one is thrown away, and you make a new one.</Text></View>
+        <View style={row}>
+          <Button theme={theme} compact={compact} title="Yes, it's there" {...act.on("slack-quick-claimed", { do: "quick-claimed", yes: true })} testID="slack-quick-claimed" />
+          <Button theme={theme} compact={compact} title="No" {...act.on("slack-quick-not-claimed", { do: "quick-claimed", yes: false })} testID="slack-quick-not-claimed" />
+        </View>
+      </View>
+    </>;
+  }
+  return <>
+    <Text style={t.body}>The relay is a small program that passes the messages on. It runs at Cloudflare, for free. You need no token, and nothing to install.</Text>
+    {share.trouble && <Warning kit={kit} tone="danger" testID="slack-quick-trouble" words={`${share.trouble.problem} ${share.trouble.fix}`} />}
+    <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Set it up" {...act.on("slack-quick-start", { do: "quick-start" })} testID="slack-quick-start" /></View>
+    <Text style={t.meta}>By pressing it you accept Cloudflare's <Link kit={kit} title="Terms" url={TERMS} /> and <Link kit={kit} title="Privacy Policy" url={PRIVACY} />.</Text>
+  </>;
+}
+
+function Key(p: Page) {
+  const { kit, v } = p, { t, theme, compact } = kit, [key, setKey] = useState(""), s = useSend(p);
+  // The box is empty as soon as the key is on its way, also when Slack says no.
+  const go = async () => { const x = key.trim(); if (!x || s.busy) return; setKey(""); await s.send({ do: "quick-app", key: x }, "slack-quick-app"); };
+  return <>
+    <View style={row}><Button theme={theme} compact={compact} kind={key.trim() ? "secondary" : "primary"} icon="ExternalLink" title="Open Slack" onPress={() => open(APPS)} testID="slack-quick-key-open" /></View>
+    <Lines kit={kit} lines={["At the bottom of that page, under Your App Configuration Tokens, press Generate Token. Choose your workspace and press Generate.", "Copy the Access Token. It begins with xoxe.xoxp- . You don't need the other one, the Refresh Token."]} />
+    <Warning kit={kit} testID="slack-quick-power" words="This key can change and delete every Slack app you have in that workspace. Paseo makes this one app with it, keeps it only in memory, and forgets it then, after ten minutes at the latest." />
+    <Secret kit={kit} label="Access Token" shape="xoxe.xoxp-…" value={key} onChange={x => { setKey(x); s.clear(); }} onSubmit={() => void go()} busy={s.busy} wrong={!!s.wrong} testID="slack-quick-key" />
+    {s.wrong && <Warning kit={kit} tone="danger" testID="slack-quick-wrong" words={s.wrong} />}
+    <View style={row}>
+      {v.share.quick?.again && !key.trim() ? <Button theme={theme} compact={compact} kind="primary" title="Try again" {...s.on("slack-quick-again")} onPress={() => void s.send({ do: "quick-again" }, "slack-quick-again")} />
+        : <Button theme={theme} compact={compact} kind={key.trim() ? "primary" : "secondary"} title="Make the app" {...s.on("slack-quick-app", !key.trim())} onPress={() => void go()} />}
+    </View>
+    {s.busy && <Text style={t.meta}>Slack makes the app now. That takes a few seconds.</Text>}
+  </>;
+}
+
+function Allow({ kit, v }: Page) {
+  const { t, theme, compact } = kit, q = v.share.quick!, [went, setWent] = useState(false), slow = useLong(!q.allow && !q.busy, 30_000);
+  if (q.busy) return <Wait kit={kit} words="Slack answered. Connecting" usual="That takes a few seconds." late={null} />;
+  return <>
+    <Text style={t.body}>Press Allow there. The app then writes to you in Slack, and you're done.</Text>
+    {q.wrong && <Warning kit={kit} tone="danger" testID="slack-quick-allow-wrong" words={q.wrong} />}
+    <View style={row}><Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title="Open Slack" disabled={!q.allow} onPress={() => { if (q.allow) { open(q.allow); setWent(true); } }} testID="slack-quick-allow" />
+      {!q.allow ? <Busy kit={kit} words="Connecting to the relay" /> : went && <Busy kit={kit} words="Waiting for your Allow" />}</View>
+    {slow && <Warning kit={kit} testID="slack-quick-late" words="This takes longer than usual. This computer can't reach the relay right now. Check its internet connection, and whether your network blocks workers.dev. It is tried again by itself." />}
+    <Text style={t.meta}>Does Slack say Request to Install? Press that. Once an admin of your workspace has said yes, press Open Slack here again.</Text>
+  </>;
+}
+
+/** Slack has no way to throw both of its keys away from here, so the person does it. Stays until they say so. */
+export function KeyLeft({ kit, v, act }: Page) {
+  const { t, theme, compact } = kit, k = v.share.keyLeft;
+  if (!k) return null;
+  return <Card kit={kit} testID="slack-key-left">
+    <View style={{ gap: 2 }}><Text style={t.label}>Delete the key at Slack</Text><Text style={t.meta}>{k.ended ? "Paseo has ended the key you pasted. The Refresh Token beside it may still work, and it can make new keys." : "Paseo has forgotten the key you pasted, but it still works at Slack, and it can change every app you have."} Delete it at the bottom of the page with your Slack apps.</Text></View>
+    <View style={row}>
+      <Button theme={theme} compact={compact} icon="ExternalLink" title="Open Slack" onPress={() => open(APPS)} testID="slack-key-left-open" />
+      <Button theme={theme} compact={compact} title="I deleted it" {...act.on("slack-key-gone", { do: "quick-key-gone" })} testID="slack-key-gone" />
+    </View>
+  </Card>;
+}

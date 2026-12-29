@@ -39,7 +39,7 @@ export async function teamShots({ out, slack, cf, act, setup, until, sleep, chec
   const back = async (page, id) => { await id("slack-team-back").click(); await id("slack-steps").waitFor(); };
   try {
     await shot("ways", "slack-steps", ["slack-join-line", "slack-share-open"], async page => { await box(page, "slack-share-open").scrollIntoViewIfNeeded(); }, true);
-    const joinPage = async (_page, id) => { await id("slack-join-open").click(); await id("slack-line").waitFor(); }, sharePage = async (_page, id) => { await id("slack-share-open").click(); await id("slack-cf-token").waitFor(); };
+    const joinPage = async (_page, id) => { await id("slack-join-open").click(); await id("slack-line").waitFor(); }, sharePage = async (_page, id) => { await id("slack-share-open").click(); await id("slack-quick-hand").click(); await id("slack-cf-token").waitFor(); };
     await shot("join-1", "slack-steps", ["slack-join-1"], async (page, id) => { await joinPage(page, id); await back(page, id); await joinPage(page, id); }, true);
     await shot("join-wrong", "slack-steps", ["slack-join-wrong"], async (page, id) => { await joinPage(page, id); await id("slack-line").fill("https://acme-example.slack.com"); await id("slack-join-go").click(); await id("slack-join-wrong").waitFor(); });
 

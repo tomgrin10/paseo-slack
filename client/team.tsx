@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, SettingsSection, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { actRpc, teamLineRpc, type ActInput, type RelayView, type SetupView } from "../shared/setup.ts";
+import { Icon, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
+import { teamLineRpc, type ActInput, type RelayView, type SetupView } from "../shared/setup.ts";
 import { appName } from "../shared/slack.ts";
 import { Create } from "./create";
 import { Button, errorText } from "./kit";
-import { Busy, Card, Code, fieldStyle, Lines, Link, open, row, Step, Warning, type Kit } from "./parts";
-import { pressed } from "./press";
+import { Busy, Card, Code, Lines, Link, open, row, Step, Warning, type Kit } from "./parts";
+import { KeyLeft, Quick } from "./quick";
+import { Back, Secret, useSend } from "./send";
 import type { Page } from "./settings";
 
 /** One Slack app for a whole team, behind a relay (docs/relay.md): joining somebody's, or sharing one. */
@@ -20,27 +21,6 @@ export function thrownWords(r: RelayView): string {
   if (r.why === "signature" && !r.owner) return `${one ? "A message" : `${r.thrownAway} messages`} came that ${one ? "doesn't" : "don't"} fit your team's line, so ${one ? "it wasn't" : "they weren't"} passed on. The key was probably changed. Ask whoever runs the app for the new line and paste it here.`;
   return `${one ? "1 message was" : `${r.thrownAway} messages were`} thrown away: ${r.why === "signature" || r.why === "damaged" || r.why === "question" ? `${one ? "it" : "the last one"} wasn't from Slack, or was changed on the way. ${r.owner && r.why === "signature" ? "Did you change the signing secret in Slack? Then paste the new one below, under Change the key." : r.owner ? "If this goes on, stop the relay and make a new one." : "Ask whoever runs the app about it."}` : `${one ? "it" : "the last one"} was too old, or not meant for you.`}`;
 }
-
-/**
- * Sends something with a key in it: with a plain call, because React Query would keep it. True: it was taken. What went
- * wrong is said beside the boxes. `id`: the button it came from, which alone turns meanwhile.
- */
-function useSend(p: Page): { busy: boolean; wrong: string | null; send: (a: ActInput, id: string) => Promise<boolean>; clear: () => void; on: (id: string, disabled?: boolean) => { loading: boolean; disabled: boolean; testID: string } } {
-  const act = useRpc(actRpc), [doing, setDoing] = useState<string | null>(null), [wrong, setWrong] = useState<string | null>(null);
-  return { busy: doing !== null, wrong, clear: () => setWrong(null), on: (id, disabled) => ({ ...pressed(doing, id, disabled), testID: id }), send: async (a, id) => {
-    setDoing(id); setWrong(null);
-    try { p.onView(await act(a)); return true; } catch (error) { setWrong(errorText(error)); return false; } finally { setDoing(null); }
-  } };
-}
-/** A masked box for a key. */
-function Secret({ kit, label, shape, value, onChange, onSubmit, busy = false, wrong = false, testID }: { kit: Kit; label: string; shape: string; value: string; onChange: (v: string) => void; onSubmit?: () => void; busy?: boolean; wrong?: boolean; testID: string }) {
-  return <View style={{ gap: 6, maxWidth: kit.compact ? undefined : 520 }}>
-    <Text style={kit.t.body}>{label}</Text>
-    <View style={{ flexDirection: "row" }}><TextInput accessibilityLabel={label} testID={testID} value={value} onChangeText={onChange} onSubmitEditing={onSubmit} placeholder={shape} placeholderTextColor={kit.theme.colors.foregroundMuted} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" spellCheck={false} editable={!busy} maxLength={4000}
-      style={[fieldStyle(kit), wrong ? { borderColor: kit.theme.colors.statusDanger } : null]} /></View>
-  </View>;
-}
-const Back = ({ kit, onBack }: { kit: Kit; onBack: () => void }) => <View style={{ ...row, marginBottom: 20 }}><Button theme={kit.theme} compact={kit.compact} kind="ghost" icon="ChevronLeft" title="Back" onPress={onBack} testID="slack-team-back" /></View>;
 
 /** The owner's, while the code doesn't come: what the relay knows, and the one thing to do. */
 function Missing({ kit, v }: Page) {
@@ -112,9 +92,19 @@ export function NewLine(p: Page) {
 let went = false;
 /** The relay on their own Cloudflare account, the Slack app that posts to it, its two keys, and hello. */
 export function Share({ onBack, ...p }: Page & { onBack: () => void }) {
-  const { kit, v } = p, { theme, compact, t } = kit, { share } = v, r = v.relay, [made, setMade] = useState(went), [keys, setKeys] = useState(false), [stop, setStop] = useState(false);
+  const { kit, v } = p, { theme, compact, t } = kit, { share } = v, r = v.relay, [made, setMade] = useState(went), [keys, setKeys] = useState(false), [stop, setStop] = useState(false), [hand, setHand] = useState(false);
+  // The short way, unless they chose the other one or it was begun with a token. Once Slack made the app there is nothing left to do by hand.
+  const short = share.quick ? !(hand && share.quick.step === "key") : share.state === "none" && !hand;
   const there = share.state === "app" || share.state === "done", at = !there ? 1 : r && !keys ? 4 : !made && !r ? 2 : 3, badSecret = r?.why === "signature" && r.state === "joining";
   const gone = (yes: boolean) => { went = yes; setMade(yes); };
+  const stopping = share.state !== "none" && share.state !== "making" && <View style={{ gap: 12, marginBottom: 20 }}>
+    <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={stop ? "ChevronDown" : "ChevronRight"} title="Stop and delete the relay" onPress={() => setStop(!stop)} testID="slack-share-stop-fold" /></View>
+    {stop && <Card kit={kit} testID="slack-share-stop"><StopSharing {...p} /></Card>}
+  </View>;
+  if (short) return <>
+    <Quick {...p} hello={<SayHello {...p} />} onHand={() => setHand(true)} />
+    {share.state === "none" ? <Back kit={kit} onBack={onBack} /> : share.quick?.step !== "claim" && stopping}
+  </>;
   return <>
     <SettingsSection title="Share one app with your team"><Card kit={kit} testID="slack-share">
       {share.state === "none" && <Text style={t.body}>Your team writes to one Slack app, and each message goes to the Paseo of whoever wrote it. A small program in between, the relay, runs on your own Cloudflare account. As its owner you can read what your team writes to the app, and the messages they use its menu on.</Text>}
@@ -129,10 +119,8 @@ export function Share({ onBack, ...p }: Page & { onBack: () => void }) {
         <SayHello {...p} /></>}</Step>
     </Card></SettingsSection>
     <UpdateRelay {...p} />
-    {share.state === "none" ? <Back kit={kit} onBack={onBack} /> : share.state !== "making" && <View style={{ gap: 12, marginBottom: 20 }}>
-      <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={stop ? "ChevronDown" : "ChevronRight"} title="Stop and delete the relay" onPress={() => setStop(!stop)} testID="slack-share-stop-fold" /></View>
-      {stop && <Card kit={kit} testID="slack-share-stop"><StopSharing {...p} /></Card>}
-    </View>}
+    {hand && (share.state === "none" || share.quick) && <Back kit={kit} onBack={() => setHand(false)} />}
+    {stopping}
   </>;
 }
 
@@ -192,6 +180,7 @@ export function People(p: Page) {
   const line = (key: string, name: string, about: ReactNode, buttons: ReactNode, first: boolean) => <View key={key} testID={`slack-person-${key}`} style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: 10, paddingTop: first ? 0 : 12, borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
     <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 2 }}><Text style={t.body} numberOfLines={1}>{name}</Text>{about}</View>{buttons ? <View style={row}>{buttons}</View> : null}</View>;
   return <SettingsSection title="Your team"><View style={{ gap: 12 }}>
+    <KeyLeft {...p} />
     {!!team?.asking.length && <Card kit={kit} testID="slack-asking">
       {team.asking.map((a, n) => line(a.device, `${a.name} wants to join`, <Text style={t.meta}><Link kit={kit} title="See whose Slack account it is" url={a.url} /> before you let them in.{a.replaces ? ` This replaces their computer ${a.replaces.name}, in since ${day(a.replaces.since)}. If they didn't tell you about it, ask them first.` : ""}</Text>, <>
         <Button theme={theme} compact={compact} kind="primary" title="Let them in" {...on(a.device, { do: "approve", device: a.device, user: a.user })} testID="slack-approve" />
@@ -255,7 +244,7 @@ export function StopSharing(p: Page) {
   const { kit, v } = p, { theme, compact, t } = kit, [token, setToken] = useState(""), [forget, setForget] = useState(false), s = useSend(p);
   const stop = async (x: string | null) => { if (!s.busy && await s.send({ do: "share-stop", token: x }, x === null ? "slack-stop-forget-yes" : "slack-stop-go")) { went = false; setToken(""); } };
   return <View style={{ gap: 12 }}>
-    <View style={{ gap: 2 }}><Text style={t.label}>Stop and delete the relay</Text><Text style={t.meta}>Nobody on your team can use the app after that, and what still waits is dropped. The app itself stays in Slack. Cloudflare needs a token for this again.</Text></View>
+    <View style={{ gap: 2 }}><Text style={t.label}>Stop and delete the relay</Text><Text style={t.meta}>Nobody on your team can use the app after that, and what still waits is dropped. The app itself stays in Slack: <Link kit={kit} title="delete it there" url={v.pages.app} /> too. Cloudflare needs a token for this again.</Text></View>
     <TokenLines kit={kit} v={v} />
     <Secret kit={kit} label="Cloudflare token" shape="Paste it here" value={token} onChange={x => { setToken(x); s.clear(); }} busy={s.busy} wrong={!!s.wrong} testID="slack-stop-token" />
     {s.wrong && <Warning kit={kit} tone="danger" testID="slack-stop-wrong" words={s.wrong} />}

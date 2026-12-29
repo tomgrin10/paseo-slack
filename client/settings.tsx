@@ -31,6 +31,7 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
       if (!v) return 5_000;
       if (v.move.state === "moving" || v.move.state === "returning") return 1_000;
       // A team's app: somebody has to do something in Slack, at Cloudflare or in their own Paseo.
+      if (v.share.quick) return 1_500;
       if (v.relay && v.relay.state !== "connected") return v.relay.state === "removed" || v.relay.state === "refused" ? 20_000 : 1_500;
       if (v.share.state === "making" || v.share.state === "starting") return 1_500;
       if (v.relay?.owner) return v.share.update === "settling" ? 1_500 : 5_000;

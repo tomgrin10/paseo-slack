@@ -19,6 +19,10 @@ Both halves are with everybody who may manage the Slack app, because its page sh
 Cloudflare account who also has the line. So the join page says: "Whoever runs the app can read what you write to it, and can
 write to your agents in your name. Join only if you would let them use your computer."
 
+Set up without a token (below), the owner's Paseo also keeps the app's client secret, in `relay-place.json`. With it, Slack's answer
+to an Allow can be read, and nothing else. So the owner's two files together hold everything about the app but its request address:
+whoever can read them can pose as the owner.
+
 **The line for the team** goes from the owner to the people directly: the relay's address for Paseos, the relay's public
 key, the app's and the workspace's id, the signing secret. It is not Slack's request address.
 
@@ -123,6 +127,39 @@ The owner's computer joins the same way, so Slack's signed message says who the 
 its id from the start: it needs nobody's OK, and it alone brings the key the app posts with. That key comes over this
 connection because the Slack app is made after the relay, whose address it needs.
 
+## Set it up for me
+
+The same relay and the same app without a token to make and without keys to copy, but one (`server/relay/quick.ts`). In this order:
+
+1. **Set it up.** The press accepts Cloudflare's terms, which the page links. Cloudflare makes an account that nobody has to sign in for,
+   after this computer has solved its puzzle (`temporary.ts`; `puzzle.ts` counts in a thread of its own). The relay is put there.
+2. **Keep it at Cloudflare.** Cloudflare deletes the account after an hour unless the person claims it. Whoever opens the claim link
+   gets the relay, so it goes only to this page (`slack.claim-link`), never into a view, a log or an agent's answer, and is
+   deleted here with the claim or the hour. Cloudflare doesn't tell Paseo whether it was claimed, so the page asks. **Before that yes
+   there is no Slack app**, not by hand either: none may point at an address that somebody else could take. After the hour nothing is
+   taken for granted: the page asks the same question, since the person may have claimed it and come back late.
+3. **A key from Slack.** With it Slack makes the app (`apps.manifest.create`) and answers with its secrets. The key can change and
+   delete every app the person has in that workspace. So (`make-app.ts`):
+   - only the one that lasts 12 hours is taken. The refresh key beside it, which makes new ones for ever, is refused
+   - only pasted on the page by the person. No agent tool takes it, and an attached secret would be a file
+   - it is in memory only, until the app is made. If Slack didn't find the relay yet, it stays for another try, ten minutes at most
+   - it goes to Slack only. Of Slack's answers nothing is shown or logged but the name of an error
+   - then it is ended (`auth.revoke`), and said to be only when Slack refuses it afterwards. The page asks the person to delete it
+     at Slack until they say they did, because the refresh key goes on working there
+4. **Allow.** Slack sends the browser back to the relay, `/back`, with a code. The code is worth nothing without the client secret, so
+   the relay hands it to the owner's computer, which trades it with Slack itself.
+   - The address the browser comes back with ends in a random word and an HMAC of it made with the door. Anything else gets the same
+     empty 404 and wakes nothing. Behind it the relay takes only what the owner's computer said it waits for, once, for ten minutes
+   - the page there is the same for everybody, has no script, shows nothing from the address and isn't kept
+   - **Slack's answer counts only if the account that pressed Allow is the one the key belongs to**, in the same workspace, for this
+     app. A relay that was taken over could press Allow with another account and hand that code over
+   - the bot token goes on to the relay and isn't kept here
+
+Then the app writes to that account, which opens the chat, and the relay lets the owner's computer in (`own`): no code to send. When
+Slack doesn't say whose key it is, or the app can't write to them, the code comes as in "Joining".
+
+It goes on after a restart at every step, but for the key, which is pasted again. "Do it by hand" is always there until the app is made.
+
 ## In the plugin
 
 An app is either one's own (two keys, Socket Mode) or a team's (`relay.json`). `RelayLink` then stands in for the socket and,
@@ -143,12 +180,12 @@ same. What differs:
 
 ## On Cloudflare
 
-A Worker at the door and one Durable Object behind it (`relay/cloudflare.ts`). The door answers two addresses,
-`/slack/<address>` and `/paseo/<door>`; everything else is the same empty 404 and wakes nothing. The object sleeps after a few
+A Worker at the door and one Durable Object behind it (`relay/cloudflare.ts`). The door answers three addresses,
+`/slack/<address>`, `/paseo/<door>` and `/back` with a proof (above); everything else is the same empty 404 and wakes nothing. The object sleeps after a few
 quiet seconds while every computer stays connected, and an alarm wakes it when something is due, so an idle relay costs
 nothing. Whose a connection is stays with the connection; everything else is in the object's storage.
 
-**Putting it there** (`server/relay/share.ts`, `cloudflare-api.ts`). The person opens Cloudflare's page for a new token with two
+**Putting it there with a token** (`server/relay/share.ts`, `cloudflare-api.ts`). The person opens Cloudflare's page for a new token with two
 permissions filled in (Workers Scripts, and reading the account's name), and pastes the token once. The plugin uploads the
 relay, switches its address on, and forgets the token. If a step fails, what was made is deleted again. The relay comes first,
 because the Slack app's settings hold its address. Then the person makes the app, and pastes its signing secret, which stays
@@ -204,6 +241,7 @@ script, and a test fails while it is old. `tests/cloudflare.test.ts` runs them i
 - hold messages back or drop them, or bring them up to a day late and in another order. A late one is marked, a late press isn't
   passed on
 - let computers in, put them out, and show the owner any list of who is in
+- show anything on the page after Allow, for example ask for a password
 - use the bot token for everything the app may do in Slack
 - write as anybody, as soon as it also learns the signing secret. Everybody with the line has it, also somebody who was removed,
   until the key is changed
@@ -224,6 +262,8 @@ Slack's "Delayed Events" (every hour, for a day; a switch on the app's page, not
 - **Cloudflare's free plan ends a day at 100,000 requests**, until midnight UTC. Then Slack gets an error instead of the relay,
   and nobody's messages arrive. With "Delayed Events" on, Slack brings them again later. This is from Cloudflare's and Slack's
   pages; nobody has used the plan up to see it.
+- **"Set it up for me" was only tested with stand-ins** for Slack and Cloudflare. Not known yet: whether Slack says whose key it is,
+  and whether `auth.revoke` ends it. Both answers are handled.
 - **Changing the key was only tested with stand-ins** for Slack and Cloudflare, not yet on a real app.
 
 ## Not in this draft
