@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { z } from "zod";
-import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
+import { readJson, writeFileAtomic } from "./files-atomic.ts";
 import { SlackError, worthRetry, type SlackApi, type SlackBlock } from "./slack-api.ts";
 import type { editRpc, Refusal, sendRpc } from "../shared/contract.ts";
 
@@ -77,8 +77,8 @@ export class Out {
   }
   private async load(): Promise<Sent[]> {
     if (this.sent) return this.sent;
-    const text = await readIfThere(this.o.file);
-    return this.sent ??= text === null ? [] : (JSON.parse(text) as { sent: Sent[] }).sent;
+    const kept = await readJson<{ sent: Sent[] }>(this.o.file);
+    return this.sent ??= kept?.sent ?? [];
   }
 }
 export const sentFile = (directory: string) => join(directory, "sent.json");

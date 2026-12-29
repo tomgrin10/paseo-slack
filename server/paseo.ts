@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { CLIENT_SPECIFIER, daemonAccess, describeConnectFailure, findWebSocket, resolveEndpoint } from "./daemon-endpoint/index.mjs";
 import type { DaemonAccess } from "./daemon-endpoint/index.mjs";
 import { pluginCaller, PluginUnreachableError, type CallPlugin } from "./call-plugin/index.ts";
+import { readJson } from "./files-atomic.ts";
 import type { AgentInfo, Agents, Turn } from "./agent-chat.ts";
 import { wholeTurnRows, type TimelineAsk, type TimelinePage } from "./turn-rows.ts";
 import { cleanName } from "../shared/slack-setup/index.mjs";
@@ -99,7 +99,7 @@ export class PaseoLink {
     const internal = ["@getpaseo", "client", "internal", "daemon-client"].join("/");
     const { DaemonClient } = load(internal) as { DaemonClient: new (o: Record<string, unknown>) => Client };
     const ws = findWebSocket([() => createRequire(process.argv[1] ?? join(process.cwd(), "noop.cjs")).resolve(CLIENT_SPECIFIER), () => load.resolve(internal)]);
-    const config = JSON.parse(await readFile(join(this.home, "config.json"), "utf8").catch(() => "{}")) as { daemon?: { listen?: string } };
+    const config = await readJson<{ daemon?: { listen?: string } }>(join(this.home, "config.json")) ?? {};
     const endpoint = resolveEndpoint(config.daemon?.listen, process.env, homedir());
     // Paseo's own socket for this user, or the password or credential it wants (the kit's daemonAccess), asked again for every connect.
     let access: DaemonAccess;

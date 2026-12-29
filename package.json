@@ -1,13 +1,18 @@
 {
   "name": "paseo-slack",
-  "version": "0.1.0-beta.1",
-  "private": true,
-  "description": "One Slack app for Paseo: your messages reach your Assistant or any agent, and answers come back in the thread.",
+  "version": "0.1.0-beta.2",
+  "description": "Write to your Paseo agents from Slack: the agent you choose gets the message, and its answer comes back in the thread.",
   "type": "module",
   "license": "MIT",
   "author": "Tom Gringauz",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tomgrin10/paseo-slack.git"
+  },
+  "homepage": "https://github.com/tomgrin10/paseo-slack#readme",
+  "bugs": "https://github.com/tomgrin10/paseo-slack/issues",
   "keywords": ["paseo", "paseo-plugin", "slack"],
-  "files": ["paseo-plugin.json", "OVERVIEW.md", "assets/", "index.client.tsx", "index.server.ts", "client/", "server/", "shared/", "LICENSE", "README.md"],
+  "files": ["paseo-plugin.json", "OVERVIEW.md", "assets/", "index.client.tsx", "index.server.ts", "client/", "server/", "shared/", "LICENSE", "README.md", "docs/media/"],
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=4 --experimental-strip-types tests/*.test.ts",
@@ -18,6 +23,7 @@
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^24.0.0",
     "@types/react": "~19.2.0",
+    "paseo-plugin-kit": "github:tomgrin10/paseo-plugin-kit#v0.5.0",
     "react": "19.1.0",
     "react-native": "0.81.5",
     "typescript": "^5.9.3",

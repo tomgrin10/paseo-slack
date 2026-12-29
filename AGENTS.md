@@ -18,6 +18,7 @@ Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/desi
 - `slack_send` and `slack_ask` only for the chosen agent, checked at every call. A change of who gets the messages asks an
   agent for `confirm` and is said in the chat.
 - A key never leaves its file: not in an answer, error, log or tool result.
+- A kept file is read with `readJson`: its error never quotes the file, because errors end up in the log (`tests/kept.test.ts`).
 - Every message, file and setting carries its person's id.
 - Everything a person can do in Settings, an agent can do with `slack_setup`; what can't simply be undone asks for `confirm`.
   One thing is only a person's: **who the app answers is set in Settings (person-set-by-a-person).** No answer to an agent
@@ -28,6 +29,12 @@ Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/desi
 
 `npm run verify` checks types and runs all tests. `scripts/shots.mjs` runs everything in a real Paseo of its own and takes
 a picture of every state of the page, or with `--chat` of messages in a chat; with `--password` that Paseo asks for one.
+
+## Releases
+
+`v<version>` on a commit of main publishes to npm (`.github/workflows/publish-npm.yml`, the steps are the kit's): a version
+with `-beta.N` goes to the `beta` tag, a stable one needs `release-notes/<version>.md`. The pictures in `docs/media` ship in
+the package and are the ones of the plugin's page, so take them again when what they show changes (`scripts/shots.mjs`).
 
 ## No real identifiers
 

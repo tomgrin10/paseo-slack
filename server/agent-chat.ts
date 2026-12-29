@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { backoffMs } from "./backoff.ts";
-import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
+import { readJson, writeFileAtomic } from "./files-atomic.ts";
 import { compareTs } from "./ts.ts";
 import type { SlackBlock } from "./slack-api.ts";
 import type { SendInput } from "./out.ts";
@@ -539,8 +539,8 @@ export class AgentChat {
   }
   private async load(): Promise<State> {
     if (this.state) return this.state;
-    const text = await readIfThere(this.o.file);
-    return this.state ??= text === null ? empty() : { ...empty(), ...JSON.parse(text) as State };
+    const kept = await readJson<State>(this.o.file);
+    return this.state ??= { ...empty(), ...kept };
   }
   private async save(): Promise<void> { await writeFileAtomic(this.o.file, JSON.stringify(this.state)); }
 }

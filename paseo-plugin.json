@@ -2,6 +2,13 @@
   "id": "slack",
   "name": "Slack for Paseo",
   "icon": "assets/icon.png",
-  "description": "One Slack app for Paseo: write to it, and the agent or plugin you choose answers in the thread. Other plugins use the same app, so you set it up once.",
-  "requirements": { "paseo": ">=0.21.0" }
+  "description": "Write to your Paseo agents from Slack: the agent you choose gets the message, and its answer comes back in the thread.",
+  "requirements": {
+    "paseo": ">=0.21.0"
+  },
+  "media": [
+    "docs/media/chat.png",
+    "docs/media/messages.png",
+    "docs/media/setup.png"
+  ]
 }
