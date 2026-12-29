@@ -25,7 +25,8 @@ export async function fakeCloudflare() {
     const [path = "", query] = String(r.url).split("?"), body = Buffer.concat(all);
     const say = (status: number, result: unknown, message = "") => { s.writeHead(status, { "content-type": "application/json" }); s.end(JSON.stringify({ success: status < 400, result, errors: message ? [{ code: 1, message }] : [] })); };
     x.calls.push(`${r.method} ${path.replace(/^\/accounts\/[^/]+/, "")}`);
-    if (path.startsWith("/provisioning/previews") && x.fail?.[0] !== r.method) {
+    if (path.startsWith("/provisioning/previews")) {
+      if (x.fail?.[0] === r.method) { const [, status] = x.fail; x.fail = null; return say(status, null, "no"); }
       if (r.headers.authorization) return say(400, null, "nobody is signed in here");
       if (path.endsWith("/challenge")) { x.seed = randomBytes(32).toString("base64url"); return say(200, { challengeToken: "a-challenge", seed: x.seed, ...x.puzzle }); }
       const a = JSON.parse(String(body)), points = [sha(Buffer.from(x.seed, "base64url"))];

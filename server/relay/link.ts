@@ -98,13 +98,13 @@ export class RelayLink {
   /** The owner without a code: Slack itself said who they are, to this computer. The app writes to them, which opens the chat. */
   async ownKnown(user: string, text: string): Promise<void> {
     if (!this.me?.owner || this.me.user) return;
-    await this.change({ user, first: text });
+    await this.change({ user, first: text }); this.code = null;
     try { await this.greet(); } catch (error) {
       // No answer: it is asked again with the next connection. A no is one: then a code says who it is.
       if (error instanceof SlackError && error.status === 0) return;
       await this.change({ user: null, first: undefined }); throw error;
     }
-    this.code = null; this.threwSeen();
+    this.threwSeen();
   }
   private async greet(): Promise<void> {
     const { user, first } = this.me!, r = await this.ask({ do: "own", user: user!, text: first! }) as { dm?: unknown } | null, dm = r?.dm;

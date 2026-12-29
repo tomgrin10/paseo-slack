@@ -101,11 +101,11 @@ export class Quick {
     if (auth.team_id !== team) throw new MakeError("The app was put into another workspace. Press Allow once more.");
     await link.about({ team, name: String(auth.team ?? "").slice(0, 80) || team, home: homeOf(auth.url), bot: auth.user_id });
     await link.bringApp(bot);
+    // The code they send has a new one's whole time, and is the only one the page ever shows.
+    if (!app.user) await link.again();
     await share.setApp({ ...left, states: [], allowed: true });
     // Who they are, Slack said to this computer itself: the key was theirs, and so was the Allow. Else, a code as ever.
-    let known = false;
-    if (app.user) try { await link.ownKnown(app.user, await this.o.hello()); known = true; } catch (error) { this.o.log?.(`the owner sends a code instead: ${error instanceof SlackError ? error.code : (error as Error)?.name}`); }
-    if (!known) await link.again();
+    if (app.user) try { await link.ownKnown(app.user, await this.o.hello()); } catch (error) { this.o.log?.(`the owner sends a code instead: ${error instanceof SlackError ? error.code : (error as Error)?.name}`); await link.again(); }
     await this.o.sync();
   }
 }
