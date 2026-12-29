@@ -66,7 +66,7 @@ export const addressOf = (home: string | null, dm: string, ts: string, thread: s
   home && /^[A-Z0-9]+$/.test(dm) && /^\d+\.\d+$/.test(ts) ? `${home}archives/${dm}/p${ts.replace(".", "")}${thread && thread !== ts && /^\d+\.\d+$/.test(thread) ? `?thread_ts=${thread}&cid=${dm}` : ""}` : null;
 
 /** `scopes`: what the token may do, from the answer's x-oauth-scopes header (null when Slack didn't say). */
-export type SlackAuth = { team: string; team_id: string; user_id: string; bot_id?: string; scopes?: string[] | null };
+export type SlackAuth = { /** The workspace's address. */ url?: string; team: string; team_id: string; user_id: string; bot_id?: string; scopes?: string[] | null };
 export type SlackPosted = { channel: string; ts: string };
 export type SlackBlock = Record<string, unknown>;
 export type PostArgs = { /** The same key is posted once. For a relay: Slack knows no such thing and never gets it. */ key?: string; channel: string; text: string; /** False: `text` (the notification) is read as it is, without markup. */ mrkdwn?: false; thread_ts?: string; blocks?: SlackBlock[]; unfurl_links?: boolean; unfurl_media?: boolean };

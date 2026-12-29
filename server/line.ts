@@ -98,10 +98,10 @@ export class Line {
    */
   async useTeam(t: { app: string; team: string; name: string; home: string | null; user: string | null }, chat: Target | null): Promise<string[]> {
     return this.locked(async l => {
-      const known = l.relay && l.app === t.app && l.team?.id === t.team, before = known ? l.people : {}, id = t.user && personId(t.team, t.user);
+      const known = l.relay && l.app === (t.app || null) && l.team?.id === t.team, before = known ? l.people : {}, id = t.user && personId(t.team, t.user);
       if (known && (!id || Object.hasOwn(before, id))) return [];
       const people: Record<string, Person> = id ? { [id]: { id, user: t.user!, team: t.team, name: null, owner: false, pairedAt: this.now(), chat, menu: null } } : {};
-      await this.save({ ...EMPTY, name: l.name, app: t.app, team: { id: t.team, name: t.name }, home: t.home, relay: true, people });
+      await this.save({ ...EMPTY, name: l.name, app: t.app || null, team: { id: t.team, name: t.name }, home: t.home, relay: true, people });
       return Object.keys(before);
     });
   }
@@ -143,7 +143,7 @@ export class Line {
   }
   async unpaste(box: "app" | "bot"): Promise<void> { await this.locked(async () => { delete this.pasted[box]; }); }
 
-  private async checkBot(token: string): Promise<SlackAuth> {
+  async checkBot(token: string): Promise<SlackAuth> {
     const auth = await this.api(token).authTest();
     if (!TEAM_ID.test(auth.team_id) || !auth.bot_id) throw new SlackError(200, "not_allowed_token_type");
     if (auth.scopes && BOT_SCOPES.some(s => !auth.scopes!.includes(s))) throw new SlackError(200, "missing_scope");
@@ -247,7 +247,7 @@ export class Line {
     const root = await realpath(this.o.secrets).catch(() => resolve(this.o.secrets)), full = await realpath(resolve(path)).catch(() => null);
     if (!full || !full.startsWith(root + sep)) throw new Error(`${name} has to be a file in Paseo's secrets folder. Ask the user to attach it as a secret.`);
     const info = await lstat(full), token = info.isFile() && info.size <= 4096 ? (await readFile(full, "utf8")).trim() : "";
-    if (!shape.test(token)) throw new Error(name !== SLACK_APP_TOKEN && name !== SLACK_BOT_TOKEN ? "That file isn't a line for a team (paseo-slack-team:...)." : name === SLACK_APP_TOKEN ? "That file isn't an app-level token (xapp-...)." : "That file isn't a bot token (xoxb-...).");
+    if (!shape.test(token)) throw new Error(name !== SLACK_APP_TOKEN && name !== SLACK_BOT_TOKEN ? `That file doesn't hold what it should: ${name.charAt(0).toLowerCase()}${name.slice(1)}.` : name === SLACK_APP_TOKEN ? "That file isn't an app-level token (xapp-...)." : "That file isn't a bot token (xoxb-...).");
     return token;
   }
   private locked<T>(fn: (l: LineFile) => Promise<T>): Promise<T> {

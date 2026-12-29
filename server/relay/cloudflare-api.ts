@@ -1,0 +1,84 @@
+import { random } from "../../shared/relay/protocol.ts";
+import { redactAll } from "../slack-api.ts";
+import { RELAY_MAIN, RELAY_MODULES, RELAY_VERSION } from "./code.ts";
+
+/**
+ * Putting the relay on Cloudflare and taking it down (docs/relay.md, "On Cloudflare"). The token is used for these calls and
+ * kept nowhere: not in a file, an error or the log.
+ */
+export const CLOUDFLARE_API = "https://api.cloudflare.com/client/v4";
+/** Newer engines keep to how things were on this day. */
+const COMPATIBLE = "2026-12-01", TIMEOUT_MS = 30_000;
+/** Cloudflare's page for a new token with the right permissions filled in: put a Worker there, and read which accounts there are. */
+export const TOKEN_LINK = `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(JSON.stringify([{ key: "workers_scripts", type: "edit" }, { key: "account_settings", type: "read" }]))}&accountId=*&zoneId=all&name=${encodeURIComponent("Slack relay for Paseo")}`;
+export const CLOUDFLARE_TOKEN = /^[\w-]{20,300}$/;
+
+export type Account = { id: string; name: string };
+/** In plain words, for the page. */
+export class CloudflareError extends Error {
+  readonly fix: string; readonly accounts: Account[];
+  constructor(problem: string, fix: string, accounts: Account[] = []) { super(problem); this.fix = fix; this.accounts = accounts; }
+}
+/** Only a test's own machine can stand in for Cloudflare. */
+export function cloudflareBase(env = process.env.PASEO_SLACK_CLOUDFLARE): string {
+  try { return env && ["127.0.0.1", "localhost"].includes(new URL(env).hostname) ? env.replace(/\/$/, "") : CLOUDFLARE_API; } catch { return CLOUDFLARE_API; }
+}
+
+/** As Node has them: the types here are React Native's. */
+type Form = { set(name: string, value: unknown, file?: string): void };
+const { FormData: NewForm, Blob: NewBlob, AbortSignal: Signal } = globalThis as unknown as { FormData: new () => Form; Blob: new (parts: string[], o: { type: string }) => unknown; AbortSignal: { timeout(ms: number): AbortSignal } };
+type Said = { status: number; ok: boolean; result: any; words: string };
+function api(token: string, base: string) {
+  if (!CLOUDFLARE_TOKEN.test(token)) throw new CloudflareError("That isn't a Cloudflare token.", "Copy the token Cloudflare shows after Create Token. It is shown only once.");
+  return async (method: string, path: string, body?: unknown): Promise<Said> => {
+    const form = body instanceof NewForm;
+    let r: Response;
+    try { r = await fetch(`${base}${path}`, { method, headers: { authorization: `Bearer ${token}`, "user-agent": "paseo-slack", ...(body && !form ? { "content-type": "application/json" } : {}) }, body: body === undefined ? undefined : form ? body as never : JSON.stringify(body), signal: Signal.timeout(TIMEOUT_MS) }); } catch { throw new CloudflareError("Cloudflare can't be reached.", "Try again in a moment."); }
+    const said = await r.json().catch(() => null) as { success?: boolean; result?: unknown; errors?: { message?: unknown }[] } | null;
+    const words = redactAll(String(said?.errors?.[0]?.message ?? `HTTP ${r.status}`), [token]).replace(/\p{C}/gu, "").slice(0, 200);
+    if (r.status === 401) throw new CloudflareError("Cloudflare doesn't accept this token.", "Create a new one with the link above and paste it.");
+    if (r.status === 403) throw new CloudflareError("This token may not do that.", "Create it with the link above, which has the right permissions filled in.");
+    if (r.status === 429 || r.status >= 500) throw new CloudflareError("Cloudflare is busy or has a problem.", "Try again in a moment.");
+    return { status: r.status, ok: r.ok && said?.success !== false, result: said?.result ?? null, words };
+  };
+}
+const must = (s: Said): any => { if (!s.ok) throw new CloudflareError(`Cloudflare refused it: ${s.words}`, "Try again. If it stays, check the account on Cloudflare's page."); return s.result; };
+const ID = /^[0-9a-f]{32}$/, LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** What the relay is given. None of it is Slack's signing secret. */
+export type RelayEnv = { ADDRESS: string; DOOR: string; KEY: string; OWNER: string };
+export type Placed = { account: string; script: string; host: string };
+
+export async function place(o: { token: string; account: string | null; env: RelayEnv; base?: string }): Promise<Placed> {
+  const call = api(o.token, o.base ?? cloudflareBase());
+  const accounts = (must(await call("GET", "/accounts?per_page=50")) as unknown[] ?? []).flatMap(a => { const { id, name } = (a ?? {}) as Partial<Account>; return typeof id === "string" && ID.test(id) ? [{ id, name: String(name ?? id).slice(0, 100) }] : []; });
+  const mine = o.account ? accounts.filter(a => a.id === o.account) : accounts;
+  if (!accounts.length) throw new CloudflareError("This token sees no Cloudflare account.", "Create it with the link above, and leave all accounts selected.");
+  if (mine.length !== 1) throw new CloudflareError("This token is for several accounts.", "Choose the one the relay goes to.", accounts);
+  const at = `/accounts/${mine[0]!.id}/workers`;
+  // The account's own part of every address there. A new account has none yet.
+  let sub = (await call("GET", `${at}/subdomain`)).result?.subdomain as unknown;
+  if (!sub) sub = must(await call("PUT", `${at}/subdomain`, { subdomain: `paseo-${random(4)}` }))?.subdomain;
+  if (typeof sub !== "string" || !LABEL.test(sub)) throw new CloudflareError("Cloudflare gave no address for the relay.", "Open Workers & Pages on Cloudflare's page once, then try again.");
+  const script = `slack-relay-${random(4)}`, body = new NewForm();
+  body.set("metadata", new NewBlob([JSON.stringify({
+    main_module: RELAY_MAIN, compatibility_date: COMPATIBLE, migrations: { new_tag: "v1", new_sqlite_classes: ["RelayObject"] }, annotations: { "workers/message": `Slack relay for Paseo ${RELAY_VERSION}` },
+    bindings: [{ type: "durable_object_namespace", name: "RELAY", class_name: "RelayObject" }, ...Object.entries(o.env).map(([name, text]) => ({ type: "secret_text", name, text }))],
+  })], { type: "application/json" }));
+  for (const m of RELAY_MODULES) body.set(m.name, new NewBlob([m.text], { type: "application/javascript+module" }), m.name);
+  try {
+    must(await call("PUT", `${at}/scripts/${script}`, body));
+    // No preview addresses: each would be one more door.
+    must(await call("POST", `${at}/scripts/${script}/subdomain`, { enabled: true, previews_enabled: false }));
+  } catch (error) {
+    // It may be there all the same. Half a relay helps nobody.
+    await call("DELETE", `${at}/scripts/${script}?force=true`).catch(() => undefined);
+    throw error;
+  }
+  return { account: mine[0]!.id, script, host: `${script}.${sub}.workers.dev` };
+}
+/** Gone with everything it kept. One that isn't there any more is fine. */
+export async function takeDown(o: { token: string; account: string; script: string; base?: string }): Promise<void> {
+  const r = await api(o.token, o.base ?? cloudflareBase())("DELETE", `/accounts/${o.account}/workers/scripts/${o.script}?force=true`);
+  if (r.status !== 404) must(r);
+}

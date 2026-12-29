@@ -23,6 +23,17 @@ export const relayView = z.object({
   }).nullable(),
 });
 export type RelayView = z.infer<typeof relayView>;
+/**
+ * One's own relay for a team (server/relay/share.ts). none: not made. making: Cloudflare is asked. starting: it is there, and its
+ * address doesn't answer yet. app: the Slack app can be made. done: the owner has joined.
+ */
+export const shareView = z.object({
+  state: z.enum(["none", "making", "starting", "app", "done"]), tokenLink: z.string(), host: z.string().nullable(), trouble: words.nullable(),
+  /** To choose from, when the token is for several. */ accounts: z.array(z.object({ id: z.string(), name: z.string() })),
+  /** The app's link and settings, with the address Slack posts to in it: whoever has that and the signing secret can write as anybody. */
+  createLink: z.string().nullable(), manifest: z.string().nullable(),
+});
+export type ShareView = z.infer<typeof shareView>;
 export const setupView = z.object({
   connected: z.boolean(), state: z.enum(["off", "held", "connected", "backoff", "unauthorized"]), reason: z.string().nullable(), lastError: z.string().nullable(), others: z.boolean(),
   team: z.string().nullable(), app: z.string().nullable(), dmUrl: z.string().nullable(), pages: z.object({ app: z.string(), appLevelTokens: z.string(), oauth: z.string(), install: z.string() }),
@@ -40,7 +51,7 @@ export const setupView = z.object({
     /** Who the oldest waits for, and who refused the first, when that is whoever is in its thread and not the chosen one. */ who: z.string().nullable(), refuser: z.string().nullable() }),
   move: moveView,
   /** Null: the app is one's own. */
-  relay: relayView.nullable(),
+  relay: relayView.nullable(), share: shareView,
 });
 export type SetupView = z.infer<typeof setupView>;
 export const setupRpc = defineRpc({ name: "slack.setup", input: z.object({ fresh: z.boolean().optional() }), output: setupView });
@@ -62,7 +73,13 @@ export const actInput = z.discriminatedUnion("do", [
   z.object({ do: z.literal("join"), line: z.string().max(4000) }),
   z.object({ do: z.literal("that-is-me"), yes: z.boolean() }),
   z.object({ do: z.literal("approve"), device: z.string().max(100), user: z.string().max(40) }),
+  // One's own relay. Tokens and keys go where they are needed and are kept nowhere here, but for the signing secret.
+  z.object({ do: z.literal("share"), token: z.string().max(400), account: z.string().max(40).optional() }),
+  z.object({ do: z.literal("share-app"), secret: z.string().max(200), bot: z.string().max(400) }),
+  z.object({ do: z.literal("share-stop"), /** Null: only forget it here. */ token: z.string().max(400).nullable() }),
   z.object({ do: z.literal("remove"), device: z.string().max(100) }),
 ]);
 export type ActInput = z.infer<typeof actInput>;
+/** The line for the team, when a person presses Copy. No view and no agent tool has it. */
+export const teamLineRpc = defineRpc({ name: "slack.team-line", input: z.object({}), output: z.object({ line: z.string().nullable() }) });
 export const actRpc = defineRpc({ name: "slack.act", input: actInput, output: setupView });

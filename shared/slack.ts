@@ -20,7 +20,9 @@ export const PRODUCT = "Paseo";
 /** What the app is called in Slack. */
 export const appName = (name: string | null): string => ownedName(PRODUCT, name, SLACK_LIMITS.appName);
 /** The manifest Slack makes the app from, or changes it to. It names nobody but the name the person gave. */
-export function slackManifest(name: string | null, menu: boolean) {
+/** `address`: where Slack posts to, for an app behind a relay. Without it the app is connected from here. */
+export function slackManifest(name: string | null, menu: boolean, address: string | null = null) {
+  const to = address ? { request_url: address } : {};
   return {
     display_information: { name: appName(name), description: "Write to Paseo from Slack." },
     features: {
@@ -29,11 +31,11 @@ export function slackManifest(name: string | null, menu: boolean) {
       ...(menu ? { shortcuts: [{ name: "Send to Paseo", type: "message", callback_id: MENU_CALLBACK, description: "Send this message to a Paseo agent" }] } : {}),
     },
     oauth_config: { scopes: { bot: [...BOT_SCOPES, ...(menu ? [MENU_SCOPE] : [])] } },
-    settings: { event_subscriptions: { bot_events: ["message.im"] }, interactivity: { is_enabled: true }, org_deploy_enabled: false, socket_mode_enabled: true, token_rotation_enabled: false },
+    settings: { event_subscriptions: { ...to, bot_events: ["message.im"] }, interactivity: { is_enabled: true, ...to }, org_deploy_enabled: false, socket_mode_enabled: !address, token_rotation_enabled: false },
   };
 }
-export const manifestText = (name: string | null, menu: boolean): string => JSON.stringify(slackManifest(name, menu), null, 2);
-export const createLink = (name: string | null, menu: boolean): string => createAppUrl(slackManifest(name, menu));
+export const manifestText = (name: string | null, menu: boolean, address: string | null = null): string => JSON.stringify(slackManifest(name, menu, address), null, 2);
+export const createLink = (name: string | null, menu: boolean, address: string | null = null): string => createAppUrl(slackManifest(name, menu, address));
 
 /** The DM with the app, as a link that works in the browser and in Slack. */
 export const dmUrl = (team: string | null | undefined, app: string | null | undefined): string | null =>

@@ -12,7 +12,7 @@ export const SIGNED_MS = 24 * 60 * 60_000, AHEAD_MS = 5 * 60_000, HAPPENED_MS = 
 /** Why it was thrown away. Never with a word of it. */
 export type Why = "damaged" | "signature" | "time" | "kind" | "app" | "person" | "old" | "question";
 export type Checked = { ok: true; envelope: Envelope; number: string; happened: number } | { ok: false; why: Why } | { ok: "again" };
-export type Whose = { secret: string; app: string; team: string; /** Null while joining: anybody's message passes, only to compare its code. */ user: string | null };
+export type Whose = { secret: string; /** Null: the owner's, before the first signed message said which app it is. */ app: string | null; team: string; /** Null while joining: anybody's message passes, only to compare its code. */ user: string | null };
 type Raw = Record<string, any>;
 
 const object = (v: unknown): v is Raw => !!v && typeof v === "object" && !Array.isArray(v);
@@ -86,7 +86,7 @@ export async function check(r: Request, who: Whose, seen: Seen, now: number): Pr
   try { envelope = kindOf(text(body)); } catch { envelope = null; }
   if (!envelope) return no("kind");
   const p = envelope.payload!, e: Raw = p.event ?? {}, press = envelope.type === "interactive";
-  if (p.api_app_id !== who.app || (press ? p.user.team_id ?? p.team?.id : p.team_id) !== who.team) return no("app");
+  if (typeof p.api_app_id !== "string" || who.app !== null && p.api_app_id !== who.app || (press ? p.user.team_id ?? p.team?.id : p.team_id) !== who.team) return no("app");
   if (typeof (press ? p.user.id : e.user) !== "string" || who.user !== null && (press ? p.user.id : e.user) !== who.user) return no("person");
   const happened = press ? tsMs(String(p.actions?.[0]?.action_ts ?? "0")) : tsMs(String(e.ts ?? "0"));
   if (!(now - happened <= HAPPENED_MS)) return no("old");

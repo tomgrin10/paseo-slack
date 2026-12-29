@@ -1,0 +1,40 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { slackHost, workerd } from "./workerd.ts";
+
+/** Cloudflare's API as far as the plugin uses it. What is uploaded really runs, in Cloudflare's own engine on this computer. */
+export const ACCOUNT = "0123456789abcdef0123456789abcdef", OTHER = "fedcba9876543210fedcba9876543210", TOKEN = `cf_${"t".repeat(37)}`;
+export async function fakeCloudflare() {
+  const slack = await slackHost(), x = {
+    slack, calls: [] as string[], accounts: [{ id: ACCOUNT, name: "Acme Example" }], sub: null as string | null, on: false, /** The next call with this method is refused. */ fail: null as [string, number] | null,
+    script: null as string | null, metadata: null as any, relay: null as Awaited<ReturnType<typeof workerd>> | null,
+    base: "",
+    /** The relay's public address, on this computer. */
+    here(url: string): string { const u = new URL(url); if (!x.relay || !x.on || u.host !== `${x.script}.${x.sub}.workers.dev`) return "http://127.0.0.1:9/"; return `${u.protocol === "wss:" ? "ws" : "http"}://127.0.0.1:${x.relay.port}${u.pathname}`; },
+    async close() { await x.relay?.end(); await slack.close(); server.closeAllConnections(); await new Promise(r => server.close(r)); },
+  };
+  const server = createServer(async (r, s) => {
+    const all: Buffer[] = []; for await (const b of r) all.push(b as Buffer);
+    const path = String(r.url).split("?")[0]!, body = Buffer.concat(all);
+    const say = (status: number, result: unknown, message = "") => { s.writeHead(status, { "content-type": "application/json" }); s.end(JSON.stringify({ success: status < 400, result, errors: message ? [{ code: 1, message }] : [] })); };
+    x.calls.push(`${r.method} ${path.replace(/^\/accounts\/[^/]+/, "")}`);
+    if (r.headers.authorization !== `Bearer ${TOKEN}`) return say(401, null, `Invalid token ${r.headers.authorization}`);
+    if (x.fail?.[0] === r.method) { const [, status] = x.fail; x.fail = null; return say(status, null, `no ${TOKEN}`); }
+    if (path === "/accounts") return say(200, x.accounts);
+    if (path === `/accounts/${ACCOUNT}/workers/subdomain`) { if (r.method === "PUT") x.sub = JSON.parse(String(body)).subdomain; return x.sub ? say(200, { subdomain: x.sub }) : say(404, null, "none yet"); }
+    const m = /^\/accounts\/([^/]+)\/workers\/scripts\/([^/]+)(\/subdomain)?$/.exec(path);
+    if (!m || m[1] !== ACCOUNT) return say(404, null, "not found");
+    if (m[3]) { if (JSON.parse(String(body)).previews_enabled !== false) return say(400, null, "previews are one more door"); x.on = JSON.parse(String(body)).enabled; return say(200, { enabled: x.on }); }
+    if (r.method === "DELETE") { if (m[2] !== x.script) return say(404, null, "not found"); await x.relay?.end(); x.relay = null; x.script = null; return say(200, null); }
+    const form = await new Response(body, { headers: { "content-type": r.headers["content-type"]! } }).formData(), modules: { name: string; text: string }[] = [];
+    x.metadata = JSON.parse(await (form.get("metadata") as Blob).text());
+    for (const [name, f] of form) if (name !== "metadata") modules.push({ name, text: await (f as Blob).text() });
+    modules.sort(a => a.name === x.metadata.main_module ? -1 : 1);
+    x.script = m[2]!;
+    x.relay = await workerd({ modules, internet: slack.port, env: Object.fromEntries(x.metadata.bindings.filter((b: any) => b.type === "secret_text").map((b: any) => [b.name, b.text])) });
+    say(200, { id: x.script });
+  });
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  x.base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return x;
+}

@@ -93,13 +93,21 @@ A Worker at the door and one Durable Object behind it (`relay/cloudflare.ts`). T
 quiet seconds while every computer stays connected, and an alarm wakes it when something is due, so an idle relay costs
 nothing. Whose a connection is stays with the connection; everything else is in the object's storage.
 
+**Putting it there** (`server/relay/share.ts`, `cloudflare-api.ts`). The person opens Cloudflare's page for a new token with two
+permissions filled in (Workers Scripts, and reading the account's name), and pastes the token once. The plugin uploads the
+relay, switches its address on, and forgets the token. If a step fails, what was made is deleted again. The relay comes first,
+because the Slack app's settings hold its address. Then the person makes the app, and pastes its signing secret, which stays
+here, and its bot token, which goes to the relay. The app's id isn't asked: the first message with the right signature says
+it. Once the owner has joined, the request address is deleted here. Taking it down needs a token again.
+
 What it is given when it is put there: the address, the door, its own private key and the id of the owner's computer.
 
 It has 128 MB of memory. So for one computer at most 500 messages or 16 MB wait, sealed bytes lie apart from the list of what
 waits, and nothing large is read before its turn.
 
 `scripts/relay-modules.mjs` makes the files that go there: the ones in this repository with only the types blanked out, no
-bundle. `tests/cloudflare.test.ts` runs them in Cloudflare's own engine (`workerd`) on this computer, without an account.
+bundle. Paseo bundles a plugin, so it can't read its own files later: `server/relay/code.ts` holds them, written by the same
+script, and a test fails while it is old. `tests/cloudflare.test.ts` runs them in Cloudflare's own engine (`workerd`) on this computer, without an account. `tests/share.test.ts` goes the whole way, from the token to a teammate's first message.
 
 ## What a relay that was taken over can still do
 
@@ -112,9 +120,9 @@ bundle. `tests/cloudflare.test.ts` runs them in Cloudflare's own engine (`worker
 
 ## Missed messages
 
-Slack's "Delayed Events" (every hour, for a day) brings what the relay missed, signed. The history is not read back.
+Slack's "Delayed Events" (every hour, for a day; a switch on the app's page, not in its manifest) brings what the relay missed, signed. The history is not read back.
 
 ## Not in this draft
 
-The message menu and its pop-ups, putting it on Cloudflare from the settings, moving to another address, two computers for
+The message menu and its pop-ups, bringing a newer version of the relay there, moving to another address, two computers for
 one person, the settings pages, and a warning when the chosen agent runs commands without asking. Not tried yet: a real Cloudflare account, and Slack's real servers reaching it.

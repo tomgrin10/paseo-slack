@@ -32,8 +32,8 @@ export async function slackHost() {
 }
 async function freePort() { const s = createServer(); await new Promise<void>(r => s.listen(0, "127.0.0.1", r)); const { port } = s.address() as AddressInfo; await new Promise(r => s.close(r)); return port; }
 
-export async function workerd(o: { env: Record<string, string>; internet: number; /** Around the relay's object: a clock that runs ahead. */ entry?: string }) {
-  const folder = await mkdtemp(join(tmpdir(), "slack-workerd-")), port = await freePort(), modules = [...await relayModules()] as { name: string; text: string }[], output: string[] = [];
+export async function workerd(o: { env: Record<string, string>; internet: number; /** The files as they were uploaded. */ modules?: { name: string; text: string }[]; /** Around the relay's object: a clock that runs ahead. */ entry?: string }) {
+  const folder = await mkdtemp(join(tmpdir(), "slack-workerd-")), port = await freePort(), modules = [...o.modules ?? await relayModules()] as { name: string; text: string }[], output: string[] = [];
   const entry = o.entry ? [{ name: "test-entry.js", text: o.entry }] : [];
   for (const m of [...entry, ...modules]) { await mkdir(dirname(join(folder, m.name)), { recursive: true }); await writeFile(join(folder, m.name), m.text); }
   await mkdir(join(folder, "data"));

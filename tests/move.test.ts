@@ -63,7 +63,7 @@ class Computer {
   async endsWith(owner: Side): Promise<void> {
     await until(`${owner} has it`, async () => await this.owner() === owner && this.slack.open() === 1).catch(async e => { throw new Error(`${e.message}: owner ${await this.owner()}, ${this.slack.open()} open\n${this.logs.slice(-15).join("\n")}`); });
     this.say("after");
-    await until("everything arrived", async () => (await this.gotten()).length >= this.said.length).catch(async e => { throw new Error(`${e.message}: ${await this.gotten()} of ${this.said}\n${this.logs.slice(-15).join("\n")}`); });
+    await this.arriving().catch(async e => { throw new Error(`${e.message}: ${await this.gotten()} of ${this.said}\n${this.logs.slice(-15).join("\n")}`); });
     // Another round of reading back finds nothing new.
     const before = this.slack.sockets.length;
     this.slack.disconnect();
@@ -73,6 +73,16 @@ class Computer {
     assert.deepEqual([...await this.gotten()].sort(), [...this.said].sort());
     assert.equal(await this.owner(), owner);
     assert.equal(this.slack.open(), 1);
+  }
+  /** How many wait depends on how slow the computer is, so the time counts from the last one that came. */
+  async arriving(): Promise<void> {
+    let had = -1, since = Date.now();
+    await until("everything arrived", async () => {
+      const n = (await this.gotten()).length;
+      if (n !== had) { had = n; since = Date.now(); }
+      if (Date.now() - since > 15_000) throw new Error("Never so: everything arrived");
+      return n >= this.said.length;
+    }, 55_000);
   }
   async close(): Promise<void> { for (const s of ["slack", "follow-up"] as const) { this.procs[s]?.kill("SIGCONT"); await this.kill(s); } await this.slack.close(); await rm(this.home, { recursive: true, force: true }); }
 }

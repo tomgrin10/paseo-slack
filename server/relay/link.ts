@@ -6,7 +6,7 @@ import { CODE_ALPHABET } from "../events.ts";
 import { readJson, writeFileAtomic } from "../files-atomic.ts";
 import { redactAll, SlackError } from "../slack-api.ts";
 import type { Envelope, SocketLike } from "../slack-socket.ts";
-import { aboutItem, CODE_HALF, deviceId, fromBase64, makeKeys, PARTS_MORE, PING, PONG, proof, PROTOCOL, publicKeys, random, readLine, sameText, sign, unseal, verify, type Ask, type FromPaseo, type FromRelay, type Keys, type Request, type TeamLine } from "../../shared/relay/protocol.ts";
+import { aboutItem, CODE_HALF, deviceId, fromBase64, makeKeys, PARTS_MORE, PING, PONG, proof, PROTOCOL, publicKeys, random, readLine, sameText, writeLine, sign, unseal, verify, type Ask, type FromPaseo, type FromRelay, type Keys, type Request, type TeamLine } from "../../shared/relay/protocol.ts";
 import { check, Seen, type Why } from "./check.ts";
 
 /**
@@ -37,7 +37,7 @@ export class RelayLink {
   private readonly o: LinkOptions; private readonly now: () => number; private readonly seen: Seen; private readonly path: string;
   private me: (Kept & { id: string }) | null = null;
   private code: { text: string; until: number; tries: number } | null = null;
-  private accountDm: string | null = null;
+  private accountDm: string | null = null; private accountApp = "";
   private status_: LinkState = OFF();
   private running = false; private loop: Promise<void> | null = null; private socket: SocketLike | null = null; private wakeUp: (() => void) | null = null;
   private ready = false; private failures = 0; private nextId = 1;
@@ -55,6 +55,9 @@ export class RelayLink {
   }
   /** A text without the key that Slack signs with, also inside a line for the team. */
   clean(words: string): string { return redactAll(words.replace(/paseo-slack-team:[\w-]+/g, "<token>"), [this.me?.line.secret]); }
+
+  /** The owner's: what to send the team. It holds the key that Slack signs with, so it is given only when somebody asks to copy it. */
+  lineForTeam(): string | null { return this.me?.owner && this.me.joined && this.me.line.app ? writeLine(this.me.line) : null; }
 
   /** Goes on after a restart. Without a line nothing runs. */
   async start(): Promise<void> {
@@ -92,6 +95,10 @@ export class RelayLink {
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (this.ready) await Promise.race([this.ask({ do: "leave" }).catch(() => undefined), new Promise<void>(r => { timer = setTimeout(r, LEAVE_MS); })]);
     clearTimeout(timer);
+    await this.forget();
+  }
+  /** Everything here, and nothing said to the relay. */
+  async forget(): Promise<void> {
     await this.stop();
     await rm(this.path, { force: true }); await this.seen.forget();
     this.me = null; this.code = null; this.status_ = OFF();
@@ -101,9 +108,9 @@ export class RelayLink {
     const user = this.status_.account;
     if (!this.me || !user || this.status_.state !== "is-this-you") return;
     if (!yes) { await this.again(); return; }
-    const dm = this.accountDm;
+    const dm = this.accountDm, line = { ...this.me.line, app: this.me.line.app || this.accountApp };
     // Written down first: the relay may bring that person's messages at once.
-    await this.change({ user, dm });
+    await this.change({ user, dm, line });
     try { await this.claim(user); } catch (error) { await this.change({ user: null, dm: null }); throw error; }
     this.code = null;
   }
@@ -203,7 +210,7 @@ export class RelayLink {
       let request: Request;
       try { request = JSON.parse(await unseal(me.keys.box, aboutItem(me.id, m.n), m.sealed)) as Request; } catch { return thrown("damaged"); }
       await Promise.allSettled([...this.noting]);
-      const c = await check(request, { secret: me.line.secret, app: me.line.app, team: me.line.team, user: me.user }, this.seen, this.now());
+      const c = await check(request, { secret: me.line.secret, app: me.line.app || null, team: me.line.team, user: me.user }, this.seen, this.now());
       if (c.ok === "again") return have();
       if (!c.ok) return thrown(c.why);
       if (me.user) await this.o.onEnvelope(c.envelope, { late: this.now() - c.happened > LATE_MS });
@@ -220,6 +227,7 @@ export class RelayLink {
     if (!code || code.until <= this.now() || code.tries >= TRIES || this.status_.account) return;
     code.tries++;
     if (!sameText(String(event.text ?? "").replace(/[\s`-]/g, "").toUpperCase(), code.text)) return;
+    this.accountApp = String(e.payload?.api_app_id ?? "");
     this.accountDm = typeof event.channel === "string" ? event.channel : null;
     this.status_ = { ...this.status_, account: event.user, state: "is-this-you" };
   }
