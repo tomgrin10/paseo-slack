@@ -48,7 +48,7 @@ export type AgentChatOptions = {
   hear: (path: string) => Promise<string | null>;
   send: (i: SendInput) => Promise<Sent>;
   /** The address of a message in Slack, or null when Slack doesn't say it soon. */
-  link: (dm: string, ts: string) => Promise<string | null>;
+  link: (dm: string, ts: string, thread: string | null) => Promise<string | null>;
   /** A row in the agent's chat; the same `id` replaces it. */
   show?: (agent: string, id: string, row: PostedRow) => Promise<void>;
   /** The agent began a thread of its own: this message. */
@@ -241,7 +241,7 @@ export class AgentChat {
       if (to === null && r.ts) await this.began(agent, person, r.ts);
       if (!first) { first = r; await this.spoke(agent, to); }
     }
-    if (first) void this.show(agent, `slack-${key}`, { state: "posted", did: "wrote", words: startOf(text), link: await this.linkOf(first) });
+    if (first) void this.show(agent, `slack-${key}`, { state: "posted", did: "wrote", words: startOf(text), link: await this.linkOf(first, to) });
     return first ?? { sent: false, ts: null, refused: { code: "empty", words: "There is no text.", retry: false } };
   }
   async ask(agent: string, person: string, question: string, options: { label: string; description?: string }[], thread: string | null | undefined): Promise<Sent> {
@@ -254,7 +254,7 @@ export class AgentChat {
     const r = await this.o.send({ key: `ask:${id}`, person, thread: to, text: `${question}\n${options.map(o => o.label).join(" / ")}`, blocks });
     await this.locked(async s => { if (r.sent) { const a = s.asks.find(a => a.id === id); if (a) a.ts = r.ts; } else s.asks = s.asks.filter(a => a.id !== id); await this.save(); });
     if (r.sent && to === null && r.ts) await this.began(agent, person, r.ts);
-    if (r.sent) { await this.spoke(agent, to); void this.show(agent, `slack-ask-${id}`, { state: "posted", did: "asked", words: startOf(question), link: await this.linkOf(r) }); }
+    if (r.sent) { await this.spoke(agent, to); void this.show(agent, `slack-ask-${id}`, { state: "posted", did: "asked", words: startOf(question), link: await this.linkOf(r, to) }); }
     return r;
   }
   /** It is in Slack already: a note that can't be written doesn't make it unsent. */
@@ -464,7 +464,7 @@ export class AgentChat {
             await this.locked(async () => { b.answer = { texts: [LINES[n ? "cut" : "refused"]], done: 0, line: n ? "cut" : "refused", why: r.refused?.code ?? "", link: b.answer!.link }; await this.save(); });
             n = -1; continue;
           }
-          const link = n || line ? b.answer!.link : await this.linkOf(r);
+          const link = n || line ? b.answer!.link : await this.linkOf(r, b.thread);
           await this.locked(async () => { b.answer!.done = n + 1; b.answer!.link = link; await this.save(); });
         }
         await this.showAnswer(b);
@@ -483,7 +483,7 @@ export class AgentChat {
   }
   /** Never in the way of what goes to Slack. */
   private async show(agent: string, id: string, row: PostedRow): Promise<void> { await this.o.show?.(agent, id, row).catch(error => this.log("a row in the chat", error)); }
-  private async linkOf(r: Sent): Promise<string | null> { return r.dm && r.ts ? this.o.link(r.dm, r.ts).catch(() => null) : null; }
+  private async linkOf(r: Sent, thread: string | null): Promise<string | null> { return r.dm && r.ts ? this.o.link(r.dm, r.ts, thread).catch(() => null) : null; }
   /** One failure more. Returns when to try again. */
   private async failed(id: string, error: unknown, over?: () => Promise<boolean>): Promise<number> {
     this.log("an agent's messages", error);

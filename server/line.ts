@@ -2,7 +2,7 @@ import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { readIfThere, readJson, writeFileAtomic } from "./files-atomic.ts";
-import { redactAll, SlackError, slackApi, SLACK_API, type SlackApi, type SlackAuth } from "./slack-api.ts";
+import { homeOf, redactAll, SlackError, slackApi, SLACK_API, type SlackApi, type SlackAuth } from "./slack-api.ts";
 import { CODE_ALPHABET, CODE_LENGTH, type Known } from "./events.ts";
 import { APP_ID, APP_TOKEN_SHAPE, BOT_SCOPES, BOT_TOKEN_SHAPE, MEMBER_ID, SLACK_APP_TOKEN, SLACK_BOT_TOKEN, TEAM_ID } from "../shared/slack.ts";
 import { cleanName, explainSlackError, readToken } from "../shared/slack-setup/index.mjs";
@@ -18,12 +18,12 @@ export type PluginTarget = { kind: "plugin"; plugin: string };
 export type Target = PluginTarget | { kind: "agent"; agent: string; label: string };
 export type Person = { id: string; user: string; team: string; name: string | null; /** Whose app it is. */ owner: boolean; pairedAt: number; /** Who gets the messages, and the message menu; null: nobody chosen. */ chat: Target | null; menu: PluginTarget | null };
 type LineFile = {
-  version: 1; app: string | null; team: { id: string; name: string } | null; bot: string | null; scopes: string[];
+  version: 1; app: string | null; team: { id: string; name: string } | null; bot: string | null; scopes: string[]; /** The workspace's address, for the links to its messages; null until Slack said it. */ home: string | null;
   name: string | null; people: Record<string, Person>; dropped: number;
   code: { hash: string; expiresAt: number; tries: Record<string, number>; last: string | null } | null;
   used: { hash: string; at: number } | null;
 };
-const EMPTY: LineFile = { version: 1, app: null, team: null, bot: null, scopes: [], name: null, people: {}, dropped: 0, code: null, used: null };
+const EMPTY: LineFile = { version: 1, app: null, team: null, bot: null, scopes: [], home: null, name: null, people: {}, dropped: 0, code: null, used: null };
 export const CODE_TTL_MS = 10 * 60_000, CODE_TRIES = 5;
 const USED_KEPT_MS = 60 * 60_000;
 const APP_TOKEN_FILE = "app-token", BOT_TOKEN_FILE = "bot-token";
@@ -87,7 +87,7 @@ export class Line {
   }
   async people(): Promise<Person[]> { return Object.values((await this.read()).people); }
   async person(id?: string): Promise<Person | null> { const all = await this.people(); return id === undefined ? all[0] ?? null : all.find(p => p.id === id) ?? null; }
-  async info(): Promise<Pick<LineFile, "app" | "team" | "bot" | "scopes" | "name" | "dropped">> { const { app, team, bot, scopes, name, dropped } = await this.read(); return { app, team, bot, scopes, name, dropped }; }
+  async info(): Promise<Pick<LineFile, "app" | "team" | "bot" | "scopes" | "home" | "name" | "dropped">> { const { app, team, bot, scopes, home, name, dropped } = await this.read(); return { app, team, bot, scopes, home, name, dropped }; }
   boxes(): { app: boolean; appId: string | null; bot: boolean; refused: string | null } { return { app: !!this.pasted.app, appId: this.pasted.app?.appId ?? null, bot: !!this.pasted.bot, refused: this.refused }; }
   async code(): Promise<{ state: "open" | "expired"; code: string | null; expiresAt: number; left: number | null } | null> {
     const { code } = await this.read();
@@ -166,15 +166,18 @@ export class Line {
     const people = l.app === appId && l.team?.id === auth.team_id ? l.people : {};
     await writeFileAtomic(join(this.o.directory, APP_TOKEN_FILE), app + "\n");
     await writeFileAtomic(join(this.o.directory, BOT_TOKEN_FILE), bot + "\n");
-    await this.save({ ...EMPTY, name: l.name, dropped: l.dropped, app: appId, team: { id: auth.team_id, name: String(auth.team ?? "").slice(0, 80) || auth.team_id }, bot: auth.user_id, scopes: auth.scopes ?? [], people });
+    await this.save({ ...EMPTY, name: l.name, dropped: l.dropped, app: appId, team: { id: auth.team_id, name: String(auth.team ?? "").slice(0, 80) || auth.team_id }, bot: auth.user_id, scopes: auth.scopes ?? [], home: homeOf(auth.url) ?? (l.team?.id === auth.team_id ? l.home : null), people });
     this.pasted = {}; this.refused = null; this.shown = null;
     if (!Object.keys(people).length) await this.newCode();
   }
 
-  /** Slack's own words on what the app may do now: after a reinstall the kept key may do more. */
+  /** Slack's own words on what the app may do now, and on where the workspace is: after a reinstall the kept key may do more. */
   async refreshScopes(): Promise<void> {
     const auth = await this.withApi(api => api.authTest());
-    if (auth?.scopes) await this.locked(async l => { if (l.team && auth.scopes!.join() !== l.scopes.join()) await this.save({ ...l, scopes: auth.scopes! }); });
+    if (auth) await this.locked(async l => {
+      const scopes = auth.scopes ?? l.scopes, home = homeOf(auth.url) ?? l.home;
+      if (l.team?.id === auth.team_id && (scopes.join() !== l.scopes.join() || home !== l.home)) await this.save({ ...l, scopes, home });
+    });
     this.refused = auth ? null : this.refused;
   }
 

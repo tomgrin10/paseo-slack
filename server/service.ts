@@ -13,6 +13,7 @@ import { Inbox, inboxFile, Refused, type Entry } from "./inbox.ts";
 import { Threads, threadsFile } from "./threads.ts";
 import { Out, refusalOf, sentFile } from "./out.ts";
 import { Files } from "./files.ts";
+import { addressOf } from "./slack-api.ts";
 import { Move } from "./move.ts";
 import { menu, MENU_MS } from "./menu.ts";
 import { readEnvelope, readHistory } from "./events.ts";
@@ -55,7 +56,7 @@ type Offer = { label: string; chat: string | null; menu: string | null };
 const FILE_MAX = 50 * 1024 * 1024, NO_AGENTS = async (): Promise<never> => { throw new Error("Paseo can't be asked."); };
 /** Tries come once a minute at least: a longer pause between two means nobody was looking. */
 const GONE_MS = 10 * 60_000, TRIED_MS = 3 * 60_000;
-const SCOPES_MS = 10_000, OFFER_MS = 1_000, OFFERS_MS = 60_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3, LINK_MS = 3_000;
+const SCOPES_MS = 10_000, OFFER_MS = 1_000, OFFERS_MS = 60_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3;
 
 export class SlackService {
   private readonly o: ServiceOptions;
@@ -105,7 +106,7 @@ export class SlackService {
     this.agentChat = new AgentChat({
       file: agentChatFile(this.directory), agents: this.agents, now: o.now, collect: o.collect, backoff: o.backoff, tellMs: o.tellMs, lostMs: o.lostMs, log: o.log,
       path: (s, name, type) => this.files.named(s.at, FILE_MAX, name, type), hear: o.hear ?? (path => hear(path, { paseoHome: home, log: o.log })),
-      send: i => this.out.send(i), edit: i => this.out.edit(i), link: (dm, ts) => this.link(dm, ts), show: o.show,
+      send: i => this.out.send(i), edit: i => this.out.edit(i), link: (dm, ts, thread) => this.link(dm, ts, thread), show: o.show,
       began: async (agent, person, ts) => { await this.threads.set(person, ts, { kind: "agent", agent, label: (await this.agents.get(agent).catch(() => null))?.title ?? "The agent" }); }, back: d => this.inbox.back(d),
     });
     this.socket = new SlackSocket({
@@ -223,7 +224,7 @@ export class SlackService {
   private async chatOf(t: Target | null): Promise<string | null> { return t?.kind === "agent" ? t.label : t ? (await this.readOffers())[t.plugin]?.label ?? t.plugin : null; }
   private async deliver(whole: Entry): Promise<void> {
     const { person, delivery: d } = whole;
-    const entry = { person, delivery: { ...d, source: "slack" as const, link: await this.link(d.dm, d.ts) } };
+    const entry = { person, delivery: { ...d, source: "slack" as const, link: await this.link(d.dm, d.ts, rootOf(d)) } };
     if (entry.delivery.kind === "press" && await this.agentChat.press(entry.delivery)) return;
     const { who, chosen } = await this.whose(whole), root = rootOf(d);
     if (!who) throw new Error("Nobody is chosen to get the messages.");
@@ -340,12 +341,8 @@ export class SlackService {
       return done ? { ok: true, permalink: done.permalink } : { ok: false, refused: { code: "off", words: "Slack isn't connected.", retry: false } };
     } catch (error) { return { ok: false, refused: refusalOf(error) }; }
   }
-  /** Where a message is, while Slack answers soon: nothing waits for a link. */
-  private link(channel: string, ts: string): Promise<string | null> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>(r => { timer = setTimeout(() => r(null), LINK_MS); });
-    return Promise.race([this.line.withApi(api => api.permalink({ channel, message_ts: ts })).catch(() => null), late]).finally(() => clearTimeout(timer));
-  }
+  /** Where a message is. Slack isn't asked, so nothing waits: without the workspace's address yet there is no link. */
+  private async link(dm: string, ts: string, thread: string | null): Promise<string | null> { return addressOf((await this.line.info()).home, dm, ts, thread); }
   async status() {
     const [i, p, on] = [await this.line.info(), await this.line.person(), await this.line.connected()];
     return { v: 1 as const, connected: on, state: this.socket.status().state, app: on ? i.app : null, team: on ? i.team?.id ?? null : null, scopes: on ? i.scopes : [],
