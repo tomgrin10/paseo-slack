@@ -1,4 +1,4 @@
-# Slack for Paseo
+# Paseo for Slack
 
 Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/design.md`, `docs/contract.md`: read both first).
 
