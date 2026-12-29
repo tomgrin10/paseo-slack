@@ -14,7 +14,7 @@ import type { ActInput, AppsDo, OtherView, PageView } from "../shared/setup.ts";
  * it takes over: `slack/apps.json` says which one is used, and writing it is the whole switch, so whatever is stopped halfway, one of
  * them is the one after the next start. The other stays as it was until the person says that the new one works, or goes back.
  */
-type File = { version: 1; current: string; next: string | null; other: string | null; /** They went back: the other one is the newer. */ back?: true };
+type File = { version: 1; current: string; next: string | null; other: string | null; /** They went back: the other one is the newer. */ back?: true; /** How many others were in the one that isn't used, when it was left. */ people?: number };
 const ALONE: File = { version: 1, current: "", next: null, other: null }, FOLDER = /^[0-9a-f]{8}$/;
 const folderOf = (id: string): string | undefined => id ? join("apps", id) : undefined;
 const isFile = (f: unknown): f is File => { const x = f as File | null, ok = (v: unknown) => v === "" || typeof v === "string" && FOLDER.test(v); return !!x && ok(x.current) && (x.next === null || ok(x.next)) && (x.other === null || ok(x.other)); };
@@ -88,16 +88,18 @@ export class Apps {
     return this.run(async () => {
       if (s !== this.next || !await s.ready() || !await this.lock.held()) return;
       const was = this.current;
-      await this.leave(was, "Your new Paseo app answers from now on, in its own chat. This one is quiet: what you write here reaches nobody.");
-      await this.switch({ version: 1, current: this.file.next!, next: null, other: this.file.current });
+      const people = await this.leave(was, "Your new Paseo app answers from now on, in its own chat. This one is quiet: what you write here reaches nobody.");
+      await this.switch({ version: 1, current: this.file.next!, next: null, other: this.file.current, ...(people === null ? {} : { people }) });
       this.o.at?.("switched");
       this.current = s; this.next = null; this.other = this.make(this.file.other!);
     });
   }
   /** Says it in its chat and stops. From here to the file being written the next start still uses this one. */
-  private async leave(s: SlackService, words: string): Promise<void> {
+  private async leave(s: SlackService, words: string): Promise<number | null> {
+    const people = await s.teammates();
     await s.goQuiet(words); this.o.at?.("said");
     await s.stop(); this.warm.delete(this.file.current); this.o.at?.("stopped");
+    return people;
   }
   /** Couldn't be written: the one that just stopped goes on. */
   private async switch(f: File): Promise<void> { try { await this.write(f); } catch (error) { await (this.current = this.make(this.file.current)).start(); throw error; } }
@@ -124,16 +126,16 @@ export class Apps {
           if (f.other === null || !this.other) throw new Error("There is no other app here.");
           if (f.next !== null) throw new Error("A new app is being set up. Finish that first, or stop it.");
           if (!await this.lock.held()) throw new Error(RESTARTS);
-          await this.leave(this.current, "Your other Paseo app answers from now on, in its own chat. This one is quiet: what you write here reaches nobody.");
-          const { back, ...rest } = f;
-          await this.switch({ ...rest, current: f.other, other: f.current, ...(back ? {} : { back: true as const }) });
+          const people = await this.leave(this.current, "Your other Paseo app answers from now on, in its own chat. This one is quiet: what you write here reaches nobody.");
+          const { back, people: _were, ...rest } = f;
+          await this.switch({ ...rest, current: f.other, other: f.current, ...(people === null ? {} : { people }), ...(back ? {} : { back: true as const }) });
           this.o.at?.("switched");
           this.current = this.make(this.file.current); this.other = this.make(this.file.other!);
           await this.current.start(); return;
         }
         case "keep": {
           if (f.other === null || !this.other) return;
-          const gone = this.other, { back: _back, ...rest } = f;
+          const gone = this.other, { back: _back, people: _people, ...rest } = f;
           // Forgotten first: a start in between finds one app, and at most a folder nobody uses.
           await this.write({ ...rest, other: null }); this.other = null;
           await gone.throwAway(); await this.wipe(f.other); return;
@@ -156,7 +158,7 @@ export class Apps {
   private async otherView(): Promise<OtherView | null> {
     if (!this.other) return null;
     const { app, team } = await this.other.line.info(), at = await this.other.share.there();
-    return { newer: !!this.file.back, team: team?.name ?? null, page: `https://api.slack.com/apps${app ? `/${app}` : ""}`, relay: at && { name: at.script, page: `https://dash.cloudflare.com/${at.account}/workers-and-pages` } };
+    return { people: at ? this.file.people ?? null : 0, newer: !!this.file.back, team: team?.name ?? null, page: `https://api.slack.com/apps${app ? `/${app}` : ""}`, relay: at && { name: at.script, page: `https://dash.cloudflare.com/${at.account}/workers-and-pages` } };
   }
   /** For the one that is being set up. */
   async actNext(a: ActInput): Promise<void> { if (!this.next) throw new Error("No new app is being set up."); return this.next.act(a); }

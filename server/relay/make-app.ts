@@ -5,13 +5,16 @@ import { APP_ID, BOT_TOKEN_SHAPE, MEMBER_ID, slackManifest, TEAM_ID } from "../.
  * Slack makes the app itself when it is given a key of the person's (docs/relay.md, "Set it up for me"). That key can change and
  * delete every app the person has in the workspace. So it is only in this object's memory: from the paste until the app is made,
  * ten minutes at most. It goes to Slack and nowhere else, and nothing Slack answers is logged or shown but its error's name.
+ * Whenever it is dropped here, it is ended at Slack too, as far as Slack can be reached.
  */
-export type Made = { id: string; client: string; clientSecret: string; secret: string; /** Whose key it was, when Slack said so. */ user: string | null; team: string | null; name: string | null; home: string | null };
+export type Made = { id: string; client: string; clientSecret: string; secret: string; /** Whose key it was, when Slack said so, and how Slack calls that account. */ user: string | null; handle?: string | null; team: string | null; name: string | null; home: string | null };
 export const KEEP_MS = 10 * 60_000;
 const ANSWER_MS = 30_000;
 const { AbortSignal: Signal } = globalThis as unknown as { AbortSignal: { timeout(ms: number): AbortSignal } };
 /** In plain words. `again`: the key is still there for another try. */
 export class MakeError extends Error { readonly again: boolean; constructor(words: string, again = false) { super(words); this.again = again; } }
+type Key = { text: string; until: number; timer: ReturnType<typeof setTimeout>; /** It is being ended at Slack. */ end?: Promise<boolean> };
+const DEAD = ["token_revoked", "invalid_auth", "token_expired", "not_authed", "account_inactive"];
 
 /** The key a person pasted, or what they pasted instead. Exported for tests. */
 export function strongKey(pasted: string): string {
@@ -28,7 +31,7 @@ export async function formCall(base: string, method: string, args: Record<string
   try { r = await fetch(`${base}/${method}`, { method: "POST", redirect: "manual", signal: Signal.timeout(ANSWER_MS), headers: { "content-type": "application/x-www-form-urlencoded", ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: new URLSearchParams(args).toString() }); } catch { return { ok: false, error: "network" }; }
   const a = await r.json().catch(() => null) as Record<string, unknown> | null;
   if (r.status === 200 && a?.ok === true) return a as Said;
-  return { ok: false, error: r.status === 429 ? "ratelimited" : typeof a?.error === "string" && /^[\w-]{1,80}$/.test(a.error) ? a.error : `http_${r.status}`, ...(Array.isArray(a?.errors) ? { errors: a.errors } : {}) };
+  return { ok: false, error: r.status === 429 ? "ratelimited" : r.status >= 500 ? `http_${r.status}` : typeof a?.error === "string" && /^[\w-]{1,80}$/.test(a.error) ? a.error : `http_${r.status}`, ...(Array.isArray(a?.errors) ? { errors: a.errors } : {}) };
 }
 const text = (v: unknown, most: number): string | null => typeof v === "string" && v.length > 0 && v.length <= most ? v : null;
 /** Slack looks at the address once, while it makes the app. */
@@ -36,51 +39,71 @@ const aboutAddress = (a: Said): boolean => a.error === "invalid_manifest" && Arr
 
 export class AppMaker {
   private readonly base: string; private readonly now: () => number; private readonly keepMs: number;
-  private key: { text: string; until: number; timer: ReturnType<typeof setTimeout> } | null = null;
+  private key: Key | null = null; private readonly onEnded: (ended: boolean, /** Another key is here by now. */ another: boolean) => unknown; private readonly ending = new Set<Promise<unknown>>();
   private going = false;
-  constructor(o: { base?: string; now?: () => number; keepMs?: number } = {}) { this.base = o.base ?? SLACK_API; this.now = o.now ?? Date.now; this.keepMs = o.keepMs ?? KEEP_MS; }
+  constructor(o: { base?: string; now?: () => number; keepMs?: number; onEnded?: (ended: boolean, another: boolean) => unknown } = {}) { this.base = o.base ?? SLACK_API; this.now = o.now ?? Date.now; this.keepMs = o.keepMs ?? KEEP_MS; this.onEnded = o.onEnded ?? (() => undefined); }
   /** Until when it is kept for another try. */
   until(): number | null { if (this.key && this.key.until <= this.now()) this.drop(); return this.key?.until ?? null; }
-  drop(): void { if (this.key) clearTimeout(this.key.timer); this.key = null; }
+  /** Gone here at once, and ended at Slack. A call that is running sees it and goes no further. */
+  drop(): void { const k = this.key; this.key = null; if (k) void this.end(k); }
+  /** Until Slack has answered for every key that was dropped. */
+  async idle(): Promise<void> { await Promise.allSettled([...this.ending]); }
+  /** Only when Slack itself refuses it afterwards is it said to be ended. */
+  private end(k: Key): Promise<boolean> {
+    if (k.end) return k.end;
+    clearTimeout(k.timer);
+    const run = k.end = (async () => { await formCall(this.base, "auth.revoke", {}, k.text); const ended = DEAD.includes((await formCall(this.base, "auth.test", {}, k.text)).error); await this.onEnded(ended, !!this.key); return ended; })();
+    this.ending.add(run); void run.catch(() => undefined).finally(() => this.ending.delete(run));
+    return run;
+  }
   take(pasted: string): void {
-    const text = strongKey(pasted);
-    this.drop();
+    const text = strongKey(pasted), same = this.key?.text === text ? this.key : null;
+    // Pasted once more: the same one isn't ended.
+    if (same) { clearTimeout(same.timer); this.key = null; } else this.drop();
     const timer = setTimeout(() => this.drop(), this.keepMs); (timer as { unref?: () => void }).unref?.();
     this.key = { text, until: this.now() + this.keepMs, timer };
   }
   /**
-   * The app, for this address and this way back. `keep` writes it down before anything else can fail. Returns whether the key is
-   * ended at Slack for sure. However it goes, the key is gone here afterwards, but for the one case that is worth another try.
+   * The app, for this address and this way back. `keep` writes it down before anything else can fail. `maybe`: from here on Slack
+   * may have made one. However it goes, the key is gone here afterwards and ended at Slack, but for what is worth another try.
    */
-  async make(o: { name: string | null; address: string; back: string; keep: (made: Made) => Promise<void> }): Promise<{ ended: boolean }> {
+  async make(o: { name: string | null; address: string; back: string; keep: (made: Made) => Promise<void>; maybe?: (there: boolean) => Promise<void> }): Promise<void> {
     if (this.going) throw new MakeError("The app is being made already.", true);
-    const key = this.until() === null ? null : this.key!.text;
-    if (!key) throw new MakeError("The key isn't kept any more. Paste it once more.");
+    const mine = this.until() === null ? null : this.key, key = mine?.text;
+    if (!mine || !key) throw new MakeError("The key isn't kept any more. Paste it once more.");
     this.going = true;
     let again = false;
     try {
       const no = (words: string, retry = false): never => { again = retry; throw new MakeError(words, retry); };
+      const stopped = (made = false) => { if (this.key !== mine) no(made ? "It was stopped, but Slack made the app already. Delete it at your Slack apps." : "It was stopped, so no app is made here."); };
       const who = await formCall(this.base, "auth.test", {}, key);
-      if (["invalid_auth", "token_expired", "token_revoked", "not_authed", "account_inactive"].includes(who.error)) no("Slack doesn't know this key any more: each one lasts 12 hours. Press Generate Token there and copy the new Access Token.");
+      stopped();
+      if (DEAD.includes(who.error)) no("Slack doesn't know this key any more: each one lasts 12 hours. Press Generate Token there and copy the new Access Token.");
       if (who.error === "network") no("Slack can't be reached from this computer. Try again in a moment.", true);
       const manifest = slackManifest(o.name, true, o.address), asked = { ...manifest, oauth_config: { ...manifest.oauth_config, redirect_urls: [o.back] } };
+      await o.maybe?.(true); stopped();
       const a = await formCall(this.base, "apps.manifest.create", { manifest: JSON.stringify(asked) }, key), c = a.credentials ?? {};
       if (!a.ok) {
+        const unsure = a.error === "network" || /^http_|^(internal|fatal)_error$|^service_unavailable$/.test(a.error);
+        if (!unsure) await o.maybe?.(false);
+        stopped();
         if (aboutAddress(a)) no("Slack didn't find the relay yet: its address is new, and Slack looks only once. Wait a minute, then try again.", true);
         if (a.error === "ratelimited") no("Slack makes only about one app a minute. Wait a minute, then try again.", true);
-        if (a.error === "network") no("Slack didn't answer. Look at your Slack apps first: if the new app is there already, delete it. Then try again.", true);
-        if (/^http_5|^(internal|fatal)_error$|^service_unavailable$/.test(a.error)) no("Slack has a problem right now. Try again in a moment.", true);
-        if (/^(access_denied|no_permission|restricted_action|not_allowed|user_is_)/.test(a.error)) no("Your workspace doesn't let you make apps. Ask an admin of it.");
+        if (unsure) no(`${a.error === "network" ? "Slack didn't answer." : "Slack has a problem right now."} Look at your Slack apps first: if the new app is there already, delete it. Then try again.`, true);
+        if (/^(access_denied|no_permission|restricted_action|not_allowed|user_is_)/.test(a.error)) no("Your workspace doesn't let you make apps. Ask an admin to allow it for you. Don't use a key of theirs: the app answers whoever the key belongs to.");
         no(`Slack didn't make the app (${a.error}). You can do it by hand below.`);
       }
       const made = { id: text(a.app_id, 40), client: text(c.client_id, 100), clientSecret: text(c.client_secret, 200), secret: text(c.signing_secret, 200)?.toLowerCase() ?? null };
       if (!made.id || !APP_ID.test(made.id) || !made.client || !/^[\d.]+$/.test(made.client) || !made.clientSecret || !made.secret || !/^[0-9a-f]{32}$/.test(made.secret)) return no("Slack made the app, but its answer wasn't complete. Delete it at your Slack apps, and do it by hand below.");
+      stopped(true);
       const known = who.ok && MEMBER_ID.test(String(who.user_id)) && TEAM_ID.test(String(who.team_id));
-      await o.keep({ ...made as { id: string; client: string; clientSecret: string; secret: string }, user: known ? who.user_id : null, team: known ? who.team_id : null, name: known ? text(who.team, 80) : null, home: known ? homeOf(who.url) : null });
-      // Its work is done. Only when Slack itself refuses it afterwards is it said to be ended.
-      await formCall(this.base, "auth.revoke", {}, key);
-      return { ended: ["token_revoked", "invalid_auth", "token_expired"].includes((await formCall(this.base, "auth.test", {}, key)).error) };
-    } finally { this.going = false; if (!again) this.drop(); }
+      await o.keep({ ...made as { id: string; client: string; clientSecret: string; secret: string }, user: known ? who.user_id : null, handle: known ? text(String(who.user ?? "").replace(/[^\p{L}\p{N}._ -]/gu, "").trim().slice(0, 40), 40) : null, team: known ? who.team_id : null, name: known ? text(who.team, 80) : null, home: known ? homeOf(who.url) : null });
+      await o.maybe?.(false);
+    } finally {
+      this.going = false;
+      // Its work is done, or there is none for it.
+      if (!again) { if (this.key === mine) this.key = null; await this.end(mine); }
+    }
   }
 }
 

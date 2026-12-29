@@ -205,7 +205,7 @@ test("a newer relay takes the old one's place: the team, the address and what wa
   assert.deepEqual(x.cf.metadata.bindings, [{ type: "durable_object_namespace", name: "RELAY", class_name: "RelayObject" }, { type: "plain_text", name: "VERSION", text: CURRENT }, ...["ADDRESS", "DOOR", "KEY", "OWNER"].map(name => ({ type: "inherit", name }))]);
   assert.deepEqual([x.cf.metadata.migrations, x.cf.metadata.code_update_strategy], [undefined, { mode: "immediate" }]);
   await until("up to date", async () => { const v = await x.s.setup(); return v.relay!.team && v.share.update === null; });
-  assert.deepEqual((await x.s.setup()).relay!.team!.people.map(p => p.user).sort(), [OWNER.user, DANA.user].sort());
+  assert.deepEqual((await x.s.setup()).relay!.team!.people.map(p => p.user).sort(), [OWNER.user, DANA.user].sort()); assert.equal(await x.s.teammates(), 1, "counted before another app takes over");
   const again = await x.paseo("Dana's laptop", dana.home); await again.start();
   await until("what waited arrives", () => (again as any).agents.sent.length === 1);
   x.address = address; await x.post("The same address", DANA); await until("so does a new one", () => (again as any).agents.sent.length === 2);

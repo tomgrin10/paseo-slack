@@ -25,7 +25,7 @@ import { FAKE_APP, FAKE_DEVELOPER, FAKE_DM, FAKE_TEAM, dmEvent, fakeSlack, press
 const exec = promisify(execFile), sleep = ms => new Promise(r => setTimeout(r, ms));
 const arg = name => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
 const out = resolve(arg("--out") ?? "shots"), secret = process.argv.includes("--password") ? "an-invented-password" : null, only = secret ? [] : arg("--only")?.split(",") ?? null;
-const chat = process.argv.includes("--chat"), guide = process.argv.includes("--guide"), beside = arg("--with")?.split(",").map(d => resolve(d)) ?? [];
+const chat = process.argv.includes("--chat"), guide = process.argv.includes("--guide"), quick = process.argv.includes("--quick"), beside = arg("--with")?.split(",").map(d => resolve(d)) ?? [];
 const repo = resolve(import.meta.dirname, "..");
 await fs.mkdir(out, { recursive: true });
 const root = await fs.mkdtemp(join(tmpdir(), "paseo-slack-shots-")), home = join(root, "paseo"), user = join(root, "user");
@@ -38,7 +38,7 @@ await fs.writeFile(join(user, ".gitconfig"), "[user]\n\tname = Dana Example\n");
 await fs.writeFile(join(root, "host.cjs"), 'const os = require("node:os"); os.hostname = () => "dev-box"; require("node:module").syncBuiltinESMExports();\n');
 await fs.writeFile(join(home, "config.json"), JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}`, ...(hashed ? { auth: { password: hashed } } : {}), relay: { enabled: false }, mcp: { enabled: true, injectIntoAgents: true }, browserTools: { enabled: false } }, features: { webUi: { enabled: true } }, agents: { providers: { claude: { enabled: false }, codex: { enabled: false }, echo: { extends: "acp", label: "Echo", command: [process.execPath, join(repo, "tests/support/echo-agent.mjs")], env: { ECHO_LOG: join(root, "echo.log"), ECHO_GO: join(root, "go"), ECHO_SCRIPT: join(root, "script.json"), ECHO_FREE: join(root, "free") } } } } }));
 // Nothing of the caller's session but its PATH: no agent id, password, sign-in or home.
-const env = { PATH: process.env.PATH, LANG: "C.UTF-8", TMPDIR: tmpdir(), HOME: user, XDG_CONFIG_HOME: join(user, ".config"), CLAUDE_CONFIG_DIR: join(user, ".claude"), CODEX_HOME: join(user, ".codex"), PASEO_HOME: home, PASEO_SERVER_ID: "srv_slackshots", PASEO_RELAY_ENABLED: "false", PASEO_WEB_UI_ENABLED: "true",
+const env = { PATH: process.env.PATH, LANG: "C.UTF-8", TMPDIR: tmpdir(), HOME: user, XDG_CONFIG_HOME: join(user, ".config"), CLAUDE_CONFIG_DIR: join(user, ".claude"), CODEX_HOME: join(user, ".codex"), PASEO_HOME: home, PASEO_SERVER_ID: "srv_slackshots", ...(arg("--log") ? { PASEO_LOG_LEVEL: arg("--log") } : {}), PASEO_RELAY_ENABLED: "false", PASEO_WEB_UI_ENABLED: "true",
   PASEO_DICTATION_ENABLED: "false", PASEO_VOICE_MODE_ENABLED: "false", DBUS_SESSION_BUS_ADDRESS: "disabled:", PASEO_SLACK_API: slack.base, ...(cf ? { PASEO_SLACK_CLOUDFLARE: cf.base, PASEO_SLACK_STEADY_MS: "20000" } : {}), NODE_OPTIONS: `--require ${join(root, "host.cjs")}` };
 const log = openSync(join(out, "daemon.log"), "w");
 const daemon = spawn("paseo", ["daemon", "run", "--home", home], { env, stdio: ["ignore", log, log], detached: true });
@@ -123,12 +123,15 @@ try {
   const keys = [slack.appToken, slack.botToken];
   /** One state in several sizes at once, the setup's own in all six. `marks`: what to look at. `before`: what a person does on the page first. */
   const shot = async (name, wait, marks, before, all = false) => {
-    if (only && !only.includes(name)) return;
-    await Promise.all(pages.slice(0, all ? 6 : 3).map(async ({ name: size, page, scale }) => {
+    // The short way goes on from the pages of the states before, so with --only they are opened too, in one size.
+    const skip = !!only && !only.includes(name); if (skip && !quick) return;
+    await Promise.all(pages.slice(0, skip ? 1 : all ? 6 : 3).map(async ({ name: size, page, scale }) => {
       const id = i => page.getByTestId(i).filter({ visible: true }).first();
       try {
-        if (wait) { await page.goto(url); await id(wait).waitFor({ timeout: 30_000 }); }
+        // On a very busy computer Paseo gives up on a plugin's page now and then, and only opening it again helps.
+        for (let tries = 1; wait; tries++) { await page.goto(url); try { await id(wait).waitFor({ timeout: 30_000 }); break; } catch (error) { if (tries === 3) throw error; } }
         if (before) await before(page, id);
+        if (skip) return;
         await page.waitForTimeout(400);
         await id(marks[0]).evaluate(el => el.scrollIntoView({ block: "center" })); await page.waitForTimeout(150);
         const boxes = [];
@@ -147,7 +150,7 @@ try {
 
   states: {
   if (chat) { await chatShots({ slack, call, act, setup, until, sleep, check, results, pages, client, cli, root, home, port, out, exec }); break states; }
-  if (process.argv.includes("--quick")) { await quickShots({ out, slack, cf, act, setup, until, check, shot, keys, call, home, pages }); break states; }
+  if (quick) { await quickShots({ out, slack, cf, act, setup, until, check, shot, keys, call, home, pages, cli, root, exec }); break states; }
   if (team) { await teamShots({ out, slack, cf, act, setup, until, sleep, check, shot, keys, client, cli, root, home, exec, pages, still: freeze }); break states; }
   // A new app.
   { const p = await pages[0].page.context().newPage(); await p.setContent('<body style="margin:0;width:900px;height:640px;background:linear-gradient(120deg,#f4b860,#c83e4d)"><div style="position:absolute;left:290px;top:160px;width:320px;height:320px;border-radius:50%;background:#fff"></div></body>'); await fs.writeFile(join(root, "mine.png"), await p.screenshot({ clip: { x: 0, y: 0, width: 900, height: 640 } })); await p.close(); }
