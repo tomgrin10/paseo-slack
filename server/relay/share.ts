@@ -118,6 +118,8 @@ export class Share {
   /** True once for each version that is newer than the one there. */
   async tell(): Promise<boolean> { const f = await this.read(); if (!f || f.told === CURRENT || await this.newer(null) !== "old") return false; await this.save({ ...f, told: CURRENT }); return true; }
   async idle(): Promise<void> { await this.making; }
+  /** What asks Slack who somebody is. Null: the app was made by hand. */
+  async client(): Promise<{ app: string; id: string; secret: string } | null> { return (await this.read())?.client ?? null; }
   /** Something came from Slack. */
   async heardOne(): Promise<void> { const f = await this.read(); if (!f?.unheard) return; const { unheard: _was, ...rest } = f; await this.save(rest); }
   /** The owner has joined. `unheard`: without a code, so nothing from Slack has shown yet that it arrives. */

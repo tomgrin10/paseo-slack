@@ -5,7 +5,7 @@ import { agentTools, slackTools } from "./server/tools.ts";
 import { editRpc, fileRpc, sendRpc, statusRpc, takeRpc, viewRpc } from "./shared/contract.ts";
 import { pictureRpc, POSTED_KIND } from "./shared/chat.ts";
 import { RULES } from "./shared/message.ts";
-import { actNextRpc, actRpc, agentsRpc, appsRpc, claimLinkRpc, pasteRpc, setupRpc, teamLineRpc } from "./shared/setup.ts";
+import { actNextRpc, actRpc, agentsRpc, appsRpc, claimLinkRpc, inviteLinkRpc, pasteRpc, sayWhoRpc, setupRpc, teamLineRpc } from "./shared/setup.ts";
 
 export default function contribute(server: PluginServerContext) {
   const log = (line: string) => console.error(`[slack] ${line}`);
@@ -33,6 +33,8 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(claimLinkRpc, async () => ({ url: await (apps.next ?? apps.current).share.claimLink() }));
   server.handle(teamLineRpc, () => ({ line: apps.current.link.lineForTeam() }));
+  server.handle(inviteLinkRpc, async () => ({ link: await apps.current.inviteLink() }));
+  server.handle(sayWhoRpc, async () => ({ url: await apps.current.door.sayWho() }));
 
   server.handle(pictureRpc, ({ file }) => apps.current.files.picture(file));
   server.handle(agentsRpc, async () => ({ agents: await apps.current.listAgents() }));

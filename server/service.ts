@@ -3,7 +3,8 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir, hostname } from "node:os";
 import { readIfThere, readJson, writeFileAtomic } from "./files-atomic.ts";
-import { readLine, type Heard, type Keys } from "../shared/relay/protocol.ts";
+import { readLine, type Back, type Heard, type Keys } from "../shared/relay/protocol.ts";
+import { readInvite } from "../shared/relay/invite.ts";
 import { backoffMs, settled, sleep } from "./backoff.ts";
 import { LineOwner } from "./line-owner/index.ts";
 import { WorkerLock } from "./worker-lock.ts";
@@ -21,8 +22,10 @@ import type { Why } from "./relay/check.ts";
 import { relayApi, throughRelay } from "./relay/api.ts";
 import { Share, type OwnApp } from "./relay/share.ts";
 import { Quick } from "./relay/quick.ts";
+import { Door } from "./relay/door.ts";
+import { Joiner } from "./relay/joiner.ts";
 import { Home } from "./home.ts";
-import { CLOUDFLARE_TOKEN, CloudflareError, relayOpener, TOKEN_LINK, TOKENS_PAGE } from "./relay/cloudflare-api.ts";
+import { CLOUDFLARE_TOKEN, CloudflareError, relayNumber, relayOpener, TOKEN_LINK, TOKENS_PAGE } from "./relay/cloudflare-api.ts";
 import { menu, MENU_MS } from "./menu.ts";
 import { readEnvelope, readHistory, type Known } from "./events.ts";
 import { addressOf, homeOf, SlackError, type SlackAuth } from "./slack-api.ts";
@@ -98,6 +101,8 @@ export class SlackService {
   readonly link: RelayLink;
   readonly share: Share;
   readonly quick: Quick;
+  /** Inviting with a link, on the owner's computer; and joining with one, on the other. */
+  readonly door: Door; readonly joiner: Joiner;
   readonly homeTab: Home;
   private locking: Promise<boolean> | null = null;
   private stopped = false;
@@ -121,14 +126,17 @@ export class SlackService {
     this.line = new Line({ directory: this.directory, secrets: join(home, "secrets"), base: o.base, now: o.now, allowed: app => this.move.holds(app), relayed: () => relayApi(this.link) });
     this.link = new RelayLink({
       directory: this.directory, name: o.computer ?? hostname().split(".")[0]!, open: o.open, now: o.now, backoff: o.backoff, log: o.log,
-      onEnvelope: (e, about) => this.fromRelay(e, about), onThrown: (why, press) => this.sayThrown(why, press), onBack: (state, back) => { void this.during(this.quick.came(state, back)); },
+      onEnvelope: (e, about) => this.fromRelay(e, about), onThrown: (why, press) => this.sayThrown(why, press), onBack: (state, back) => { void this.during(this.back(state, back)).catch(error => o.log?.(`who came back from Slack: ${(error as Error)?.name}`)); },
+      onTold: (device, letter) => this.door.told(device, letter), onNote: letter => this.joiner.got(letter), onOpen: () => { void this.during(this.joiner.next()).catch(error => o.log?.(`joining: ${(error as Error)?.name}`)); },
       onJoined: greeted => { void this.during(this.joined(greeted)).catch(error => o.log?.(`after joining: ${String((error as Error)?.message ?? error).slice(0, 200)}`)); },
       onLive: e => this.menuFromRelay(e),
-      onReady: () => { void this.during(this.homeTab.show()); void this.during(this.tellNewer()).catch(error => o.log?.(`a newer relay wasn't said: ${(error as Error)?.name}`)); },
+      onReady: () => { void this.during(this.door.ready()).catch(error => o.log?.(`letters to the team: ${(error as Error)?.name}`)); void this.during(this.homeTab.show()); void this.during(this.tellNewer()).catch(error => o.log?.(`a newer relay wasn't said: ${(error as Error)?.name}`)); },
     });
     this.share = new Share({ directory: this.directory, base: o.cloudflare, open: o.open, now: o.now, at: o.at });
     this.quick = new Quick({ share: this.share, link: this.link, base: this.line.base, now: o.now, log: o.log, name: () => this.appName(), begin: () => this.goToTeam(), check: bot => this.line.checkBot(bot), sync: () => this.sync(),
       hello: async () => this.helloWords(await this.firstChat()) });
+    this.door = new Door({ directory: this.directory, link: this.link, client: () => this.share.client(), base: this.line.base, now: o.now, log: o.log });
+    this.joiner = new Joiner({ directory: this.directory, link: this.link, base: this.line.base, now: o.now, log: o.log, onSecret: () => { this.oldKey = false; void this.during(this.sync()).catch(error => o.log?.(`after the key came: ${(error as Error)?.name}`)); } });
     this.homeTab = new Home({
       file: join(this.directory, "home.json"), log: o.log, clock: o.now, now: () => this.whoAnswers(),
       // As Paseo itself finds it.
@@ -250,7 +258,7 @@ export class SlackService {
     const run = this.team.then(async () => {
       const t = this.link.info();
       // Without the Allow there is no app to write to yet, and maybe not even a workspace.
-      if (!t || !t.team || (await this.share.view()).app?.allowed === undefined && await this.quickUnderWay()) return;
+      if (!t || !t.team || this.link.noSecretYet() || (await this.share.view()).app?.allowed === undefined && await this.quickUnderWay()) return;
       for (const id of await this.line.useTeam(t, await this.firstChat(), (await this.o.beside?.carry())?.menu ?? null)) { await this.inbox.forget(id); await this.agentChat.forget(id); await this.threads.forget(id); }
       if (!t.app) return;
       await this.inbox.use(t.app); await this.threads.use(t.app);
@@ -329,17 +337,21 @@ export class SlackService {
   }
   /** Everything of this app that is here, while it isn't running. Nobody else hears of it. */
   async throwAway(): Promise<void> { await this.share.remove(null); await rm(join(this.directory, "home.json"), { force: true }); await this.clear(); }
+  /** Somebody came back from Slack: the owner themself while the app is made, or later somebody who joins. */
+  private async back(state: string, b: Back): Promise<void> { return await this.door.waits(state) ? this.door.came(state, b) : this.quick.came(state, b); }
   /** Whether this Paseo can go to a team's app now. */
   private async free(): Promise<void> {
     if (await this.move.underWay()) throw new Error("Wait until the move is over.");
     if (!(await this.line.info()).relay && await this.line.connected()) throw new Error("This Paseo is connected to an app of its own. Disconnect it first.");
-    if (this.link.info()?.user && !this.link.out()) throw new Error("This computer is in a team's app already. Disconnect it first.");
+    if (this.link.info()?.user && !this.link.out() && !await this.joiner.underWay()) throw new Error("This computer is in a team's app already. Disconnect it first.");
   }
   /** Whether a line only brings another key for the app this computer is in. */
-  private newKeyIn(line: string): boolean { const l = readLine(line); return !!l && this.link.sameApp(l) === "new-key"; }
+  private newKeyIn(line: string): boolean { const l = readLine(line); return !!l && !this.link.noSecretYet() && this.link.sameApp(l) === "new-key"; }
   private async join(line: string): Promise<void> {
-    const l = readLine(line), same = l && this.link.sameApp(l);
-    if (!l) throw new Error("That isn't a line for a team. It begins with paseo-slack-team: and is one long word.");
+    if (readInvite(line)) return this.joinWith(line);
+    // Whoever asked with a link and has a line now begins anew: nobody let them in yet.
+    const l = readLine(line), same = l && !this.link.noSecretYet() && this.link.sameApp(l);
+    if (!l) throw new Error("That isn't a link or a line for a team. Copy the whole of it.");
     if (same && await this.share.there()) throw new Error("This is your own app. Change its key with Change the key.");
     if (same === "same") throw new Error("This computer has that line already. If the key was changed, ask for the new one.");
     if (same) { await this.link.newKey(l); this.oldKey = false; return; }
@@ -348,8 +360,17 @@ export class SlackService {
     if (await this.share.there()) throw new Error(OWNERS);
     this.o.keepWarm?.(true);
     await this.agentChat.start(); this.inbox.start();
+    await this.joiner.forget();
     await this.link.join(line);
     await this.sync();
+  }
+  /** The link holds no key and does nothing by itself: the person presses first, where it says who runs the app and what they can do. */
+  async joinWith(link: string): Promise<void> {
+    const i = readInvite(link);
+    if (!i) throw new Error("That isn't an invitation. Copy the whole link.");
+    if (await this.share.there()) throw new Error(this.link.info()?.url === i.url ? "This is your own app. The link is for the others in your team." : OWNERS);
+    await this.free();
+    await this.joiner.begin(link, true);
   }
   private async goToTeam(): Promise<void> {
     if (!await this.takeLock()) throw new Error("Paseo is restarting this plugin. Try again in a moment.");
@@ -387,6 +408,7 @@ export class SlackService {
     if (!/^[0-9a-f]{32}$/.test(secret)) throw new Error(NO_SECRET);
     if (this.link.isKey(secret)) throw new Error("That is the signing secret from before. Press Regenerate beside it in Slack, then copy the new one.");
     await this.link.changeKey(secret);
+    await this.door.newKey();
     this.oldKey = false; this.asking.at = 0;
   }
   /** The new version takes the old one's place, with everything it keeps. */
@@ -417,10 +439,10 @@ export class SlackService {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const said = await Promise.race([this.link.people().catch(() => null), new Promise<null>(r => { timer = setTimeout(() => r(null), LINK_MS); })]);
       clearTimeout(timer);
-      const team = relayPeople.safeParse(said), page = <T extends { user: string }>(p: T) => ({ ...p, url: accountUrl(t.home, t.team, p.user) });
-      this.asking = { at: Date.now(), team: team.success ? { people: team.data.people.map(page), asking: team.data.asking.map(page) } : null, version: team.success ? team.data.version ?? "" : null };
+      const team = relayPeople.safeParse(said), asking = new Map((await this.door.asking()).map(({ device, ...x }) => [device, x])), names = await this.door.names(), page = <T extends { user: string }>(p: T) => ({ ...p, url: accountUrl(t.home, t.team, p.user) });
+      this.asking = { at: Date.now(), team: team.success ? { people: team.data.people.map(p => ({ ...page(p), person: names.get(p.device) ?? null })), asking: team.data.asking.map(p => ({ ...page(p), link: asking.get(p.device) ?? null })) } : null, version: team.success ? team.data.version ?? "" : null };
     }
-    return { state: s.state, host: new URL(t.url).host, owner: s.owner, code: s.code, account: s.account, accountUrl: s.account && accountUrl(t.home, t.team, s.account), thrownAway: s.thrownAway, why: s.lastWhy, lastError: s.lastError, team: this.asking.team };
+    return { state: s.state, host: new URL(t.url).host, owner: s.owner, invited: this.link.invited(), code: s.code, account: s.account, accountUrl: s.account && accountUrl(t.home, t.team, s.account), thrownAway: s.thrownAway, why: s.lastWhy, lastError: s.lastError, team: this.asking.team };
   }
 
   private fromMenu(known: Known, read: { user: string | null; payload: Record<string, unknown> }): Promise<Record<string, unknown> | undefined> {
@@ -615,6 +637,9 @@ export class SlackService {
     const list = Object.entries(offers).filter(([id]) => !running || running.has(id)).map(([plugin, f]) => ({ plugin, label: f.label, chat: !!f.chat, menu: !!f.menu }));
     const wantsMenu = !!p?.menu || list.some(f => f.menu), appRefused = on && !i.relay && t.state === "unauthorized";
     this.homeTab.look();
+    const join = await this.joining();
+    if (join) void this.during(this.joiner.next()).catch(error => this.o.log?.(`joining: ${(error as Error)?.name}`));
+    const invite = !!relay?.owner && await this.door.can() && (this.asking.version === null || relayNumber(this.asking.version) >= INVITES);
     const pages = appPages(b.appId ?? i.app), sh = await this.share.view(), quick = this.quick.view(sh, this.quickly);
     if (quick?.step === "allow") void this.during(this.quick.prepare());
     return {
@@ -625,8 +650,15 @@ export class SlackService {
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
         why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
       code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, menu: there(p?.menu ?? null), offers: list,
-      relay, share: { quick, keyLeft: sh.keyLeft, unheard: sh.unheard, install: sh.app && appPages(sh.app.id).install, state: sh.state, tokenLink: TOKEN_LINK, tokensPage: TOKENS_PAGE, host: sh.host, late: sh.late, answered: sh.answered, slack: this.fromSlack(sh.heard), quiet: sh.state === "app" && relay?.state === "joining" && !!this.link.codeAt() && (this.o.now ?? Date.now)() - this.link.codeAt()! > QUIET_MS, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], createLink: sh.address && createLink(name, true, sh.address), manifest: sh.address && manifestText(name, true, sh.address), update: await this.share.newer(this.asking.version) }, homeOff: on && !!p && this.homeTab.off() && (!i.relay || !!relay?.owner), menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
+      join, relay, share: { quick, invite, runBy: await this.door.who(), keyLeft: sh.keyLeft, unheard: sh.unheard, install: sh.app && appPages(sh.app.id).install, state: sh.state, tokenLink: TOKEN_LINK, tokensPage: TOKENS_PAGE, host: sh.host, late: sh.late, answered: sh.answered, slack: this.fromSlack(sh.heard), quiet: sh.state === "app" && relay?.state === "joining" && !!this.link.codeAt() && (this.o.now ?? Date.now)() - this.link.codeAt()! > QUIET_MS, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], createLink: sh.address && createLink(name, true, sh.address), manifest: sh.address && manifestText(name, true, sh.address), update: await this.share.newer(this.asking.version) }, homeOff: on && !!p && this.homeTab.off() && (!i.relay || !!relay?.owner), menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
     };
+  }
+  private async joining(): Promise<SetupView["join"]> {
+    const j = await this.joiner.view(), s = this.link.status();
+    if (!j || j.step === "press" || j.wrong) return j && { ...j, trouble: null };
+    // The relay takes only links with its present word, or the owner took this computer off its list.
+    if (this.link.out()) return { ...j, link: null, trouble: null, again: false, wrong: s.lastError === "replaced" ? "Another Paseo is connected as this computer. Did you copy its files?" : "This link doesn't work any more. Ask for a new one." };
+    return { ...j, trouble: this.link.isOpen() ? null : s.lastError };
   }
   private async appName(): Promise<string | null> { return (await this.line.info()).name ?? await (this.suggested ??= this.o.suggestName?.() ?? Promise.resolve(null)); }
   /** For the app's Home tab. Throws when Paseo can't be asked: then it stays as it is. */
@@ -660,6 +692,8 @@ export class SlackService {
     return true;
   }
   async shareKeyFile(secret: string): Promise<void> { return this.shareKey(await this.line.secret(secret, /^[0-9a-f]{32}$/i, "The signing secret")); }
+  /** What to send somebody who joins: it holds no key. Null: this app was made by hand, and the line is the way. */
+  async inviteLink(): Promise<string | null> { return (await this.setup()).share.invite ? this.door.invite(await this.o.suggestName?.() ?? "") : null; }
   /** For an agent: the same as in Settings, out of files with attached secrets. */
   async shareFile(token: string, account?: string): Promise<void> { await this.act({ do: "share", token: await this.line.secret(token, CLOUDFLARE_TOKEN, "The Cloudflare token"), ...(account ? { account } : {}) }); await this.share.idle(); }
   async shareAppFiles(secret: string | null, bot: string): Promise<void> { return this.shareApp(secret && await this.line.secret(secret, /^[0-9a-f]{32}$/i, "The signing secret"), await this.line.secret(bot, BOT_TOKEN_SHAPE, SLACK_BOT_TOKEN)); }
@@ -745,8 +779,11 @@ export class SlackService {
       case "share-key": return this.shareKey(a.secret);
       case "share-update": return this.shareUpdate(a.token.trim());
       case "share-stop": return this.shareStop(a.token?.trim() ?? null);
-      case "approve": this.asking.at = 0; await this.link.approve(a.device, a.user); return;
-      case "remove": this.asking.at = 0; await this.link.remove(a.device); return;
+      case "approve": await this.door.approve(a.device, a.user); this.asking.at = 0; return;
+      case "remove": await this.door.remove(a.device); this.asking.at = 0; return;
+      case "invite-press": await this.free(); await this.goToTeam(); return this.joiner.press();
+      case "invite-over": return this.joiner.over();
+      case "invite-new": return this.door.fresh();
       case "thrown-seen": this.link.threwSeen(); return;
       case "check": if ((await this.line.info()).relay) { if (this.link.status().state !== "connected") await this.connect(); return; } if (await this.line.connected()) { await this.line.refreshScopes().catch(() => undefined); if (this.socket.status().state !== "connected") { await this.connect(); this.socket.wake(); } } return;
       case "disconnect": return this.disconnect();
@@ -764,7 +801,7 @@ export class SlackService {
   private async clear(): Promise<void> {
     this.quick.forget();
     await this.move.idle();
-    await this.link.forget();
+    await this.link.forget(); await this.door.forget(); await this.joiner.forget();
     await this.socket.stop();
     await this.line.clear(true);
     await this.inbox.stop(); await this.inbox.forget();
@@ -797,6 +834,8 @@ export class SlackService {
 }
 
 const QUIET_MOST_MS = 5_000, PRESS_MS = 10 * 60_000, NO_SECRET = "That isn't a signing secret. It is on the app's page under Basic Information, App Credentials: 32 letters and digits.";
+/** The first relay that carries letters. */
+const INVITES = 13;
 const PEOPLE_MS = 3_000, BRING_MS = 20_000, OWNERS = "This computer runs the relay for your team. Stop the relay first: then nobody of the team is connected any more.";
 const inTeam = (box: "app" | "bot"): PasteAnswer => ({ box, moved: false, ok: false, retry: false, problem: "This Paseo uses your team's app.", fix: "Disconnect it first. Then connect an app of your own." });
 /** Whether there is a line to a team's relay here. */

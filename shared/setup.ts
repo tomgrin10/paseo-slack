@@ -20,12 +20,12 @@ const said = z.object({ device: z.string().regex(/^[0-9a-f]{32}$/), name: comput
 export const relayPeople = z.object({ people: z.array(said.extend({ owner: z.boolean(), connected: z.boolean() })), asking: z.array(said.extend({ /** The computer that goes when this one is let in, and since when it was in. */ replaces: z.object({ name: computerName, since: z.number() }).optional() })), /** Which one it is. */ version: z.string().max(60).optional() });
 /** This computer in a team's app, behind a relay (docs/relay.md). `why`: the last message that was thrown away, and why. */
 export const relayView = z.object({
-  state: z.enum(["off", "connecting", "joining", "is-this-you", "waiting-for-ok", "connected", "removed", "refused"]), host: z.string(), owner: z.boolean(),
+  state: z.enum(["off", "connecting", "joining", "is-this-you", "waiting-for-ok", "connected", "removed", "refused"]), host: z.string(), owner: z.boolean(), /** Came with a link instead of the line. */ invited: z.boolean(),
   code: z.string().nullable(), account: z.string().nullable(), accountUrl: z.string().nullable(), thrownAway: z.number(), why: z.string().nullable(), lastError: z.string().nullable(),
   /** The owner's computer only. Null: not the owner's, or the relay didn't say. */
   team: z.object({
-    people: z.array(member.extend({ owner: z.boolean(), connected: z.boolean(), url: z.string() })),
-    asking: z.array(member.extend({ url: z.string(), replaces: z.object({ name: z.string(), since: z.number() }).optional() })),
+    people: z.array(member.extend({ owner: z.boolean(), connected: z.boolean(), url: z.string(), /** Whose computer it is, as Slack signed it. Null: they came with a code. */ person: z.string().nullable() })),
+    asking: z.array(member.extend({ url: z.string(), /** They came with a link: what the two people compare, the name Slack signed, how often that account asked in the last day, and whether somebody of the same name is in with another account. */ link: z.object({ code: z.string(), person: z.string(), times: z.number(), twin: z.boolean() }).nullable(), replaces: z.object({ name: z.string(), since: z.number() }).optional() })),
   }).nullable(),
 });
 export type RelayView = z.infer<typeof relayView>;
@@ -45,6 +45,7 @@ export const quickView = z.object({
 export type QuickView = z.infer<typeof quickView>;
 export const shareView = z.object({
   /** Null: by hand, or done. */ quick: quickView.nullable(), /** The key from Slack still has to be deleted there. ended: it does nothing any more. */ keyLeft: z.object({ ended: z.boolean() }).nullable(),
+  /** Others can join with a link. Else the line is the way. */ invite: z.boolean(), /** Slack signed who runs this app: whoever gets a link sees the name. */ runBy: z.string().nullable(),
   /** done: nothing came from Slack yet, and nobody knows whether it arrives. */ unheard: z.boolean(),
   state: z.enum(["none", "making", "starting", "app", "done"]), tokenLink: z.string(), /** Where a token is deleted again. */ tokensPage: z.string(), host: z.string().nullable(), trouble: words.nullable(),
   /** To choose from, when the token is for several. */ accounts: z.array(z.object({ id: z.string(), name: z.string() })),
@@ -57,6 +58,13 @@ export const shareView = z.object({
   update: z.enum(["old", "settling"]).nullable(),
 });
 export type ShareView = z.infer<typeof shareView>;
+/** Joining a team's app with a link (server/relay/joiner.ts). */
+export const joinView = z.object({
+  /** press: the person hasn't said yes. asking: the owner's computer is asked. away: it is off. allow: `link` goes to Slack. code: to be compared with what the owner sees. */
+  step: z.enum(["press", "asking", "away", "allow", "code"]), /** Who runs it, as the link says. */ from: z.string(), team: z.string(), /** The same, signed by Slack. */ by: z.string().nullable(),
+  link: z.string().nullable(), wrong: z.string().nullable(), again: z.boolean(), /** Why the relay isn't there. */ trouble: z.string().nullable(), me: z.object({ user: z.string(), name: z.string() }).nullable(), code: z.string().nullable(),
+});
+export type JoinView = z.infer<typeof joinView>;
 export const setupView = z.object({
   connected: z.boolean(), state: z.enum(["off", "held", "connected", "backoff", "unauthorized"]), reason: z.string().nullable(), lastError: z.string().nullable(), others: z.boolean(),
   team: z.string().nullable(), app: z.string().nullable(), dmUrl: z.string().nullable(), pages: z.object({ app: z.string(), appLevelTokens: z.string(), oauth: z.string(), install: z.string(), appHome: z.string() }),
@@ -75,7 +83,7 @@ export const setupView = z.object({
     /** Who the oldest waits for, and who refused the first, when that is whoever is in its thread and not the chosen one. */ who: z.string().nullable(), refuser: z.string().nullable() }),
   move: moveView,
   /** Null: the app is one's own. */
-  relay: relayView.nullable(), share: shareView,
+  relay: relayView.nullable(), share: shareView, /** Null: nobody is joining with a link. */ join: joinView.nullable(),
 });
 export type SetupView = z.infer<typeof setupView>;
 /** The app that isn't in use now, kept until the person says so (server/apps.ts). */
@@ -107,6 +115,11 @@ export const actInput = z.discriminatedUnion("do", [
   // A team's app. `join`: the line somebody sent. The next three are only a person's: no agent tool has them.
   z.object({ do: z.literal("join"), line: z.string().max(4000) }),
   z.object({ do: z.literal("that-is-me"), yes: z.boolean() }),
+  // With a link: the person joins, or asks once more. Only a person's too.
+  z.object({ do: z.literal("invite-press") }),
+  z.object({ do: z.literal("invite-over") }),
+  /** The owner's: the links that are out there end. */
+  z.object({ do: z.literal("invite-new") }),
   z.object({ do: z.literal("approve"), device: z.string().max(100), user: z.string().max(40) }),
   // One's own relay. Tokens and keys go where they are needed and are kept nowhere here, but for the signing secret.
   z.object({ do: z.literal("share"), token: z.string().max(400), account: z.string().max(40).optional() }),
@@ -129,6 +142,10 @@ export type ActInput = z.infer<typeof actInput>;
 export const teamLineRpc = defineRpc({ name: "slack.team-line", input: z.object({}), output: z.object({ line: z.string().nullable() }) });
 /** Where the person keeps the relay at Cloudflare. Whoever opens it can take it: no view and no agent tool has it. */
 export const claimLinkRpc = defineRpc({ name: "slack.claim-link", input: z.object({}), output: z.object({ url: z.string().nullable() }) });
+/** What to send somebody who joins. It holds no key, and the owner still says yes to each of them. */
+export const inviteLinkRpc = defineRpc({ name: "slack.invite-link", input: z.object({}), output: z.object({ link: z.string().nullable() }) });
+/** Slack's page where the owner lets Slack sign that they run this app. */
+export const sayWhoRpc = defineRpc({ name: "slack.say-who", input: z.object({}), output: z.object({ url: z.string() }) });
 export const actRpc = defineRpc({ name: "slack.act", input: actInput, output: pageView });
 /** The same for the app that is being set up beside the one in use. */
 export const actNextRpc = defineRpc({ name: "slack.act-next", input: actInput, output: pageView });

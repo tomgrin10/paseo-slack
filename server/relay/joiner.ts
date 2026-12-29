@@ -14,9 +14,9 @@ import type { RelayLink } from "./link.ts";
  */
 type Asking = { id: string; a: string; r: string; b?: string; go?: { state: string; until: number; client: string }; /** Slack signed that the owner's keys are theirs. */ by?: string; wrong?: string; /** Who pressed Allow, as Slack signed it. */ me?: { user: string; name: string } };
 type File = { version: 1; invite: Omit<Invite, "word"> & { /** Gone once this computer is in. */ word: string | null }; /** Somebody has to press first: an agent brought the link. */ waits: boolean; keys: PublicKeys | null; asking: Asking | null; /** The number of the last secret from the owner: never an older one again. */ n: number };
-export type JoinView = {
+export type Joining = {
   /** press: waits for the person. asking: the owner's computer is asked. away: it is off. allow: `link` goes to Slack. checking: they were there. code: to be compared. */
-  step: "press" | "asking" | "away" | "allow" | "code"; from: string; team: string; by: string | null; link: string | null; wrong: string | null; me: { user: string; name: string } | null; code: string | null;
+  step: "press" | "asking" | "away" | "allow" | "code"; from: string; team: string; by: string | null; link: string | null; wrong: string | null; /** It can be tried again with the same link. */ again: boolean; me: { user: string; name: string } | null; code: string | null;
 };
 export type JoinerOptions = { directory: string; link: RelayLink; base?: string; now?: () => number; log?: (line: string) => void; /** The signing secret is here, for the first time or a new one. */ onSecret?: (first: boolean) => void };
 /** Asked again when no answer came, and a way to Slack is made anew before it ends. */
@@ -111,11 +111,11 @@ export class Joiner {
     this.o.onSecret?.(first);
   }
 
-  async view(): Promise<JoinView | null> {
+  async view(): Promise<Joining | null> {
     const f = await this.read(), k = f?.asking;
     if (!f?.invite.word) return null;
     const go = k?.go && k.go.until > this.now() ? k.go : null, by = k?.by ?? null;
-    return { step: !k ? "press" : k.me ? "code" : go ? "allow" : this.away ? "away" : "asking", from: f.invite.from, team: f.invite.name, by, wrong: k?.wrong ?? null, me: k?.me ?? null,
+    return { step: !k ? "press" : k.me ? "code" : go ? "allow" : this.away ? "away" : "asking", from: f.invite.from, team: f.invite.name, by, wrong: k?.wrong ?? null, again: k?.wrong !== WHY.dead && k?.wrong !== WHY.refused, me: k?.me ?? null,
       link: go && !k!.me && !k!.wrong ? signInLink({ client: go.client, team: f.invite.team, state: go.state, number: await numberOf(this.team(f), f.keys!, k!.r), back: this.back(f) }) : null,
       code: k?.me ? await codeOf(this.team(f), f.keys!, k.a, k.b!) : null };
   }

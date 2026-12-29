@@ -106,6 +106,10 @@ export class RelayLink {
   /** What Slack signs with, out of the owner's letter. What came before it is brought again. */
   async useSecret(secret: string): Promise<void> { if (!this.me?.invited) return; await this.change({ line: { ...this.me.line, secret } }); this.threwSeen(); this.drop(); this.wake(); }
   isOpen(): boolean { return this.ready; }
+  /** Came with a link, whether it is in or not. */
+  invited(): boolean { return !!this.me?.invited; }
+  /** Came with a link, and the owner's letter with the signing secret isn't here yet. */
+  noSecretYet(): boolean { return !!this.me?.invited && !this.me.line.secret; }
   called(): string { return this.o.name; }
   /** Only for the letters: nobody else needs the private halves. */
   self(): { device: string; keys: Keys } | null { return this.me && { device: this.me.id, keys: this.me.keys }; }

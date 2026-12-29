@@ -12,7 +12,7 @@ import type { Page } from "./settings";
 const TERMS = "https://www.cloudflare.com/terms/", PRIVACY = "https://www.cloudflare.com/privacypolicy/", APPS = "https://api.slack.com/apps";
 
 /** Whether this has been on the page for longer than it should take. */
-function useLong(on: boolean, ms: number): boolean {
+export function useLong(on: boolean, ms: number): boolean {
   const [long, setLong] = useState(false);
   useEffect(() => { setLong(false); if (!on) return; const timer = setTimeout(() => setLong(true), ms); return () => clearTimeout(timer); }, [on, ms]);
   return long;

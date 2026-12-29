@@ -43,6 +43,18 @@ function inTeam(r: NonNullable<SetupView["relay"]>): string {
     default: return `Not connected to the team's relay at ${r.host}, trying again. ${r.lastError ?? ""}`.trim();
   }
 }
+/** With a link: what the user does next. */
+function joins(j: NonNullable<SetupView["join"]>): string {
+  const own = `Only the user can do that, in ${WHERE}.`;
+  if (j.wrong) return `Joining the team's Slack app didn't work. ${j.wrong}`;
+  switch (j.step) {
+    case "press": return `The link is here. ${WHERE} says who runs that app and what they can do, and the user presses Join with Slack. ${own}`;
+    case "asking": return "The computer of whoever runs the app is being asked. That takes a few seconds. Look again.";
+    case "away": return "The computer of whoever runs the app is off, or its Paseo isn't running. It goes on by itself once it is back.";
+    case "allow": return `The user presses Open Slack in ${WHERE}, then Allow. ${own}`;
+    default: return `Slack said who the user is. ${WHERE} shows them a short code, and whoever runs the app sees the same one. The two compare it in person or by phone, never in the chat with this app, and then that person lets this computer in.`;
+  }
+}
 /** The user's own relay for a team. */
 function sharing(s: SetupView["share"]): string | null {
   const why = s.trouble ? `${s.trouble.problem} ${s.trouble.fix}` : "", which = s.accounts.length ? ` Accounts: ${s.accounts.map(a => `${a.name} (${a.id})`).join("; ")}.` : "";
@@ -53,7 +65,7 @@ function sharing(s: SetupView["share"]): string | null {
     case "starting": if (s.answered) return `The relay is at ${s.host} and answers. One more minute, so Slack finds it too. Look again.`;
       return `The relay is at ${s.host}, and its address doesn't answer yet. ${s.late ? `This takes longer than usual. ${s.late.problem} ${s.late.fix}` : "That usually takes 1 to 2 minutes. Look again."}`;
     case "app": return `The relay runs at ${s.host}. Next the user makes the Slack app with the link in ${WHERE}, and installs it. On its Event Subscriptions page the Request URL has to say Verified (if not: Retry), and Enable Events and Delayed Events have to be on and saved.${s.slack ? s.slack.asked ? " Slack found the relay already." : " Slack hasn't found the relay yet." : ""}${s.slack && s.slack.came !== "nothing" ? ` Since the code is shown, ${s.slack.came === "code" ? "another code" : "a message without the code"} came.` : ""} Then its signing secret (Basic Information) and its bot token (Install App) go into ${WHERE}, or are attached as secrets for do: share-app.`;
-    default: return `The team's relay runs from here, at ${s.host}. The user copies the line for the team in ${WHERE} and sends it to people directly. It holds a key, so it never belongs in a chat with an agent.`;
+    default: return `The team's relay runs from here, at ${s.host}. ${s.invite ? `Others join with a link: do: invite gives it, or the user copies it in ${WHERE}. It holds no key, and the user still lets each of them in.` : `The user copies the line for the team in ${WHERE} and sends it to people directly. It holds a key, so it never belongs in a chat with an agent.`}`;
   }
 }
 /** The user does these on the page: they accept Cloudflare's terms, and the key from Slack can change every app they have. */
@@ -80,12 +92,12 @@ export function describe(v: SetupView & Partial<Pick<PageView, "beside">>): stri
     sharing(v.share),
     v.share.keyLeft ? `The key the user made at Slack ${v.share.keyLeft.ended ? "is ended, but still listed there" : "may still work"}. They delete it at the bottom of https://api.slack.com/apps , and say so in ${WHERE}.` : null,
     v.share.update === "old" ? `There is a newer version of the relay. do: share-update, with a Cloudflare token.` : v.share.update ? "The newer relay is there, and Cloudflare switches to it within a few minutes." : null,
-    v.relay ? inTeam(v.relay) : v.share.state !== "none" ? null : !v.connected ? notYet(v)
+    v.join ? joins(v.join) : v.relay ? inTeam(v.relay) : v.share.state !== "none" ? null : !v.connected ? notYet(v)
       : v.state === "connected" ? `Connected to ${v.team} as app ${v.app}.`
         : v.state === "unauthorized" ? `Slack refused a key. ${v.boxes.why ? `${v.boxes.why.problem} ${v.boxes.why.fix}` : ""}`.trim()
           : v.state === "held" ? "Not connected: another plugin has this app at the moment." : `Not connected yet, trying again. ${v.lastError ?? v.reason ?? ""}`.trim(),
     v.relay?.thrownAway ? `${v.relay.thrownAway} from the relay thrown away, because it didn't pass the check that it came from Slack and from the user (${v.relay.why}). Tell the user if this goes on.` : null,
-    v.relay?.team ? [`In the team: ${v.relay.team.people.map(p => `"${p.name}" (${p.user}, ${p.device})${p.connected ? "" : ", not connected"}`).join("; ")}.`, v.relay.team.asking.length ? `Asking to join: ${v.relay.team.asking.map(p => `"${p.name}" (${p.user})${p.replaces ? `, in place of their computer "${p.replaces.name}"` : ""}`).join("; ")}. The names are what the computers call themselves. Only the user can let them in, in ${WHERE}.` : ""].filter(Boolean).join("\n") : null,
+    v.relay?.team ? [`In the team: ${v.relay.team.people.map(p => `"${p.name}" (${p.person ? `${p.person}, ` : ""}${p.user}, ${p.device})${p.connected ? "" : ", not connected"}`).join("; ")}.`, v.relay.team.asking.length ? `Asking to join: ${v.relay.team.asking.map(p => `"${p.name}" (${p.link ? `${p.link.person}, ` : ""}${p.user})${p.replaces ? `, in place of their computer "${p.replaces.name}"` : ""}`).join("; ")}. The names in quotes are what the computers call themselves. Only the user can let them in, in ${WHERE}.` : ""].filter(Boolean).join("\n") : null,
     v.share.unheard ? "Nothing from Slack has arrived yet. The user writes one message to the app. If it doesn't come: on the app's Event Subscriptions page the Request URL has to say Verified (if not: Retry), and Enable Events has to be on and saved." : null,
     v.homeOff ? `The app's Home tab in Slack could show who answers, with a link that opens the agent in Paseo. It is switched off: the user switches on Home Tab at ${v.pages.appHome} .` : null,
     v.others ? "Another program also reads this app with the same keys, so some messages may go there. Only one may." : null,
@@ -104,9 +116,9 @@ export function describe(v: SetupView & Partial<Pick<PageView, "beside">>): stri
   return lines.filter(Boolean).join("\n");
 }
 /** What an agent gets as data: the page without the long manifest, links to make an app, and the code itself. */
-const data = ({ manifest: _m, createLink: _c, code, relay, share, ...v }: SetupView & Partial<Pick<PageView, "beside">>) => ({ ...v, ...(v.beside ? { beside: { other: v.beside.other, can: v.beside.can, next: v.beside.next && { state: v.beside.next.share.state, step: v.beside.next.share.quick?.step ?? null, host: v.beside.next.share.host } } } : {}), share: { state: share.state, step: share.quick?.step ?? null, keyLeft: share.keyLeft, host: share.host, unheard: share.unheard, tokenLink: share.tokenLink, tokensPage: share.tokensPage, update: share.update, late: share.late, slack: share.slack, trouble: share.trouble, accounts: share.accounts }, relay: relay && { ...relay, code: relay.code && "shown in Settings" }, code: code && { state: code.state, expiresAt: code.expiresAt } });
+const data = ({ manifest: _m, createLink: _c, code, relay, share, join, ...v }: SetupView & Partial<Pick<PageView, "beside">>) => ({ ...v, ...(v.beside ? { beside: { other: v.beside.other, can: v.beside.can, next: v.beside.next && { state: v.beside.next.share.state, step: v.beside.next.share.quick?.step ?? null, host: v.beside.next.share.host } } } : {}), share: { state: share.state, step: share.quick?.step ?? null, keyLeft: share.keyLeft, host: share.host, invite: share.invite, runBy: share.runBy, unheard: share.unheard, tokenLink: share.tokenLink, tokensPage: share.tokensPage, update: share.update, late: share.late, slack: share.slack, trouble: share.trouble, accounts: share.accounts }, join: join && { ...join, link: join.link && "shown in Settings", code: join.code && "shown in Settings" }, relay: relay && { ...relay, code: relay.code && "shown in Settings", team: relay.team && { ...relay.team, asking: relay.team.asking.map(({ link, ...a }) => ({ ...a, person: link?.person ?? null })) } }, code: code && { state: code.state, expiresAt: code.expiresAt } });
 
-const LEAVES = "This takes this computer out of the team's Slack app and forgets who it answers. Messages that still wait to be passed on are dropped. To come back, the user needs the line for the team, a new code and another OK.";
+const LEAVES = "This takes this computer out of the team's Slack app and forgets who it answers. Messages that still wait to be passed on are dropped. To come back, the user needs a link or the line for the team, and another OK.";
 /** What can't simply be pressed again: told first, done with `confirm`. */
 const ASKS = {
   "app-other": "This makes the other Slack app the one that answers. Both chats in Slack say so. The one in use now is kept and quiet, and the user can go back.",
@@ -122,19 +134,20 @@ export function slackTools(of: SlackService | Apps) {
     name: "slack_setup", title: "Set up Slack",
     description: "Set up Slack for this Paseo, see how it is doing, or change it. Without `do` it only looks, and says what comes next.",
     input: z.object({
-      do: z.enum(["look", "keys", "code", "chat", "menu", "name", "check", "move", "move-back", "let-go", "disconnect", "join", "remove", "share", "share-app", "share-key", "share-update", "share-stop", "app-other", "app-keep"]).default("look")
-        .describe("keys: connect the app. code: a new one-time code while nobody is connected; the user sees it in Settings, you don't. chat, menu: who gets the messages, or the message menu; chat asks first when somebody is chosen already. check: ask Slack again. join: a team's app, with the line somebody sent the user; also the new line after its key was changed. remove: a computer from the user's own team app. share: one app for a team, through a relay on the user's Cloudflare account. share-app: its two keys. share-key: the app has a new signing secret. share-update: a newer version of that relay. share-stop: take the relay down. app-other: use the user's other Slack app that is kept here, when there is one. app-keep: forget that other one. move, move-back, let-go, disconnect, remove, share, share-key, share-update and share-stop first say what will happen"),
+      do: z.enum(["look", "keys", "code", "chat", "menu", "name", "check", "move", "move-back", "let-go", "disconnect", "join", "invite", "invite-new", "remove", "share", "share-app", "share-key", "share-update", "share-stop", "app-other", "app-keep"]).default("look")
+        .describe("keys: connect the app. code: a new one-time code while nobody is connected; the user sees it in Settings, you don't. chat, menu: who gets the messages, or the message menu; chat asks first when somebody is chosen already. check: ask Slack again. join: a team's app, with the link or the line somebody sent the user; also the new line after its key was changed. invite: the link that others join the user's own team app with. invite-new: the links from before end. remove: a computer from the user's own team app. share: one app for a team, through a relay on the user's Cloudflare account. share-app: its two keys. share-key: the app has a new signing secret. share-update: a newer version of that relay. share-stop: take the relay down. app-other: use the user's other Slack app that is kept here, when there is one. app-keep: forget that other one. move, move-back, let-go, disconnect, invite-new, remove, share, share-key, share-update and share-stop first say what will happen"),
       plugin: z.string().nullable().optional().describe("For chat and menu: a plugin id, as look lists them, or null for nobody"),
       agent: z.string().max(200).optional().describe("For chat, instead of plugin: the id of the agent that gets the messages, or \"me\" for yourself"),
       name: z.string().max(80).optional().describe("For name"),
       appKeyFile: z.string().optional().describe("For keys: the path of the attached secret with the app-level token (xapp-). Never read the file."),
       botKeyFile: z.string().optional().describe("For keys: the path of the attached secret with the bot token (xoxb-). Never read the file."),
+      link: z.string().max(4000).optional().describe("For join: the link somebody sent the user (https://…/join/#…). It holds no key."),
       lineFile: z.string().optional().describe("For join: the path of the attached secret with the line for the team (paseo-slack-team:). Never read the file."),
       tokenFile: z.string().optional().describe("For share, share-update and share-stop: the path of the attached secret with a Cloudflare token. The user makes it with `share.tokenLink`."),
       account: z.string().max(40).optional().describe("For share, when the token is for several Cloudflare accounts: the id of one"),
       secretFile: z.string().optional().describe("For share-app and share-key: the path of the attached secret with the app's signing secret. For share-app the bot token goes into botKeyFile."),
       device: z.string().max(100).optional().describe("For remove: the computer's id, as look lists it"),
-      confirm: z.boolean().optional().describe("The user agreed. For app-other, app-keep, move, move-back, let-go, disconnect, remove, share, share-key, share-update and share-stop, for join with a changed key, and for chat when somebody else gets the messages now"),
+      confirm: z.boolean().optional().describe("The user agreed. For app-other, app-keep, move, move-back, let-go, disconnect, invite-new, remove, share, share-key, share-update and share-stop, for join with a changed key, and for chat when somebody else gets the messages now"),
     }),
     async execute(i, { agent }) {
       const apps = of instanceof Apps ? of : null, service = of instanceof Apps ? of.current : of;
@@ -165,9 +178,24 @@ export function slackTools(of: SlackService | Apps) {
             return a.ok ? done() : no(`${a.problem ?? "Slack refused it."} ${a.fix ?? ""}`.trim());
           }
           case "join":
-            if (!i.lineFile) return no("Ask the user to attach the line for the team as a secret, or to paste it in Settings, Slack.");
+            if (i.link) {
+              // Whatever the person has begun there is theirs.
+              const { join } = await service.setup();
+              if (join && join.step !== "press" && !join.wrong) return no(`The user is joining an app with a link already. ${joins(join)}`);
+              await service.joinWith(i.link); return done();
+            }
+            if (!i.lineFile) return no("Ask the user for the link they were sent (link). If they have a line instead, which begins with paseo-slack-team:, it holds a key: they attach it as a secret (lineFile), or paste it in Settings, Slack.");
             if (!await service.joinFile(i.lineFile, !!i.confirm)) return ask("This computer is in that app already, and the line has another key. From then on it takes only messages signed with the new key. Do this only if whoever runs the app said they changed it.");
             return done();
+          case "invite": {
+            const link = await service.inviteLink();
+            return link ? { text: `The link to join the user's team app: ${link}\nWhoever gets it opens it, or pastes it in their own Paseo, in ${WHERE}. It holds no key, so it can go into a channel. The user lets each of them in, in ${WHERE}.`, structuredContent: { done: true, link } }
+              : no(`There is no link for this app. ${(await service.setup()).relay?.owner ? `The user copies the line for the team in ${WHERE}, and sends it to people directly.` : "Only whoever runs a team's app can invite others."}`);
+          }
+          case "invite-new":
+            if (!(await service.setup()).share.invite) return no("There is no link for this app.");
+            if (!i.confirm) return ask("The links that were sent out so far end, and whoever wants to join needs the new one. Nobody who is in is affected.");
+            await service.act({ do: "invite-new" }); return done("The links from before don't work any more. do: invite gives the new one.");
           case "share": {
             const v = await service.setup();
             if (!i.tokenFile) return no(`Easiest: the user opens ${WHERE}, Share one app with my team, and presses Set it up. That needs no token. Or they open ${v.share.tokenLink} , create the token and attach it as a secret.`);
@@ -195,8 +223,8 @@ export function slackTools(of: SlackService | Apps) {
           }
           case "share-key":
             if (!i.secretFile) return no("Ask the user to open the app's page in Slack, Basic Information, App Credentials, and to press Regenerate beside the Signing Secret. Then they attach the new one as a secret (secretFile), or paste it in Settings, Slack.");
-            if (!i.confirm) return ask("This changes the key every Paseo in the team checks messages with, for after somebody was removed or the line got into the wrong hands. The user has to have made the new signing secret in Slack already. Until a teammate pastes the new line, which the user sends them, what they write in Slack isn't passed on.");
-            await service.shareKeyFile(i.secretFile); return done("The key is changed. Now the user copies the new line and sends it to everybody in the team.");
+            if (!i.confirm) return ask("This changes the key every Paseo in the team checks messages with, for after somebody was removed or the line got into the wrong hands. The user has to have made the new signing secret in Slack already. Whoever joined with a link gets the new key by itself. The others need the new line, which the user sends them: until they paste it, what they write in Slack isn't passed on.");
+            await service.shareKeyFile(i.secretFile); return done("The key is changed. Whoever joined with a link has it already, or gets it once their Paseo runs. The user copies the new line and sends it to the others.");
           case "share-stop":
             if (!i.confirm) return ask(`This takes the team's Slack app away from everybody: the relay is deleted with every message that still waits in it. ${i.tokenFile ? "" : "Without a Cloudflare token (tokenFile) it is only forgotten here, and stays on the user's Cloudflare account."}`.trim());
             { const { share } = await service.setup(); await service.shareStopFile(i.tokenFile ?? null); return done(i.tokenFile ? tokenOver(share) : null); }
@@ -204,7 +232,7 @@ export function slackTools(of: SlackService | Apps) {
             if (!i.device) return no("Say which computer, by its id.");
             const p = (await service.setup()).relay?.team?.people.find(p => p.device === i.device);
             if (!p) return no("No such computer in the team.");
-            if (!i.confirm) return ask(`This removes ${p.name} (${p.user}) from the team's Slack app. What they write there reaches nobody then. To come back they need a new code and the user's OK. They still have the line with the app's key, until it is changed (do: share-key).`);
+            if (!i.confirm) return ask(`This removes ${p.name} (${p.user}) from the team's Slack app. What they write there reaches nobody then. To come back they need the user's OK again. They still have the app's key, until it is changed (do: share-key).`);
             await service.act({ do: "remove", device: i.device }); return done();
           }
           case "move": case "move-back": case "let-go": case "disconnect":

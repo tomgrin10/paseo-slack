@@ -2,11 +2,13 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
+import { readInvite } from "../shared/relay/invite.ts";
 import { teamLineRpc, type ActInput, type RelayView, type SetupView } from "../shared/setup.ts";
 import { appName } from "../shared/slack.ts";
 import { Create } from "./create";
 import { Button, errorText } from "./kit";
 import { Busy, Card, Code, Lines, Link, open, row, Step, Warning, type Kit } from "./parts";
+import { AsksWithLink, InviteLink, TheirOk, TRUST, WhoYouAre } from "./invite";
 import { KeyLeft, Quick } from "./quick";
 import { Back, Secret, useSend } from "./send";
 import type { Page } from "./settings";
@@ -15,7 +17,7 @@ import type { Page } from "./settings";
 export const joining = (v: SetupView): boolean => v.relay?.state === "joining" || v.relay?.state === "is-this-you";
 /** Why this computer isn't in it any more. Null: it is, or it isn't known yet. */
 export const outWords = (r: RelayView): string | null => r.state === "removed" ? "You aren't in this app any more: somebody took this computer out, or the app was stopped."
-  : r.state === "refused" ? r.lastError === "replaced" ? "Another Paseo is connected as this computer. Did you copy its files?" : "This app doesn't know this computer any more. If your team has a new line, leave and join with that one." : null;
+  : r.state === "refused" ? r.lastError === "replaced" ? "Another Paseo is connected as this computer. Did you copy its files?" : "This app doesn't know this computer any more. If your team has a new link or line, leave and join with that one." : null;
 export function thrownWords(r: RelayView): string {
   const one = r.thrownAway === 1;
   if (r.why === "signature" && !r.owner) return `${one ? "A message" : `${r.thrownAway} messages`} came that ${one ? "doesn't" : "don't"} fit your team's line, so ${one ? "it wasn't" : "they weren't"} passed on. The key was probably changed. Ask whoever runs the app for the new line and paste it here.`;
@@ -55,23 +57,25 @@ function SayHello(p: Page) {
   </View>;
 }
 
-/** Somebody sent a line. Paste it, send the code, and whoever runs the app says yes. */
+/** Somebody sent a link, or a line. With a link Slack says who this is, with a line a code does. Then whoever runs the app says yes. */
 export function Join({ onBack, ...p }: Page & { onBack: () => void }) {
-  const { kit, v, act } = p, { theme, compact, t } = kit, [line, setLine] = useState(""), s = useSend(p), at = v.relay ? 2 : 1;
-  const join = async () => { if (line.trim() && !s.busy && await s.send({ do: "join", line: line.trim() }, "slack-join-go")) setLine(""); };
+  const { kit, v, act } = p, { theme, compact, t } = kit, [line, setLine] = useState(""), s = useSend(p), j = v.join, at = j ? j.step === "code" && !j.wrong ? 3 : 2 : v.relay ? 2 : 1;
+  const join = async (x = line.trim()) => { if (x && !s.busy && await s.send({ do: "join", line: x }, "slack-join-go")) setLine(""); };
+  // A link does nothing by itself: the next step says whose it is and asks.
+  const typed = (x: string) => { setLine(x); s.clear(); if (readInvite(x)) void join(x.trim()); };
   return <>
     <SettingsSection title="Join your team's app"><Card kit={kit} testID="slack-join">
-      <Step kit={kit} n={1} first title="Paste your team's line" state={at === 1 ? "now" : "done"} testID="slack-join-1" hint={at === 1 ? "Whoever set the app up can copy it in their Paseo. You need no Slack admin and no keys." : undefined}
-        right={at === 2 ? <Button theme={theme} compact={compact} small kind="ghost" title="Start over" {...act.on("slack-join-over", { do: "disconnect" })} testID="slack-join-over" /> : undefined}>{at === 1 && <>
-          <Warning kit={kit} testID="slack-join-trust" words="Whoever runs the app can read what you write to it, and can write to your agents in your name. Join only if you would let them use your computer." />
-          <Secret kit={kit} label="The line" shape="paseo-slack-team:…" value={line} onChange={x => { setLine(x); s.clear(); }} onSubmit={() => void join()} busy={s.busy} wrong={!!s.wrong} testID="slack-line" />
+      <Step kit={kit} n={1} first title="Paste the link you got" state={at === 1 ? "now" : "done"} testID="slack-join-1" hint={at === 1 ? "Whoever runs the app can copy it in their Paseo. You need no Slack admin and no keys. If they sent a line that begins with paseo-slack-team, paste that." : undefined}
+        right={at > 1 ? <Button theme={theme} compact={compact} small kind="ghost" title="Start over" {...act.on("slack-join-over", { do: "disconnect" })} testID="slack-join-over" /> : undefined}>{at === 1 && <>
+          <Warning kit={kit} testID="slack-join-trust" words={TRUST} />
+          <Secret kit={kit} label="The link" shape="https://…" value={line} onChange={typed} onSubmit={() => void join()} busy={s.busy} wrong={!!s.wrong} testID="slack-line" />
           {s.wrong && <Warning kit={kit} tone="danger" testID="slack-join-wrong" words={s.wrong} />}
           <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Join" {...s.on("slack-join-go", !line.trim())} onPress={() => void join()} /></View>
         </>}</Step>
-      <Step kit={kit} n={2} title="Say hello" state={at === 2 ? "now" : "later"} testID="slack-join-2">{at === 2 && <>
+      <Step kit={kit} n={2} title={v.relay && !j ? "Say hello" : "Show that it's you"} state={at === 2 ? "now" : at > 2 ? "done" : "later"} testID="slack-join-2">{at === 2 && j ? <WhoYouAre {...p} j={j} /> : at === 2 && <>
         {v.relay!.thrownAway > 0 && v.relay!.why === "signature" && <Warning kit={kit} testID="slack-join-old-line" words="A message came that doesn't fit this line. If you just sent the code, ask for a new line: this one is probably old." />}
         <SayHello {...p} /></>}</Step>
-      <Step kit={kit} n={3} title="Get their OK" state="later" hint="Whoever runs the app lets you in." />
+      <Step kit={kit} n={3} title="Get their OK" testID="slack-join-3" state={at === 3 ? "now" : "later"} hint={at === 3 ? undefined : "Whoever runs the app lets you in."}>{at === 3 && <TheirOk kit={kit} j={j!} />}</Step>
     </Card></SettingsSection>
     {at === 1 && <Back kit={kit} onBack={onBack} />}
   </>;
@@ -173,7 +177,7 @@ function AppKeys({ onDone, ...p }: Page & { onDone: () => void }) {
 
 /** The owner's: the line to send, who asks, and who is in. */
 export function People(p: Page) {
-  const { kit, v, act } = p, { theme, compact, t } = kit, c = theme.colors, toast = useToast(), ask = useRpc(teamLineRpc), team = v.relay!.team, [sure, setSure] = useState<string | null>(null);
+  const { kit, v, act } = p, { theme, compact, t } = kit, c = theme.colors, toast = useToast(), ask = useRpc(teamLineRpc), team = v.relay!.team, [sure, setSure] = useState<string | null>(null), [byLine, setByLine] = useState(false);
   const copy = async () => { try { const { line } = await ask({}); if (line) kit.copy(line); else toast.error("There is no line yet."); } catch (error) { toast.error(errorText(error)); } };
   // Every row has the same buttons, so the computer is part of which one it is.
   const on = (device: string, a: ActInput) => { const o = act.on(`${a.do}-${device}`, a); return { ...o, onPress: () => { setSure(null); o.onPress(); } }; };
@@ -182,17 +186,19 @@ export function People(p: Page) {
   return <SettingsSection title="Your team"><View style={{ gap: 12 }}>
     <KeyLeft {...p} />
     {!!team?.asking.length && <Card kit={kit} testID="slack-asking">
-      {team.asking.map((a, n) => line(a.device, `${a.name} wants to join`, <Text style={t.meta}><Link kit={kit} title="See whose Slack account it is" url={a.url} /> before you let them in.{a.replaces ? ` This replaces their computer ${a.replaces.name}, in since ${day(a.replaces.since)}. If they didn't tell you about it, ask them first.` : ""}</Text>, <>
-        <Button theme={theme} compact={compact} kind="primary" title="Let them in" {...on(a.device, { do: "approve", device: a.device, user: a.user })} testID="slack-approve" />
-        <Button theme={theme} compact={compact} title="Not now" {...on(a.device, { do: "remove", device: a.device })} testID="slack-refuse" /></>, n === 0))}
+      {team.asking.map((a, n) => line(a.device, `${a.link?.person ?? a.name} wants to join`, a.link ? <AsksWithLink kit={kit} a={{ ...a, link: a.link }} /> : <Text style={t.meta}><Link kit={kit} title="See whose Slack account it is" url={a.url} /> before you let them in.{a.replaces ? ` This replaces their computer ${a.replaces.name}, in since ${day(a.replaces.since)}. If they didn't tell you about it, ask them first.` : ""}</Text>, <>
+        <Button theme={theme} compact={compact} kind="primary" title={a.link ? "It's the same, let them in" : "Let them in"} {...on(a.device, { do: "approve", device: a.device, user: a.user })} testID="slack-approve" />
+        <Button theme={theme} compact={compact} title={a.link ? "No" : "Not now"} {...on(a.device, { do: "remove", device: a.device })} testID="slack-refuse" /></>, n === 0))}
     </Card>}
     <Card kit={kit} testID="slack-invite">
-      <View style={{ gap: 2 }}><Text style={t.label}>Invite somebody</Text><Text style={t.meta}>Everybody pastes the same line in their own Paseo, in Settings, Slack, under Join it. You let each of them in here. There is a key in it, so send it to people directly, not to a channel.</Text></View>
-      <View style={row}><Button theme={theme} compact={compact} kind={team?.asking.length ? "secondary" : "primary"} icon="Copy" title="Copy the line" onPress={() => void copy()} testID="slack-copy-line" /></View>
+      {v.share.invite && <InviteLink {...p} first={!team?.asking.length} />}
+      {v.share.invite && <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={byLine ? "ChevronDown" : "ChevronRight"} title="Use a code instead" onPress={() => setByLine(!byLine)} testID="slack-line-open" /></View>}
+      {(byLine || !v.share.invite) && <><View style={{ gap: 2 }}>{!v.share.invite && <Text style={t.label}>Invite somebody</Text>}<Text style={t.meta}>{v.share.invite ? "For when Slack doesn't let them join with the link. They paste this line in their own Paseo, in Settings, Slack, under Join it, and send the app a code." : "Everybody pastes the same line in their own Paseo, in Settings, Slack, under Join it. You let each of them in here."} There is a key in it, so send it to people directly, not to a channel.</Text></View>
+        <View style={row}><Button theme={theme} compact={compact} kind={v.share.invite || team?.asking.length ? "secondary" : "primary"} icon="Copy" title="Copy the line" onPress={() => void copy()} testID="slack-copy-line" /></View></>}
       <ChangeKey {...p} />
     </Card>
     <Card kit={kit} testID="slack-people">{!team ? <Busy kit={kit} words="Asking the relay who is in" />
-      : [...team.people].sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name)).map((m, n) => line(m.device, m.name, sure === m.device ? <Text style={t.meta} testID="slack-remove-what">They keep your team's line, with the key in it. After removing them, change the key above, so it is worth nothing to them.</Text> : <Text style={t.meta}>{m.owner ? "You" : m.connected ? "Connected" : "Away. Messages wait up to a day."}{m.owner ? null : <>{"  "}<Link kit={kit} title="Slack account" url={m.url} /></>}</Text>,
+      : [...team.people].sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name)).map((m, n) => line(m.device, m.person ? `${m.person}, ${m.name}` : m.name, sure === m.device ? <Text style={t.meta} testID="slack-remove-what">They still have the app's key. After removing them, change the key above, so it is worth nothing to them.</Text> : <Text style={t.meta}>{m.owner ? "You" : m.connected ? "Connected" : "Away. Messages wait up to a day."}{m.owner ? null : <>{"  "}<Link kit={kit} title="Slack account" url={m.url} /></>}</Text>,
         m.owner ? null : sure === m.device
           ? <><Button theme={theme} compact={compact} kind="primary" title="Yes, remove" {...on(m.device, { do: "remove", device: m.device })} testID="slack-remove-yes" /><Button theme={theme} compact={compact} title="Keep" disabled={act.doing !== null} onPress={() => setSure(null)} /></>
           : <Button theme={theme} compact={compact} title="Remove" accessibilityLabel={`Remove ${m.name}`} {...on(m.device, { do: "remove", device: m.device })} onPress={() => setSure(m.device)} testID="slack-remove" />, n === 0))}</Card>
@@ -206,9 +212,9 @@ function ChangeKey(p: Page) {
   const go = async () => { if (secret.trim() && !s.busy && await s.send({ do: "share-key", secret: secret.trim() }, "slack-key-go")) { setSecret(""); setOpen(false); setDone(true); } };
   return <View style={{ gap: 10 }} testID="slack-change-key">
     <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={open_ ? "ChevronDown" : "ChevronRight"} title="Change the key" onPress={() => { setOpen(!open_); setDone(false); }} testID="slack-key-open" /></View>
-    {done && <View testID="slack-key-done" accessibilityLiveRegion="polite" style={{ flexDirection: "row", gap: 8 }}><View style={{ paddingTop: 2 }}><Icon name="Check" size={13} color={theme.colors.statusSuccess} /></View><Text style={[t.meta, { flex: 1, minWidth: 0, color: theme.colors.foreground }]}>The key is changed. Copy the new line and send it to everybody. Until they paste it, what they write in Slack isn't passed on.</Text></View>}
+    {done && <View testID="slack-key-done" accessibilityLiveRegion="polite" style={{ flexDirection: "row", gap: 8 }}><View style={{ paddingTop: 2 }}><Icon name="Check" size={13} color={theme.colors.statusSuccess} /></View><Text style={[t.meta, { flex: 1, minWidth: 0, color: theme.colors.foreground }]}>The key is changed. Whoever joined with a link gets it by itself. Copy the new line and send it to the others. Until they paste it, what they write in Slack isn't passed on.</Text></View>}
     {open_ && <>
-      <Text style={t.meta}>Do this after you removed somebody, or when the line got into the wrong hands. Everybody else stays in and pastes the new line once.</Text>
+      <Text style={t.meta}>Do this after you removed somebody, or when the line got into the wrong hands. Everybody else stays in. Whoever joined with a link gets the new key by itself, the others paste the new line once.</Text>
       <Lines kit={kit} lines={["Open your app in Slack. Under Basic Information, App Credentials, press Regenerate beside the Signing Secret.", "Copy the new one and paste it here right away. Until then nobody's messages are passed on."]} />
       <View style={row}><Link kit={kit} title="Open your Slack apps" url={v.pages.app} /></View>
       <Secret kit={kit} label="New signing secret" shape="32 letters and digits" value={secret} onChange={x => { setSecret(x); s.clear(); }} onSubmit={() => void go()} busy={s.busy} wrong={!!s.wrong} testID="slack-key-secret" />

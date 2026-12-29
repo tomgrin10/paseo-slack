@@ -13,8 +13,8 @@ import type { RelayLink } from "./link.ts";
  */
 type State = { state: string; until: number };
 type Asks = { id: string; device: string; keys: PublicKeys; name: string; hash: string; r: string; b: string; at: number; a?: string; states: State[]; /** As Slack signed it. */ user?: string; person?: string; /** Slack's answer, until the computer has it. */ token?: string; /** The relay knows it too, and the person was told in Slack. */ told?: true };
-type In = { device: string; keys: PublicKeys; name: string; user: string; person: string; at: number; /** The number of the secret it was sent. */ sent: number };
-type File = { version: 1; word: string; /** Of the secret: counts up with every new one and with everybody let in. */ n: number; /** Slack's signed answer about the owner. */ by?: { token: string; name: string }; me?: State; asks: Asks[]; list: In[]; /** Who asked, and when, for the last day. */ lately: { user: string; at: number }[] };
+type In = { device: string; keys: PublicKeys; name: string; user: string; person: string; at: number; /** Of the signing secret it was sent, so another one is noticed. */ has: string };
+type File = { version: 1; word: string; /** Of the letters with the secret: a number is never used twice. */ n: number; /** Of the signing secret the links are for. */ key?: string; /** Slack's signed answer about the owner. */ by?: { token: string; name: string }; me?: State; asks: Asks[]; list: In[]; /** Who asked, and when, for the last day. */ lately: { user: string; at: number }[] };
 export type Asking = { device: string; code: string; person: string; /** How often as this account in the last day, with this one. */ times: number; /** Somebody in with the same name and another account. */ twin: boolean };
 export type DoorOptions = { directory: string; link: RelayLink; client: () => Promise<{ app: string; id: string; secret: string } | null>; /** The computer's name. */ base?: string; now?: () => number; log?: (line: string) => void };
 const GO_MS = 10 * 60_000, KEEP_MS = 24 * 60 * 60_000, MAX_ASKS = 50, FEW_MS = 10 * 60_000, FEW = 100, LETTER = 12_000;
@@ -37,7 +37,7 @@ export class Door {
   /** What to send. It holds no key; with it somebody can ask to join. */
   invite(from: string): Promise<string | null> { return this.one(async () => {
     if (!await this.can()) return null;
-    const f = await this.mine(), l = this.o.link.lineOf()!; if (!await this.read()) await this.save(f);
+    const f = await this.keyed(await this.mine()), l = this.o.link.lineOf()!;
     return writeInvite({ url: l.url, relayKey: l.relayKey, door: l.door, owner: this.team().owner, app: l.app, team: l.team, name: l.name ?? l.team, from: f.by?.name ?? (plain(from) || "Somebody"), word: f.word });
   }); }
   /** The links that are out there are worth nothing from now on. Whoever was asking has to ask with the new one. */
@@ -119,7 +119,7 @@ export class Door {
     const f = await this.read(), a = f?.asks.find(x => x.device === device && x.user);
     if (f && a) {
       if (a.user !== user) throw new Error("That is another account than the one that asked. Look again.");
-      await this.save({ ...f, asks: f.asks.filter(x => x !== a), list: [...f.list.filter(x => x.user !== user && x.device !== device), { device, keys: a.keys, name: a.name, user, person: a.person!, at: this.now(), sent: 0 }] });
+      await this.save({ ...f, asks: f.asks.filter(x => x !== a), list: [...f.list.filter(x => x.user !== user && x.device !== device), { device, keys: a.keys, name: a.name, user, person: a.person!, at: this.now(), has: "" }] });
       await this.deliver();
     }
     await this.o.link.approve(device, user);
@@ -131,22 +131,32 @@ export class Door {
     await this.one(async () => { const f = await this.read(); if (f) await this.save({ ...f, asks: f.asks.filter(x => x.device !== device), list: f.list.filter(x => x.device !== device), ...(f.list.some(x => x.device === device) ? { word: random(16) } : {}) }); });
     await this.o.link.remove(device);
   }
-  /** The app has another signing secret: everybody on the own list gets it, sealed for them. */
-  newKey(): Promise<void> { return this.one(async () => { const f = await this.read(); if (!f) return; await this.save({ ...f, word: random(16), asks: [], list: f.list.map(x => ({ ...x, sent: 0 })) }); await this.deliver(); }); }
+  /** The app has another signing secret: everybody on the own list gets it, sealed for them, and the links from before end. */
+  newKey(): Promise<void> { return this.one(() => this.deliver()); }
+  /** Another secret than the links were made for, also when Paseo stopped right after it was changed. */
+  private async keyed(f: File): Promise<File> {
+    const key = await sha256(this.o.link.lineOf()!.secret);
+    if (f.key === key) return f;
+    const next: File = { ...f, key, ...(f.key ? { word: random(16), asks: [] } : {}) };
+    await this.save(next); return next;
+  }
   /** Connected: whatever Paseo's stop left undone. */
   ready(): Promise<void> { return this.one(async () => {
-    const f = await this.read(); if (!f) return;
+    if (!await this.read()) return;
     await this.deliver();
+    const f = (await this.read())!;
     for (const a of f.asks) if (a.user && !a.told) await this.vouch(a);
     for (const s of [...f.asks.flatMap(a => a.states), ...(f.me ? [f.me] : [])]) if (s.until > this.now()) { const b = await this.o.link.expect(s.state); if (b.code || b.error) void this.came(s.state, b); }
   }); }
   private async deliver(): Promise<void> {
-    for (const x of (await this.read())?.list ?? []) if (!x.sent) {
+    const was = await this.read(); if (!was || !this.o.link.lineOf()) return;
+    const { key, list } = await this.keyed(was);
+    for (const x of list) if (x.has !== key) {
       const f = (await this.read())!, l = this.o.link.lineOf()!, n = f.n + 1;
       // Counted first: a number is never used twice.
       await this.save({ ...f, n });
       await this.say(x, { t: "in", n, app: l.app, team: l.team, user: x.user, secret: l.secret });
-      const now = (await this.read())!; await this.save({ ...now, list: now.list.map(y => y.device === x.device ? { ...y, sent: n } : y) });
+      const now = (await this.read())!; await this.save({ ...now, list: now.list.map(y => y.device === x.device ? { ...y, has: key! } : y) });
     }
   }
   /** Slack signs whose app it is, so that whoever gets a link can see it. */

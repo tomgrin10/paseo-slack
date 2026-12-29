@@ -11,7 +11,8 @@ export const CLOUDFLARE_API = "https://api.cloudflare.com/client/v4";
 /** The relay this plugin brings: a number that only goes up, and what the code is. */
 export const CURRENT = `${RELAY_NUMBER}.${RELAY_VERSION}`;
 /** Whether the plugin's relay is newer than that one. One that doesn't say its version is from before it had one. */
-export const isOlder = (version: string): boolean => version !== CURRENT && Number(/^(\d{1,9})\.\w+$/.exec(version)?.[1] ?? 0) <= RELAY_NUMBER;
+export const relayNumber = (version: string): number => Number(/^(\d{1,9})\.\w+$/.exec(version)?.[1] ?? 0);
+export const isOlder = (version: string): boolean => version !== CURRENT && relayNumber(version) <= RELAY_NUMBER;
 /** Newer engines keep to how things were on this day. */
 const COMPATIBLE = "2026-12-01", TIMEOUT_MS = 30_000;
 /** Cloudflare's page for a new token with the right permissions filled in: put a Worker there, and read which accounts there are. */
