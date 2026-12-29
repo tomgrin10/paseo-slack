@@ -584,6 +584,7 @@ export class SlackService {
       case "share-stop": return this.shareStop(a.token?.trim() ?? null);
       case "approve": this.asking.at = 0; await this.link.approve(a.device, a.user); return;
       case "remove": this.asking.at = 0; await this.link.remove(a.device); return;
+      case "thrown-seen": this.link.threwSeen(); return;
       case "check": if ((await this.line.info()).relay) { if (this.link.status().state !== "connected") await this.connect(); return; } if (await this.line.connected()) { await this.line.refreshScopes().catch(() => undefined); if (this.socket.status().state !== "connected") { await this.connect(); this.socket.wake(); } } return;
       case "disconnect": return this.disconnect();
     }

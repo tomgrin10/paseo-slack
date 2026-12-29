@@ -71,6 +71,8 @@ export const actInput = z.discriminatedUnion("do", [
   z.object({ do: z.literal("check") }),
   /** Let go of the messages that whoever gets them refuses. */
   z.object({ do: z.literal("let-go") }),
+  /** Read that messages from the relay were thrown away. */
+  z.object({ do: z.literal("thrown-seen") }),
   z.object({ do: z.literal("disconnect") }),
   // A team's app. `join`: the line somebody sent. The next three are only a person's: no agent tool has them.
   z.object({ do: z.literal("join"), line: z.string().max(4000) }),

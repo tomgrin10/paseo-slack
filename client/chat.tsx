@@ -100,7 +100,7 @@ function Forward({ look, f }: { look: Look; f: Seen["forwards"][number] }) {
   </View></Beside>;
 }
 function Message({ look, m, many }: { look: Look; m: Seen; many: boolean }) {
-  const { meta, c } = look;
+  const { meta, c } = look, shown = m.pictures.length + m.forwards.reduce((n, f) => n + f.pictures.length, 0);
   return <View style={{ gap: 8 }}>
     {m.question ? <Beside look={look} rtl={isRtl(m.question)}><Words look={look} text={m.question} quiet /></Beside> : null}
     {m.question ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><Icon name="Check" size={14} color={c.foregroundMuted} /><Text selectable style={[look.body, { flexShrink: 1 }]}>You chose <Text style={{ fontWeight: "700" }}>{m.words}</Text></Text></View>
@@ -108,7 +108,7 @@ function Message({ look, m, many }: { look: Look; m: Seen; many: boolean }) {
     {m.forwards.map((f, n) => <Forward key={n} look={look} f={f} />)}
     {m.pictures.length ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>{m.pictures.map((p, n) => <Picture key={n} look={look} picture={p} />)}</View> : null}
     {m.clip ? <Clip look={look} clip={m.clip} /> : null}
-    {m.unchecked ? <Text testID="slack-unchecked" style={meta}>{`Not checked: ${m.clip ? m.pictures.length || m.forwards.some(f => f.pictures.length) ? "the files" : "the voice message" : "the pictures"} came through your team's relay.`}</Text> : null}
+    {m.unchecked ? <Text testID="slack-unchecked" style={meta}>{`Not checked: ${m.clip ? shown ? "the files" : "the voice message" : shown === 1 ? "the picture" : "the pictures"} came through your team's relay.`}</Text> : null}
     {m.missing ? <Text style={meta}>{`Only in Slack: ${m.missing}.`}</Text> : null}
     {many ? <Where look={look} m={m} /> : null}
   </View>;

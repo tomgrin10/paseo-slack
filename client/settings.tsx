@@ -153,13 +153,14 @@ function Connected(p: Page) {
     {!v.person && !refused ? <SettingsSection title="Set up Slack"><Guide {...p} /></SettingsSection> : <SettingsSection title="Slack"><Card kit={kit} testID="slack-status">
       <View style={{ ...row, flexWrap: compact ? "wrap" : "nowrap" }}>
         <View style={{ flex: 1, minWidth: compact ? "100%" : 0 }}><Status kit={kit} v={v} /></View>
-        {v.person && v.dmUrl && !refused && <Button theme={theme} compact={compact} icon="ExternalLink" title="Open the chat" onPress={() => open(v.dmUrl!)} testID="slack-open-dm" />}
+        {v.person && v.dmUrl && !refused && !(r && outWords(r)) && <Button theme={theme} compact={compact} icon="ExternalLink" title="Open the chat" onPress={() => open(v.dmUrl!)} testID="slack-open-dm" />}
       </View>
       {v.others && v.state === "connected" && <Warning kit={kit} testID="slack-others" words="Another program is connected to this app with the same tokens, so some of your messages go there. Disconnect it there, or make new tokens in Slack." />}
       {v.waiting.count > 0 && <Warning kit={kit} testID="slack-waiting" words={`${v.waiting.count === 1 ? "1 message has been waiting" : `${v.waiting.count} messages wait, the oldest`} for ${ago(v.waiting.oldest!)}. ${v.waiting.who ? `${v.waiting.who}, whose thread it is in, hasn't taken it yet.` : v.chat ? v.chat.there ? `${v.chat.label} hasn't taken ${v.waiting.count === 1 ? "it" : "them"} yet.` : v.chat.agent ? `${v.chat.label} is archived. Choose somebody else below.` : `${v.chat.label} isn't running.` : "Choose below who gets your messages."}`} />}
       {v.waiting.refused > 0 && <Warning kit={kit} testID="slack-refused" words={`${v.waiting.refuser ?? v.chat?.label ?? "Nobody"} refused ${v.waiting.refused === 1 ? "1 message" : `${v.waiting.refused} messages`}. ${v.waiting.refused === 1 ? "It is" : "They are"} kept and tried again now and then.`} />}
       {v.waiting.refused > 0 && <View style={row}><Button theme={theme} compact={compact} title={v.waiting.refused === 1 ? "Stop trying it" : "Stop trying them"} loading={act.doing === "let-go"} onPress={() => act.run({ do: "let-go" })} testID="slack-let-go" /></View>}
       {r && r.thrownAway > 0 && r.state === "connected" && <Warning kit={kit} testID="slack-thrown-away" words={thrownWords(r)} />}
+      {r && r.thrownAway > 0 && r.state === "connected" && <View style={row}><Button theme={theme} compact={compact} title="OK" accessibilityLabel="OK, I read it" loading={act.doing === "thrown-seen"} onPress={() => act.run({ do: "thrown-seen" })} testID="slack-thrown-seen" /></View>}
       {r && outWords(r) && <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Ask to join again" loading={act.doing === "code"} onPress={() => act.run({ do: "code" })} testID="slack-join-again" /></View>}
       {refused && <Keys kit={kit} v={v} onView={p.onView} only={refused} />}
       {!refused && v.code && <Hello {...p} />}

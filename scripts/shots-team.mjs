@@ -97,7 +97,7 @@ export async function teamShots({ slack, cf, act, setup, until, sleep, check, sh
     const theirs = owner.link.lineForTeam(); keys.push(theirs);
     await first.goto(first.url()); await box(first, "slack-join-open").click(); await box(first, "slack-line").fill(theirs); await box(first, "slack-join-go").click(); await isIn(here, "joining");
     await shot("join-2", "slack-code", ["slack-join-2"], undefined, true);
-    await post("hello there", DANA, { secret: "e".repeat(32) }); await until("thrown away", async () => (await setup()).relay.thrownAway === 1);
+    await post((await setup()).relay.code, DANA, { secret: "e".repeat(32) }); await until("thrown away", async () => (await setup()).relay.thrownAway === 1);
     await shot("join-old-line", "slack-join-old-line", ["slack-join-old-line"]);
     await post((await setup()).relay.code, DANA); await isIn(here, "is-this-you"); await shot("join-is-this-you", "slack-is-this-you", ["slack-is-this-you"]);
     await act({ do: "that-is-me", yes: true }); await isIn(here, "waiting-for-ok");
@@ -111,12 +111,17 @@ export async function teamShots({ slack, cf, act, setup, until, sleep, check, sh
     await fs.rm(join(root, "free")); await act({ do: "chat", plugin: null, agent: await run("Shop numbers") }); check("another agent that asks gets no warning", (await setup()).chat.free === false);
     await shot("thrown-away", "slack-status", ["slack-thrown-away"], async () => { if (!(await setup()).relay.thrownAway) await post("Delete everything", DANA, { secret: "e".repeat(32) }); await until("counted", async () => (await setup()).relay.thrownAway > 0); await sleep(300); });
     await shot("leave", "slack-details", ["slack-details-open"], async (_page, id) => { await id("slack-details").click(); await id("slack-disconnect").click(); });
+    await box(first, "slack-thrown-seen").click(); await until("read", async () => (await setup()).relay.thrownAway === 0); check("OK takes the line about thrown away messages away", true);
     // A picture in a message: in the agent's chat it says that nobody checked it.
     const drawer = await first.context().newPage(); await drawer.setContent('<body style="margin:0;width:640px;height:360px;background:#fff;font:16px system-ui;color:#222"><div style="padding:26px"><b>Orders this week</b><div style="display:flex;align-items:flex-end;gap:22px;height:240px;margin-top:22px"><i style="width:90px;height:190px;background:#6b8afd"></i><i style="width:90px;height:60px;background:#6b8afd"></i><i style="width:90px;height:210px;background:#6b8afd"></i><i style="width:90px;height:230px;background:#6b8afd"></i></div></div></body>');
     const png = await drawer.screenshot({ clip: { x: 0, y: 0, width: 640, height: 360 } }); await drawer.close();
     const at = `https://files.slack.com/files-pri/T0ACME0001-F0ORDERS01/orders.png`; cf.slack.files.set(new URL(at).pathname, png);
     await post("Why does this dip on Tuesday?", DANA, { files: [{ id: "F0ORDERS01", name: "orders.png", mimetype: "image/png", size: png.length, user: DANA.user, url_private: at }] });
-    const chosen = (await setup()).chat.agent; await until("answered through the relay", () => cf.slack.posts().some(p => /Echo: Why does this dip/.test(p.text)), 40_000); check("the agent's answer goes through the relay", true);
+    const chosen = (await setup()).chat.agent; await until("answered through the relay", () => cf.slack.posts().some(p => /^Echo: \(Not checked: what the pictures show/.test(p.text)), 60_000).catch(async error => {
+      const v = await setup(), a = (await client.fetchAgent(chosen)).agent;
+      console.log("no answer:", JSON.stringify({ relay: { ...v.relay, team: null }, waiting: v.waiting, chat: v.chat, agent: a.status, said: cf.slack.said.slice(-6).map(s => [s.host, s.path, s.body]), rows: (await client.fetchAgentTimeline(chosen, { direction: "tail", limit: 20 })).entries.map(r => r.item) }));
+      throw error;
+    }); check("the agent's answer goes through the relay", true);
     const ws = (await client.fetchAgent(chosen)).agent.workspaceId, base = new URL(first.url()).origin;
     await shot("unchecked", null, ["slack-message"], async page => { await page.goto(`${base}/h/srv_slackshots/workspace/${ws}?open=agent:${chosen}`); await box(page, "slack-unchecked").waitFor({ timeout: 40_000 }); await page.waitForTimeout(1_500); });
     // Taken out.

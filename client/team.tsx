@@ -16,7 +16,7 @@ export const outWords = (r: RelayView): string | null => r.state === "removed" ?
   : r.state === "refused" ? r.lastError === "replaced" ? "Another Paseo is connected as this computer. Did you copy its files?" : "This app doesn't know this computer any more." : null;
 export function thrownWords(r: RelayView): string {
   const one = r.thrownAway === 1;
-  return `${one ? "1 message was" : `${r.thrownAway} messages were`} thrown away: ${r.why === "signature" || r.why === "damaged" ? `Slack didn't send ${one ? "it" : "all of them"} like that. ${r.owner ? "Is the signing secret still the app's?" : "Ask whoever runs the app about it."}` : `${one ? "it was" : "they were"} too old, came twice, or weren't yours.`}`;
+  return `${one ? "1 message was" : `${r.thrownAway} messages were`} thrown away: ${r.why === "signature" || r.why === "damaged" || r.why === "question" ? `${one ? "it" : "the last one"} wasn't from Slack, or was changed on the way. ${r.owner && r.why === "signature" ? "Is the signing secret still the app's?" : r.owner ? "If this goes on, stop the relay and make a new one." : "Ask whoever runs the app about it."}` : `${one ? "it" : "the last one"} was too old, or not meant for you.`}`;
 }
 
 /**
@@ -156,7 +156,7 @@ export function People(p: Page) {
   const copy = async () => { try { const { line } = await ask({}); if (line) kit.copy(line); else toast.error("There is no line yet."); } catch (error) { toast.error(errorText(error)); } };
   const run = (device: string, a: ActInput) => { setDoing(device); setSure(null); act.run(a); }, busy = (device: string, what: ActInput["do"]) => act.doing === what && doing === device;
   const line = (key: string, name: string, about: ReactNode, buttons: ReactNode, first: boolean) => <View key={key} testID={`slack-person-${key}`} style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: 10, paddingTop: first ? 0 : 12, borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
-    <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 2 }}><Text style={t.body} numberOfLines={1}>{name}</Text>{about}</View><View style={row}>{buttons}</View></View>;
+    <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 2 }}><Text style={t.body} numberOfLines={1}>{name}</Text>{about}</View>{buttons ? <View style={row}>{buttons}</View> : null}</View>;
   return <SettingsSection title="Your team"><View style={{ gap: 12 }}>
     {!!team?.asking.length && <Card kit={kit} testID="slack-asking">
       {team.asking.map((a, n) => line(a.device, `${a.name} wants to join`, <Text style={t.meta}><Link kit={kit} title="See whose Slack account it is" url={a.url} /> before you let them in.</Text>, <>
@@ -168,7 +168,7 @@ export function People(p: Page) {
       <View style={row}><Button theme={theme} compact={compact} kind={team?.asking.length ? "secondary" : "primary"} icon="Copy" title="Copy the line" onPress={() => void copy()} testID="slack-copy-line" /></View>
     </Card>
     <Card kit={kit} testID="slack-people">{!team ? <Busy kit={kit} words="Asking the relay who is in" />
-      : [...team.people].sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name)).map((m, n) => line(m.device, m.name, <Text style={t.meta}>{m.owner ? "You" : m.connected ? "Connected" : "Not connected now. Messages wait for a day."}{m.owner ? null : <>{"  "}<Link kit={kit} title="Slack account" url={m.url} /></>}</Text>,
+      : [...team.people].sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name)).map((m, n) => line(m.device, m.name, <Text style={t.meta}>{m.owner ? "You" : m.connected ? "Connected" : "Away. Messages wait up to a day."}{m.owner ? null : <>{"  "}<Link kit={kit} title="Slack account" url={m.url} /></>}</Text>,
         m.owner ? null : sure === m.device
           ? <><Button theme={theme} compact={compact} kind="primary" title="Yes, remove" onPress={() => run(m.device, { do: "remove", device: m.device })} testID="slack-remove-yes" /><Button theme={theme} compact={compact} title="Keep" onPress={() => setSure(null)} /></>
           : <Button theme={theme} compact={compact} title="Remove" accessibilityLabel={`Remove ${m.name}`} loading={busy(m.device, "remove")} disabled={act.doing !== null} onPress={() => setSure(m.device)} testID="slack-remove" />, n === 0))}</Card>

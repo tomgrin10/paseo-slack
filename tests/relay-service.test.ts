@@ -62,6 +62,7 @@ test("a question with buttons: only the press under the very question goes to th
   await x.r.post(x.r.press(value, q.ts, [{ type: "section", text: { type: "plain_text", text: "Is it sunny?" } }]));
   await until("thrown away", async () => (await x.s.setup()).relay!.thrownAway === 1);
   assert.equal(x.agents.sent.length, 0); assert.equal((await x.s.setup()).relay!.why, "question");
+  await x.s.act({ do: "thrown-seen" }); assert.deepEqual([(await x.s.setup()).relay!.thrownAway, (await x.s.setup()).relay!.why], [0, null]);
   await x.r.post(x.r.press(value, q.ts, q.blocks));
   await until("pressed", () => x.agents.sent.length === 1);
   assert.equal(readPrompt(x.agents.sent[0]!.text)![0]!.words, "Blue");

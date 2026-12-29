@@ -112,8 +112,11 @@ export class RelayLink {
     // Written down first: the relay may bring that person's messages at once.
     await this.change({ user, dm, line });
     try { await this.claim(user); } catch (error) { await this.change({ user: null, dm: null }); throw error; }
-    this.code = null;
+    // What came while the line was tried says nothing about the messages from now on.
+    this.code = null; this.threwSeen();
   }
+  /** The person read that something was thrown away. */
+  threwSeen(): void { this.status_ = { ...this.status_, thrownAway: 0, lastWhy: null }; }
   private async claim(user: string): Promise<void> { const r = await this.ask({ do: "claim", user }) as { joined?: boolean } | null; this.status_ = { ...this.status_, state: r?.joined ? "connected" : "waiting-for-ok" }; if (r?.joined) await this.entered(); }
   /** Written down, so it is said once. */
   private async entered(): Promise<void> { if (!this.me?.user || this.me.joined) return; await this.change({ joined: true }); this.o.onJoined?.(); }
