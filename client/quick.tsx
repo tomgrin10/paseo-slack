@@ -71,10 +71,11 @@ function Key(p: Page) {
   const go = async () => { const x = key.trim(); if (!x || s.busy) return; setKey(""); await s.send({ do: "quick-app", key: x }, "slack-quick-app"); };
   return <>
     <View style={row}><Button theme={theme} compact={compact} kind={key.trim() ? "secondary" : "primary"} icon="ExternalLink" title="Open Slack" onPress={() => open(APPS)} testID="slack-quick-key-open" /></View>
-    <Lines kit={kit} lines={["At the bottom of that page, under Your App Configuration Tokens, press Generate Token. Choose your workspace and press Generate.", "Copy the Access Token. It begins with xoxe.xoxp- . You don't need the other one, the Refresh Token."]} />
+    <Lines kit={kit} lines={["At the bottom of that page, under Your App Configuration Tokens, press Generate Token. Choose your workspace and press Generate.", "Copy the Access Token. It is the one that begins with xoxe.xoxp, not the Refresh Token beside it."]} />
     <Warning kit={kit} testID="slack-quick-power" words="This key can change and delete every Slack app you have in that workspace. Paseo makes this one app with it, keeps it only in memory, and forgets it then, after ten minutes at the latest." />
     <Secret kit={kit} label="Access Token" shape="xoxe.xoxp-…" value={key} onChange={x => { setKey(x); s.clear(); }} onSubmit={() => void go()} busy={s.busy} wrong={!!s.wrong} testID="slack-quick-key" />
     {s.wrong && <Warning kit={kit} tone="danger" testID="slack-quick-wrong" words={s.wrong} />}
+    {!s.wrong && !s.busy && v.share.quick?.again && <Warning kit={kit} testID="slack-quick-kept" words="The last try didn't work. The key is still in memory for a few minutes, so you don't have to paste it again." />}
     <View style={row}>
       {v.share.quick?.again && !key.trim() ? <Button theme={theme} compact={compact} kind="primary" title="Try again" {...s.on("slack-quick-again")} onPress={() => void s.send({ do: "quick-again" }, "slack-quick-again")} />
         : <Button theme={theme} compact={compact} kind={key.trim() ? "primary" : "secondary"} title="Make the app" {...s.on("slack-quick-app", !key.trim())} onPress={() => void go()} />}
@@ -103,7 +104,7 @@ export function KeyLeft({ kit, v, act }: Page) {
   return <Card kit={kit} testID="slack-key-left">
     <View style={{ gap: 2 }}><Text style={t.label}>Delete the key at Slack</Text><Text style={t.meta}>{k.ended ? "Paseo has ended the key you pasted. The Refresh Token beside it may still work, and it can make new keys." : "Paseo has forgotten the key you pasted, but it still works at Slack, and it can change every app you have."} Delete it at the bottom of the page with your Slack apps.</Text></View>
     <View style={row}>
-      <Button theme={theme} compact={compact} icon="ExternalLink" title="Open Slack" onPress={() => open(APPS)} testID="slack-key-left-open" />
+      <Button theme={theme} compact={compact} icon="ExternalLink" title="Open your Slack apps" onPress={() => open(APPS)} testID="slack-key-left-open" />
       <Button theme={theme} compact={compact} title="I deleted it" {...act.on("slack-key-gone", { do: "quick-key-gone" })} testID="slack-key-gone" />
     </View>
   </Card>;
