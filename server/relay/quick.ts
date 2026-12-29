@@ -78,7 +78,9 @@ export class Quick {
     if (pasted !== null) this.maker.take(pasted);
     // Said from now on, however it ends: the key goes on working at Slack until the person deletes it.
     await this.left(k => ({ ...k, ended: false }));
-    await this.maker.make({ name: await this.o.name(), address: v.address, back: this.backOf(to.host), keep: made => this.o.share.setApp({ ...made, states: [] }), maybe: app => this.left(k => ({ ended: false, ...k, app })) })
+    // This try takes back only what it said itself: an app from an earlier one is still at Slack.
+    let before = false;
+    await this.maker.make({ name: await this.o.name(), address: v.address, back: this.backOf(to.host), keep: made => this.o.share.setApp({ ...made, states: [] }), maybe: app => this.left(k => { if (app) before = !!k?.app; return { ended: false, ...k, app: app || !!k && before }; }) })
       .catch((error: unknown) => { throw error instanceof MakeError ? new Error(error.message) : new Error("Slack may have made the app, but it couldn't be kept here. Look at your Slack apps and delete it there. Then try again."); });
   }
   /** Somebody else's key made the app, so it would answer them. Another one is made for the same relay. */

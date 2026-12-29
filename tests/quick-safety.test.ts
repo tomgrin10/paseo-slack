@@ -60,6 +60,12 @@ test("something else that says hello at the relay's address isn't the relay: no 
   const x = await rig(t); await x.s.act({ do: "quick-start" }); await x.is("claim"); const share = x.s.share as any; share.file = { ...share.file, relayKey: `${"A".repeat(43)}.${"B".repeat(43)}` }; await x.s.act({ do: "quick-claimed", yes: true });
   for (let i = 0; i < 3; i++) { share.looked = 0; assert.equal(await x.step(), "starting"); }
 });
+test("something at the relay's address that goes the whole way but with a wrong proof isn't the relay: no key is asked for", async t => {
+  const x = await rig(t); await x.s.act({ do: "quick-start" }); await x.is("claim"); const share = x.s.share as any, real = share.o.open; let proofs = 0;
+  share.o.open = () => { const on: any = {}, say = (m: unknown) => setTimeout(() => on.message?.({ data: JSON.stringify(m) }), 5); say({ t: "hello", v: 1, nonce: "a".repeat(64) }); return { addEventListener: (k: string, f: any) => { on[k] = f; }, close() {}, send() { proofs++; say({ t: "ready", state: "waiting", proof: "AAAA" }); } }; };
+  await x.s.act({ do: "quick-claimed", yes: true }); await until("two wrong proofs", async () => { assert.equal(await x.step(), "starting"); return proofs > 1; }, 20_000); assert.equal(await x.step(), "starting");
+  share.o.open = real; await x.is("key");
+});
 test("a Yes while the page looks for the address isn't undone", async t => {
   const x = await rig(t), share = x.s.share as any, look = share.look.bind(share); let hold: (() => void) | null = null, on = true; share.look = async (f: any) => { const yes = await look(f); if (yes && on) await new Promise<void>(r => { hold = r; }); return yes; };
   await x.s.act({ do: "quick-start" }); await x.s.share.idle(); let v: Promise<unknown> = Promise.resolve(); await until("it looks", () => { if (!hold) v = x.s.setup(); return !!hold; }, 15_000);
@@ -70,6 +76,13 @@ test("the key is somebody else's: the page names them before anything of theirs 
   await x.s.act({ do: "quick-not-me" }); const v = await x.view(); assert.deepEqual([v.share.quick!.step, v.relay, v.share.keyLeft?.app, v.share.quick!.account], ["key", null, true, null]); assert.match(v.share.quick!.wrong!, /your own account/); assert.equal((await x.files()).includes(CLIENT_SECRET), false);
   // The way back from before is worth nothing, and the right person's key works.
   x.slack.strong.codes.set("late", { user: DANA.user }); await x.back(state, { code: "late" }); assert.equal((await x.view()).person, null); x.slack.strong.user = OWNER.user; x.slack.strong.ended = false; await key(x); await x.press(); await until("in", async () => (await x.view()).person?.user === OWNER.user);
+});
+test("an app from an earlier try is still said to be at Slack after the next one is made: after That's not me, and after no answer", async t => {
+  const x = await rig(t); x.slack.strong.user = DANA.user; await x.claimed(); await x.s.act({ do: "quick-app", key: STRONG }); await x.allow(); assert.equal((await left(x))?.app, false, "the one that is used isn't one to delete");
+  await x.s.act({ do: "quick-not-me" }); assert.equal((await left(x))?.app, true); x.slack.strong.user = OWNER.user; x.slack.strong.ended = false;
+  await x.s.act({ do: "quick-app", key: STRONG }); assert.equal((await left(x))?.app, true, "the first one is still there"); await x.s.act({ do: "quick-key-gone" }); assert.equal(await left(x), null);
+  const y = await rig(t); await y.claimed(); const w = held(y.slack.base, "apps.manifest.create", { ok: false, error: "internal_error" }); t.after(w.end);
+  assert.match((await no(() => key(y)))!, /Look at your Slack apps first/); w.end(); await y.s.act({ do: "quick-app", key: null }); assert.equal(await y.step(), "allow"); assert.equal((await left(y))?.app, true, "Slack made one before the one that is used");
 });
 test("by hand before the relay is kept, and before its address answers: refused, for an agent too", async t => {
   const x = await rig(t); await x.s.act({ do: "quick-start" }); await x.is("claim"); const go = () => no(() => x.s.act({ do: "share-app", secret: SIGNING, bot: x.slack.botToken })); assert.match((await go())!, /isn't ready yet/);
