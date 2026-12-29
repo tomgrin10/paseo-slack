@@ -12,6 +12,8 @@ Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/desi
 - **One owner**: nothing connects or acks without `LineOwner.mayConnect` (a team's app behind a relay is the relay's: `docs/relay.md`). Any change to the move or the record runs
   `tests/move.test.ts`: each side in a process of its own, killed or frozen at every step, ending with one connection and
   each message once.
+- **One app is in use**, and at most one is kept or set up beside it (`server/apps.ts`). A change there runs `tests/apps.test.ts`: stopped at
+  every step of the switch, one app is used afterwards. What a service keeps belongs in its own folder, never in `slack/` by name.
 - **Couldn't ask is never "no"**: when another plugin doesn't answer, don't connect, and say why.
 - **An agent's words go to Slack only when it is sure whose they are**: every prompt of the turn came from Slack, from one
   person, and the agent didn't write there itself. Otherwise one of the fixed `LINES`, never silence and never a word of the

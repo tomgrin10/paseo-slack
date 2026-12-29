@@ -3,11 +3,12 @@ import { Text, View } from "react-native";
 import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsCard, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { actRpc, pasteRpc, setupRpc, type ActInput, type SetupView } from "../shared/setup.ts";
+import { actNextRpc, actRpc, appsRpc, pasteRpc, setupRpc, type ActInput, type AppsDo, type PageView, type SetupView } from "../shared/setup.ts";
 import { appName } from "../shared/slack.ts";
 import { Button, errorText } from "./kit";
 import { Keys } from "./keys";
 import { Agents } from "./agents";
+import { FirstMessage, Other, SettingUp, Unfinished, type Beside } from "./beside";
 import { Create, Manifest } from "./create";
 import { AppTokenDrawing, InstallDrawing } from "./drawings";
 import { Busy, Card, Code, Lines, Link, open, row, Step, useKit, Warning, type Kit } from "./parts";
@@ -18,12 +19,12 @@ import { Join, joining, NewLine, outWords, People, Share, StopSharing, thrownWor
 const KEY = ["slack", "setup"];
 const NOBODY = "", AGENT = "agent", PICK = "pick";
 type Act = { /** `id`: the button it came from. */ run: (a: ActInput, id?: string) => void; /** The button of what is being done now. */ doing: string | null; /** A button that does this. */ on: (id: string, a: ActInput) => { loading: boolean; disabled: boolean; onPress: () => void } };
-export type Page = { kit: Kit; v: SetupView; act: Act; onView: (v: SetupView) => void };
+export type Page = { kit: Kit; v: SetupView; act: Act; onView: (v: PageView) => void; /** It is about the new app, set up beside the one in use. */ next?: true };
 
 /** Everything about Slack on one page: moving an app here, or making one in four steps, one open at a time; then who gets the messages. */
 export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const kit = useKit(theme, layout.compact), toast = useToast(), cache = useQueryClient();
-  const read = useRpc(setupRpc), act = useRpc(actRpc);
+  const read = useRpc(setupRpc), act = useRpc(actRpc), actNext = useRpc(actNextRpc), apps = useRpc(appsRpc), [hidden, setHidden] = useState(false);
   const page = useQuery({
     queryKey: KEY, queryFn: () => read({}), staleTime: 0, retry: false, refetchOnWindowFocus: true,
     refetchInterval: q => {
@@ -31,7 +32,7 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
       if (!v) return 5_000;
       if (v.move.state === "moving" || v.move.state === "returning") return 1_000;
       // A team's app: somebody has to do something in Slack, at Cloudflare or in their own Paseo.
-      if (v.share.quick) return 1_500;
+      if (v.share.quick || v.share.unheard || v.beside.next || v.beside.switching) return 1_500;
       if (v.relay && v.relay.state !== "connected") return v.relay.state === "removed" || v.relay.state === "refused" ? 20_000 : 1_500;
       if (v.share.state === "making" || v.share.state === "starting") return 1_500;
       if (v.relay?.owner) return v.share.update === "settling" ? 1_500 : 5_000;
@@ -39,17 +40,21 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
       return v.code?.state === "open" || v.state !== "connected" && v.state !== "unauthorized" ? 1_500 : v.waiting.count || v.waiting.refused || v.menuNeeds ? 5_000 : 20_000;
     },
   });
-  const onView = (v: SetupView) => cache.setQueryData(KEY, v);
-  const change = useMutation({ mutationFn: (x: { a: ActInput; id: string }) => act(x.a), onSuccess: onView, onError: error => { toast.error(errorText(error)); void page.refetch(); } });
+  const onView = (v: PageView) => cache.setQueryData(KEY, v);
+  const change = useMutation({ mutationFn: (x: { a: ActInput; id: string; next?: true } | { apps: AppsDo; id: string }) => "apps" in x ? apps({ do: x.apps }) : x.next ? actNext(x.a) : act(x.a), onSuccess: onView, onError: error => { toast.error(errorText(error)); void page.refetch(); } });
   const v = page.data;
   if (!v) return page.error
     ? <Card kit={kit}><Warning kit={kit} words={`Couldn't read the Slack setup: ${errorText(page.error)}`} /><Button theme={theme} compact={kit.compact} title="Try again" loading={page.isFetching} onPress={() => void page.refetch()} /></Card>
     : <Busy kit={kit} words="Loading" />;
   const doing = change.isPending ? change.variables.id : null, run: Act["run"] = (a, id = a.do) => change.mutate({ a, id });
   const p: Page = { kit, v, onView, act: { run, doing, on: (id, a) => ({ ...pressed(doing, id), onPress: () => run(a, id) }) } };
+  const nextRun: Act["run"] = (a, id = a.do) => change.mutate({ a, id, next: true });
+  const beside: Beside = { v, on: (id, what) => ({ ...pressed(doing, id), onPress: () => { if (what === "begin") setHidden(false); change.mutate({ apps: what, id }); } }) }, next = v.beside.next;
   const again = async () => { try { onView(await read({ fresh: true })); } catch (error) { toast.error(errorText(error)); } };
+  if ((next || v.beside.switching) && !hidden) return <View style={{ gap: 20 }}><SettingUp page={{ ...p, v: next ?? v, next: true, act: { run: nextRun, doing, on: (id, a) => ({ ...pressed(doing, id), onPress: () => nextRun(a, id) }) } }} beside={beside} onHide={() => setHidden(true)} /></View>;
   return <View style={{ gap: 20 }}>
-    {v.move.state === "moving" || v.move.state === "returning" ? <Moving {...p} /> : v.connected && !joining(v) ? <Connected {...p} /> : <SetUp {...p} again={again} />}
+    {next && <Unfinished kit={kit} onGo={() => setHidden(false)} />}
+    {v.move.state === "moving" || v.move.state === "returning" ? <Moving {...p} /> : v.connected && !joining(v) ? <Connected {...p} beside={beside} /> : <><SetUp {...p} again={again} /><Other kit={kit} beside={beside} /></>}
   </View>;
 }
 
@@ -142,7 +147,7 @@ function stateOf(v: SetupView): { words: string; tone: "ok" | "wait" | "bad" } {
 }
 const ago = (at: number) => { const m = Math.max(1, Math.round((Date.now() - at) / 60_000)); return m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`; };
 
-function Connected(p: Page) {
+function Connected({ beside, ...p }: Page & { beside: Beside }) {
   const { kit, v, act } = p, { theme, compact } = kit, refused = v.relay ? null : v.boxes.app === "refused" ? "app" : v.boxes.bot === "refused" ? "bot" : null;
   const [details, setDetails] = useState(false), [picking, setPicking] = useState(false), [picture, setPicture] = useState(false);
   const r = v.relay, member = !!r && !r.owner;
@@ -171,6 +176,7 @@ function Connected(p: Page) {
       {!refused && v.code && <Hello {...p} />}
     </Card></SettingsSection>}
 
+    {v.share.unheard && v.chat && <FirstMessage {...p} />}
     {r?.owner && <UpdateRelay {...p} />}
     {v.person && <SettingsSection title="What arrives from Slack"><View style={{ gap: 12 }}>
       <SettingsCard><Stack on={compact} value={picking ? "" : v.chat?.label ?? ""}><SettingsSelect testID="slack-chat" label="Your messages go to" hint={v.chat ? "It answers in the same thread. If you change this, a thread stays with whoever is in it." : "Whoever you pick answers in the same thread. What you write is kept until then."} value={picking ? PICK : agent ? AGENT : plugin?.plugin ?? NOBODY} options={whoGets} disabled={act.doing !== null} onValueChange={choose} /></Stack></SettingsCard>
@@ -178,6 +184,8 @@ function Connected(p: Page) {
       {picking && <Agents kit={kit} now={agent?.agent ?? null} busy={act.doing !== null} onPick={id => { act.run({ do: "chat", plugin: null, agent: id }); setPicking(false); }} onClose={() => setPicking(false)} />}
       {(getsMenu.length > 0 || v.menu) && <SettingsCard><Stack on={compact} value={v.menu?.label ?? ""}><SettingsSelect testID="slack-menu" label="The message menu goes to" hint="Send to Paseo, under a message's three dots in Slack. Only you can use it." value={v.menu?.plugin ?? NOBODY} options={options(getsMenu, v.menu)} disabled={act.doing !== null} onValueChange={plugin => act.run({ do: "menu", plugin: plugin || null })} /></Stack></SettingsCard>}
     </View></SettingsSection>}
+    {v.share.unheard && !v.chat && <FirstMessage {...p} />}
+    <Other kit={kit} beside={beside} />
     {r?.owner && r.state === "connected" && <People {...p} />}
     {v.menuNeeds && <MenuNeeds {...p} />}
     {v.homeOff && <SettingsSection title="Home tab in Slack"><Card kit={kit} testID="slack-home-off">
@@ -189,6 +197,7 @@ function Connected(p: Page) {
       {v.person && !refused && !member && <><View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={picture ? "ChevronDown" : "ChevronRight"} title="Give it a picture" onPress={() => setPicture(!picture)} testID="slack-picture-fold" /></View>
         {picture && <Picture kit={kit} v={v} />}</>}
       <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={details ? "ChevronDown" : "ChevronRight"} title={!r ? "Tokens, moving and disconnecting" : r.owner ? "Stop sharing" : "Paste a new line, or leave this app"} onPress={() => setDetails(!details)} testID="slack-details" /></View>
+      {beside.v.beside.can && <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon="ChevronRight" title="Set up a new app beside this one" {...beside.on("slack-beside-begin", "begin")} testID="slack-beside-begin" /></View>}
       {details && r?.owner && <Card kit={kit} testID="slack-details-open"><StopSharing {...p} /></Card>}
       {details && !r?.owner && <Details {...p} refused={refused !== null} />}
     </View>

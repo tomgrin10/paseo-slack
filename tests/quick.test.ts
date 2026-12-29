@@ -12,12 +12,12 @@ import { SlackService } from "../server/service.ts";
 import { slackTools } from "../server/tools.ts";
 import { backState, isBack, readLine, slackSignature, utf8 } from "../shared/relay/protocol.ts";
 import { FakeAgents } from "./support/fake-agents.ts";
-import { CLAIM, fakeCloudflare, TEMPORARY } from "./support/fake-cloudflare.ts";
+import { CLAIM, fakeCloudflare, TEMPORARY, TOKEN } from "./support/fake-cloudflare.ts";
 import { CLIENT, CLIENT_SECRET, dmEvent, FAKE_APP, FAKE_TEAM, fakeSlack, SIGNING, STRONG } from "./support/fake-slack.ts";
 import { DANA, OWNER } from "./support/team.ts";
 import { until } from "./support/until.ts";
 
-const HOUR = 60 * 60_000;
+const HOUR = 60 * 60_000, KEY_FOR = new Set(["auth.test", "apps.manifest.create", "auth.revoke"]);
 async function rig(t: TestContext) {
   const cf = await fakeCloudflare(), slack = await fakeSlack(), logs: string[] = [], all: SlackService[] = [], home = await mkdtemp(join(tmpdir(), "paseo-slack-quick-"));
   slack.strong.user = OWNER.user; cf.slack.chats.set(OWNER.user, OWNER.dm); cf.slack.chats.set(DANA.user, DANA.dm);
@@ -49,6 +49,8 @@ async function rig(t: TestContext) {
     async files() { let all = ""; for (const f of await readdir(x.folder).catch(() => [])) all += `${f}: ${await readFile(join(x.folder, f), "utf8").catch(() => "")}\n`; return all; },
   };
   x.s = await x.paseo();
+  // The key does three things at Slack in every test here: whose it is, this one app, and its own end.
+  t.after(() => { for (const c of slack.calls.filter(c => c.token === STRONG || JSON.stringify(c.body).includes(STRONG))) assert.ok(c.token === STRONG && KEY_FOR.has(c.method), `the key was used for ${c.method}`); assert.equal(JSON.stringify([cf.calls, cf.slack.said, cf.env]).includes(STRONG), false); });
   t.after(async () => { for (const s of all) await s.stop(); await cf.close(); await slack.close(); await rm(home, { recursive: true, force: true }); });
   return x;
 }
@@ -205,3 +207,45 @@ test("stopping it forgets the key, the app and the way back", async t => {
   const x = await rig(t); await x.claimed(); await x.s.act({ do: "quick-app", key: STRONG }); await x.allow();
   await x.s.act({ do: "share-stop", token: null }); assert.deepEqual([(await x.view()).share.state, (await x.view()).share.quick, x.s.link.info(), x.s.quick.maker.until()], ["none", null, null, null]); assert.doesNotMatch(await x.files(), new RegExp(`${CLIENT_SECRET}|${SIGNING}`));
 });
+
+test("the key from Slack makes one app and nothing else: no call that lists, changes or deletes one is in the code", async () => {
+  const server = new URL("../server/", import.meta.url), all = (await Promise.all((await readdir(server, { recursive: true })).filter(f => f.endsWith(".ts")).map(f => readFile(new URL(f, server), "utf8")))).join("\n");
+  assert.deepEqual([...new Set(all.match(/\b(?:apps|tooling|admin)\.[a-z][\w.]*(?=["'`])/g))].filter(m => !/\.(json|lock)$/.test(m)).sort(), ["apps.connections.open", "apps.manifest.create"]);
+  const maker = await readFile(new URL("../server/relay/make-app.ts", import.meta.url), "utf8"), withKey = [...maker.matchAll(/formCall\(this\.base, "([\w.]+)"/g)].map(m => m[1]!);
+  assert.deepEqual([...new Set(withKey)].sort(), [...KEY_FOR].sort()); assert.equal(maker.match(/formCall\(/g)!.length - 1, withKey.length + 1, "the one more is oauth.v2.access, which has no key");
+  const x = await fakeSlack(); try { const m = new AppMaker({ base: x.base }), made: unknown[] = []; m.take(STRONG); await m.make({ name: null, address: "https://relay.example/slack/a", back: "https://relay.example/back", keep: async a => { made.push(a); } });
+    assert.deepEqual(x.calls.map(c => c.method), ["auth.test", "apps.manifest.create", "auth.revoke", "auth.test"]); assert.equal(made.length, 1); await assert.rejects(m.make({ name: null, address: "a", back: "b", keep: async () => undefined }), /isn't kept any more/); assert.equal(x.calls.length, 4, "gone after one app"); } finally { await x.close(); }
+});
+test("Slack refuses at Allow, each way: the reason is said, and by hand from there needs only the bot token", async t => {
+  for (const [what, no, words] of [
+    ["the person or the workspace", async (x: Rig) => { await x.press({ error: "access_denied" }); }, /wasn't pressed/],
+    ["the way back", async (x: Rig) => { await x.press({ error: "bad_redirect_uri" }); }, /without an answer \(bad_redirect_uri\)/],
+    ["the code", async (x: Rig) => { x.slack.fail("oauth.v2.access", { error: "invalid_client_id" }); await x.press(); }, /refused it \(invalid_client_id\)/],
+    ["the app's token", async (x: Rig) => { x.slack.fail("auth.test", { error: "account_inactive" }); await x.press(); }, /didn't work/],
+  ] as const) await t.test(what, async t => {
+    const x = await rig(t); await x.claimed(); await x.s.act({ do: "quick-app", key: STRONG }); await x.allow(); await no(x); await until("the reason", async () => words.test((await x.view()).share.quick?.wrong ?? ""));
+    const v = await x.view(); assert.match(v.share.install!, new RegExp(`^https://api\\.slack\\.com/apps/${FAKE_APP}/`), "the page of this app, where it is installed by hand"); assert.equal(JSON.stringify(v).includes(SIGNING), false);
+    await x.s.act({ do: "share-app", bot: x.slack.botToken }); await x.is("hello"); const code = await x.code(); await x.post(code, OWNER); await until("an account", async () => (await x.view()).relay?.account === OWNER.user);
+    await x.s.act({ do: "that-is-me", yes: true }); await until("in", async () => (await x.view()).relay?.state === "connected"); const w = await x.view(); assert.deepEqual([w.person!.user, w.share.unheard], [OWNER.user, false], "the code came, so messages arrive"); assert.equal((await x.files()).includes(x.slack.botToken), false);
+  });
+});
+test("by hand at Allow: another token, another workspace's, or a relay that doesn't take it changes nothing, and Allow still works", async t => {
+  const x = await rig(t); await x.claimed(); await assert.rejects(x.s.act({ do: "share-app", bot: x.slack.botToken }), /isn't a signing secret/, "before Slack made the app both are needed");
+  await x.s.act({ do: "quick-app", key: STRONG }); await x.allow();
+  await assert.rejects(x.s.act({ do: "share-app", bot: STRONG }), /isn't the bot token/); x.slack.fail("auth.test", { error: "invalid_auth" }); await assert.rejects(x.s.act({ do: "share-app", bot: x.slack.botToken }));
+  const link = x.s.link as any, bring = link.bringApp.bind(link); link.bringApp = async () => { throw new Error("no"); }; await assert.rejects(x.s.act({ do: "share-app", bot: x.slack.botToken }), /didn't take the bot token/); link.bringApp = bring;
+  assert.equal(await x.step(), "allow"); await x.press(); await until("in", async () => (await x.view()).relay?.state === "connected"); assert.equal((await x.view()).person!.user, OWNER.user);
+});
+test("got in without a code: nothing has shown yet that messages arrive, so the page asks for one until the first came", async t => {
+  const x = await rig(t); await x.claimed(); await x.s.act({ do: "quick-app", key: STRONG }); await x.press(); await until("done", async () => (await x.view()).share.state === "done");
+  assert.equal((await x.view()).share.unheard, true); await x.restart(); await until("connected", async () => (await x.view()).relay?.state === "connected"); assert.equal((await x.view()).share.unheard, true);
+  await x.post("Hello", OWNER); await until("it came", async () => !(await x.view()).share.unheard); await x.restart(); assert.equal((await x.view()).share.unheard, false);
+});
+test("Cloudflare refuses while the relay is put there: said, nothing is left, and the way with a token works", async t => {
+  for (const method of ["GET", "PUT", "POST"]) await t.test(method, async t => {
+    const x = await rig(t); x.cf.failAfter = [method, 403]; await x.s.act({ do: "quick-start" }); await x.s.share.idle(); const v = await x.view();
+    assert.equal(v.share.state, "none"); assert.ok(v.share.trouble!.problem.length > 10 && v.share.trouble!.fix.length > 5, JSON.stringify(v.share.trouble)); assert.equal(JSON.stringify(v.share.trouble).includes(TEMPORARY), false); assert.equal(x.cf.script, null);
+    x.cf.temporary = false; await x.s.act({ do: "share", token: TOKEN }); await until("the address", async () => !!(await x.view()).share.createLink);
+  });
+});
+type Rig = Awaited<ReturnType<typeof rig>>;

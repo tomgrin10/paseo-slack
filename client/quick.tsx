@@ -58,7 +58,7 @@ function Relay({ kit, v, act }: Page) {
     </>;
   }
   return <>
-    <Text style={t.body}>The relay is a small program that passes the messages on. It runs at Cloudflare, for free. You need no token, and nothing to install.</Text>
+    <Text style={t.body}>The relay is a small program that passes the messages on. It runs at Cloudflare, for free. You don't need an account yet, and there is nothing to install.</Text>
     {share.trouble && <Warning kit={kit} tone="danger" testID="slack-quick-trouble" words={`${share.trouble.problem} ${share.trouble.fix}`} />}
     <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Set it up" {...act.on("slack-quick-start", { do: "quick-start" })} testID="slack-quick-start" /></View>
     <Text style={t.meta}>By pressing it you accept Cloudflare's <Link kit={kit} title="Terms" url={TERMS} /> and <Link kit={kit} title="Privacy Policy" url={PRIVACY} />.</Text>
@@ -84,16 +84,33 @@ function Key(p: Page) {
   </>;
 }
 
-function Allow({ kit, v }: Page) {
-  const { t, theme, compact } = kit, q = v.share.quick!, [went, setWent] = useState(false), slow = useLong(!q.allow && !q.busy, 30_000);
+function Allow(p: Page) {
+  const { kit, v } = p, { t, theme, compact } = kit, [hand, setHand] = useState(false), q = v.share.quick!, [went, setWent] = useState(false), slow = useLong(!q.allow && !q.busy, 30_000);
   if (q.busy) return <Wait kit={kit} words="Slack answered. Connecting" usual="That takes a few seconds." late={null} />;
+  if (hand) return <ByHand {...p} onBack={() => setHand(false)} />;
   return <>
     <Text style={t.body}>Press Allow there. The app then writes to you in Slack, and you're done.</Text>
     {q.wrong && <Warning kit={kit} tone="danger" testID="slack-quick-allow-wrong" words={q.wrong} />}
     <View style={row}><Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title="Open Slack" disabled={!q.allow} onPress={() => { if (q.allow) { open(q.allow); setWent(true); } }} testID="slack-quick-allow" />
       {!q.allow ? <Busy kit={kit} words="Connecting to the relay" /> : went && <Busy kit={kit} words="Waiting for your Allow" />}</View>
     {slow && <Warning kit={kit} testID="slack-quick-late" words="This takes longer than usual. This computer can't reach the relay right now. Check its internet connection, and whether your network blocks workers.dev. It is tried again by itself." />}
+    <View style={row}><Button theme={theme} compact={compact} small={!q.wrong} kind={q.wrong ? "secondary" : "ghost"} title="Do it by hand" onPress={() => setHand(true)} testID="slack-quick-allow-hand" /></View>
     <Text style={t.meta}>Does Slack say Request to Install? Press that. Once an admin of your workspace has said yes, press Open Slack here again.</Text>
+  </>;
+}
+
+/** The same on the app's own page at Slack. The rest of the app is known here already, so only the token for posting is pasted. */
+function ByHand({ onBack, ...p }: Page & { onBack: () => void }) {
+  const { kit, v } = p, { t, theme, compact } = kit, [bot, setBot] = useState(""), s = useSend(p);
+  const go = async () => { if (bot.trim() && !s.busy && await s.send({ do: "share-app", bot: bot.trim() }, "slack-quick-bot-go")) setBot(""); };
+  return <>
+    {v.share.quick!.wrong && <Warning kit={kit} testID="slack-quick-allow-wrong" words={v.share.quick!.wrong} />}
+    <View style={row}><Button theme={theme} compact={compact} kind={bot.trim() ? "secondary" : "primary"} icon="ExternalLink" title="Open Install App" disabled={!v.share.install} onPress={() => open(v.share.install!)} testID="slack-quick-install" /></View>
+    <Lines kit={kit} lines={["Press Install, then Allow.", "Copy the Bot User OAuth Token and paste it here."]} />
+    <Secret kit={kit} label="Bot token" shape="xoxb-…" value={bot} onChange={x => { setBot(x); s.clear(); }} onSubmit={() => void go()} busy={s.busy} wrong={!!s.wrong} testID="slack-quick-bot" />
+    {s.wrong && <Warning kit={kit} tone="danger" testID="slack-quick-bot-wrong" words={s.wrong} />}
+    <View style={row}><Button theme={theme} compact={compact} kind={bot.trim() ? "primary" : "secondary"} title="Connect it" {...s.on("slack-quick-bot-go", !bot.trim())} onPress={() => void go()} /><Button theme={theme} compact={compact} kind="ghost" title="Back" onPress={onBack} testID="slack-quick-bot-back" /></View>
+    <Text style={t.meta}>Then you send the app a short code in Slack, so it knows it's you.</Text>
   </>;
 }
 

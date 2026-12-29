@@ -158,7 +158,15 @@ The same relay and the same app without a token to make and without keys to copy
 Then the app writes to that account, which opens the chat, and the relay lets the owner's computer in (`own`): no code to send. When
 Slack doesn't say whose key it is, or the app can't write to them, the code comes as in "Joining".
 
-It goes on after a restart at every step, but for the key, which is pasted again. "Do it by hand" is always there until the app is made.
+It goes on after a restart at every step, but for the key, which is pasted again. "Do it by hand" is there at every
+step: with a Cloudflare token instead of the first press, with the app's own page instead of the key, and at Allow with the app's Install
+page. From there only the bot token is pasted, since the rest is known, and a code says who the owner is.
+
+Whoever got in without a code hasn't seen yet that Slack's messages arrive. So the page asks them to write to the app once, until the
+first message came, and says what to look at in Slack if nothing comes.
+
+With the key only three of Slack's methods are called: `auth.test`, `apps.manifest.create` and `auth.revoke`. `tests/quick.test.ts` checks
+that in every test, and that no call which lists, changes or deletes an app is in the code.
 
 ## In the plugin
 

@@ -3,7 +3,7 @@ import { ScrollView, Text, View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation } from "@tanstack/react-query";
-import { actRpc, type SetupView } from "../shared/setup.ts";
+import { actRpc, type PageView, type SetupView } from "../shared/setup.ts";
 import { PRODUCT } from "../shared/slack.ts";
 import { nameNote, noNameAsk, slackName } from "../shared/slack-setup/index.mjs";
 import { Button, errorText } from "./kit";
@@ -12,7 +12,7 @@ import { codeText, fieldStyle, open, row, Warning, type Kit } from "./parts";
 const NAME_MS = 400;
 const ASK = noNameAsk(PRODUCT);
 /** Step 1: the name, the button that opens Slack with all of it filled in, and the same as text. Without a name the button asks first, in its own place. */
-export function Create({ kit, v, onView, onGone, team = false }: { kit: Kit; v: SetupView; onView: (v: SetupView) => void; /** The app is for a whole team. */ team?: boolean; /** They are on their way to Slack, or say that they made it. */ onGone: () => void }) {
+export function Create({ kit, v, onView, onGone, team = false }: { kit: Kit; v: SetupView; onView: (v: PageView) => void; /** The app is for a whole team. */ team?: boolean; /** They are on their way to Slack, or say that they made it. */ onGone: () => void }) {
   const { theme, compact, t } = kit, c = theme.colors, toast = useToast(), act = useRpc(actRpc);
   const [typed, setTyped] = useState<string | null>(null), [text, setText] = useState(false), [asking, setAsking] = useState(false), field = useRef<{ focus(): void } | null>(null);
   const save = useMutation({ mutationFn: (name: string) => act({ do: "name", name }), onSuccess: onView, onError: error => toast.error(errorText(error)) });

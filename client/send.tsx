@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { TextInput } from "@getpaseo/plugin/client/ui";
-import { actRpc, type ActInput } from "../shared/setup.ts";
+import { actNextRpc, actRpc, type ActInput } from "../shared/setup.ts";
 import { Button, errorText } from "./kit";
 import { fieldStyle, row, type Kit } from "./parts";
 import { pressed } from "./press";
@@ -13,7 +13,7 @@ import type { Page } from "./settings";
  * wrong is said beside the boxes. `id`: the button it came from, which alone turns meanwhile.
  */
 export function useSend(p: Page): { busy: boolean; wrong: string | null; send: (a: ActInput, id: string) => Promise<boolean>; clear: () => void; on: (id: string, disabled?: boolean) => { loading: boolean; disabled: boolean; testID: string } } {
-  const act = useRpc(actRpc), [doing, setDoing] = useState<string | null>(null), [wrong, setWrong] = useState<string | null>(null);
+  const now = useRpc(actRpc), next = useRpc(actNextRpc), act = p.next ? next : now, [doing, setDoing] = useState<string | null>(null), [wrong, setWrong] = useState<string | null>(null);
   return { busy: doing !== null, wrong, clear: () => setWrong(null), on: (id, disabled) => ({ ...pressed(doing, id, disabled), testID: id }), send: async (a, id) => {
     setDoing(id); setWrong(null);
     try { p.onView(await act(a)); return true; } catch (error) { setWrong(errorText(error)); return false; } finally { setDoing(null); }

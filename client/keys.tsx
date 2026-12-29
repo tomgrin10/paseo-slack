@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
-import { pasteRpc, type PasteAnswer, type SetupView } from "../shared/setup.ts";
+import { pasteRpc, type PasteAnswer, type PageView, type SetupView } from "../shared/setup.ts";
 import { Button, errorText } from "./kit";
 import { Busy, fieldStyle, Link, Warning, type Kit } from "./parts";
 
@@ -20,7 +20,7 @@ type Said = Partial<PasteAnswer> & { ok: boolean; failed?: boolean };
  * the answer, right or wrong; only when Slack couldn't be reached does it stay, for Try again. It is held in this
  * component alone, and sent with a plain call: React Query would keep it.
  */
-export function Keys({ kit, v, onView, only, bare = false }: { kit: Kit; v: SetupView; onView: (v: SetupView) => void; /** The one box to show. */ only?: Box; /** The step around it says what to do. */ bare?: boolean }) {
+export function Keys({ kit, v, onView, only, bare = false }: { kit: Kit; v: SetupView; onView: (v: PageView) => void; /** The one box to show. */ only?: Box; /** The step around it says what to do. */ bare?: boolean }) {
   const send = useRpc(pasteRpc), { theme, compact, t } = kit, c = theme.colors;
   const [values, setValues] = useState<Record<Box, string>>({ app: "", bot: "" });
   const [checking, setChecking] = useState<Record<Box, boolean>>({ app: false, bot: false });

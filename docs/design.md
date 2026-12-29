@@ -131,6 +131,26 @@ During the trial messages already go to Follow-up's inbox through its RPC, so on
 lost. The way back is the same with the sides changed. Plugins without the handover are only asked whether they are
 connected; then Settings says to update them first. "It didn't answer" is never read as "it has none".
 
+## A new app beside the one that runs
+
+Somebody who has an app can set up another one, for example with a newer relay, and go on using theirs meanwhile
+(`server/apps.ts`). Each app has a folder with everything it keeps, and a `SlackService` of its own. The first app's is
+`plugin-data/slack` itself, the others' are in `apps/<id>` under it. `apps.json` says which one is in use, which one is being
+set up, and which one is kept. Writing that file is the whole switch, so there is no moment without an app to use.
+
+1. The new one is set up like any first app, and touches nothing of the one in use.
+2. Once its person is in, it takes over by itself, with the same agent, the same choice for the message menu and the same name.
+   The old one says in its chat that it is quiet now, clears its Home tab, stops, and then the file is written. If Paseo is stopped in between, the
+   next start uses the old one until the file is written, and tries again.
+3. The old one is kept as it was, and doesn't run. "Go back to it" is the same switch the other way. What was written to it
+   meanwhile waits at its relay for up to a day, or in the chat's history, and is read then.
+4. "The new one works" shows where the old app and its relay are deleted, and then forgets it here. That can't be undone.
+
+An answer the agent still owed in the old chat isn't posted there after the switch. It is in Paseo. Somebody who is in another
+person's team app leaves that one first.
+
+`apps.lock` is held by one worker, like `worker.lock` of each app: during a reload the second one waits, and reads the file only then.
+
 ## The setup page
 
 Four steps in one card, one open at a time: make the app, the app-level token, install it and the bot token, say hello.

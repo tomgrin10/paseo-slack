@@ -11,14 +11,15 @@ export const TEMPORARY = `cf.temporary~${"m".repeat(30)}`, CLAIM = "https://dash
 export async function fakeCloudflare() {
   const slack = await slackHost(), x = {
     slack, calls: [] as string[], accounts: [{ id: ACCOUNT, name: "Acme Example" }], sub: null as string | null, on: false, /** The next call with this method is refused. */ fail: null as [string, number] | null,
+    /** The same, once the account is there. */ failAfter: null as [string, number] | null,
     /** Uploads wait for it. */ hold: null as Promise<void> | null, /** The new address doesn't answer yet. */ quiet: false, /** What is uploaded says that it is this version: a relay from an older plugin. */ version: null as string | null, /** An upload is taken, and the one before goes on. */ slow: false, env: {} as Record<string, string>,
     /** What a refusal quotes. */ quote: "",
     script: null as string | null, metadata: null as any, relay: null as Awaited<ReturnType<typeof workerd>> | null,
     /** The puzzle, how long the account stays, and whether it can still be used. */ puzzle: { k: 4, g: 25 }, stays: 60 * 60_000, temporary: false, /** What the solution has to be. */ seed: "",
-    base: "",
+    base: "", /** Every relay that is there: the fields above are the newest one's. */ all: new Map<string, { relay: Awaited<ReturnType<typeof workerd>>; env: Record<string, string> }>(),
     /** The relay's public address, on this computer. */
-    here(url: string): string { const u = new URL(url); if (!x.relay || !x.on || u.host !== `${x.script}.${x.sub}.workers.dev`) return "http://127.0.0.1:9/"; return `${u.protocol === "wss:" ? "ws" : "http"}://127.0.0.1:${x.relay.port}${u.pathname}${u.search}`; },
-    async close() { await x.relay?.end(); await slack.close(); server.closeAllConnections(); await new Promise(r => server.close(r)); },
+    here(url: string): string { const u = new URL(url), it = u.host.endsWith(`.${x.sub}.workers.dev`) ? x.all.get(u.host.split(".")[0]!) : null; if (!it || !x.on) return "http://127.0.0.1:9/"; return `${u.protocol === "wss:" ? "ws" : "http"}://127.0.0.1:${it.relay.port}${u.pathname}${u.search}`; },
+    async close() { for (const { relay } of x.all.values()) await relay.end(); await slack.close(); server.closeAllConnections(); await new Promise(r => server.close(r)); },
   };
   const server = createServer(async (r, s) => {
     const all: Buffer[] = []; for await (const b of r) all.push(b as Buffer);
@@ -37,13 +38,14 @@ export async function fakeCloudflare() {
     }
     if (r.headers.authorization !== `Bearer ${TOKEN}` && !(x.temporary && r.headers.authorization === `Bearer ${TEMPORARY}`)) return say(401, null, `Invalid token ${r.headers.authorization}`);
     if (x.fail?.[0] === r.method) { const [, status] = x.fail; x.fail = null; return say(status, null, `no ${x.quote || TOKEN}`); }
+    if (x.failAfter?.[0] === r.method) { const [, status] = x.failAfter; x.failAfter = null; return say(status, null, "no"); }
     if (path === "/accounts") return say(200, x.accounts);
     if (path === `/accounts/${ACCOUNT}/workers/subdomain`) { if (r.method === "PUT") x.sub = JSON.parse(String(body)).subdomain; return x.sub ? say(200, { subdomain: x.sub }) : say(404, null, "none yet"); }
     const m = /^\/accounts\/([^/]+)\/workers\/scripts\/([^/]+)(\/subdomain|\/settings)?$/.exec(path);
     if (!m || m[1] !== ACCOUNT) return say(404, null, "not found");
     if (m[3] === "/settings") return m[2] === x.script ? say(200, { bindings: x.metadata.bindings.map((b: any) => ({ type: b.type === "inherit" ? "secret_text" : b.type, name: b.name })) }) : say(404, null, "not found");
     if (m[3]) { if (JSON.parse(String(body)).previews_enabled !== false) return say(400, null, "previews are one more door"); x.on = JSON.parse(String(body)).enabled; return say(200, { enabled: x.on }); }
-    if (r.method === "DELETE") { if (m[2] !== x.script) return say(404, null, "not found"); await x.relay?.end(); x.relay = null; x.script = null; return say(200, null); }
+    if (r.method === "DELETE") { const it = x.all.get(m[2]!); if (!it) return say(404, null, "not found"); await it.relay.end(); x.all.delete(m[2]!); if (m[2] === x.script) { x.relay = null; x.script = null; } return say(200, null); }
     await x.hold;
     const form = await new Response(body, { headers: { "content-type": r.headers["content-type"]! } }).formData(), modules: { name: string; text: string }[] = [];
     const metadata = JSON.parse(await (form.get("metadata") as Blob).text()), again = m[2] === x.script, before = again ? x.env : {}, env: Record<string, string> = {};
@@ -58,12 +60,14 @@ export async function fakeCloudflare() {
     modules.sort(a => a.name === x.metadata.main_module ? -1 : 1);
     x.script = m[2]!;
     if (!again) x.relay = await workerd({ modules, internet: slack.port, env }); else if (!x.slow) await x.relay!.replace(modules, env);
+    x.all.set(x.script, { relay: x.relay!, env });
     say(200, { id: x.script });
   });
   // A Paseo that has this for Cloudflare looks for the relay here too (relayOpener).
   server.on("upgrade", (r, from, head) => {
-    if (!x.relay || x.quiet) return void from.destroy();
-    const to = connect(x.relay.port, "127.0.0.1", () => { to.write(`${r.method} ${r.url} HTTP/1.1\r\n${Object.entries(r.headers).map(([k, v]) => `${k}: ${v}`).join("\r\n")}\r\n\r\n`); to.write(head); from.pipe(to).pipe(from); });
+    const it = [...x.all.values()].find(a => r.url === `/paseo/${a.env.DOOR}`) ?? (x.relay && { relay: x.relay });
+    if (!it || x.quiet && it.relay === x.relay) return void from.destroy();
+    const to = connect(it.relay.port, "127.0.0.1", () => { to.write(`${r.method} ${r.url} HTTP/1.1\r\n${Object.entries(r.headers).map(([k, v]) => `${k}: ${v}`).join("\r\n")}\r\n\r\n`); to.write(head); from.pipe(to).pipe(from); });
     for (const s of [from, to]) s.on("error", () => { from.destroy(); to.destroy(); });
   });
   await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
