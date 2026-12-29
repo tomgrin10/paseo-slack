@@ -39,7 +39,12 @@ export async function teamShots({ slack, cf, act, setup, until, sleep, check, sh
     await shot("share-refused", "slack-steps", ["slack-share-trouble"], async (page, id) => { await sharePage(page, id); await id("slack-cf-token").fill(`wrong_${"x".repeat(34)}`); await id("slack-cf-go").click(); await id("slack-share-trouble").waitFor(); });
     cf.accounts.push({ id: OTHER, name: "Dana's own account" });
     let let_; cf.hold = new Promise(r => { let_ = r; }); cf.quiet = true;
-    await shot("share-accounts", "slack-steps", ["slack-cf-accounts"], async (page, id) => { await sharePage(page, id); await id("slack-cf-token").fill(TOKEN); await id("slack-cf-go").click(); await id("slack-cf-accounts").waitFor(); });
+    await shot("share-accounts", "slack-steps", ["slack-cf-accounts"], async (page, id) => { // One asks. A page opened later sees the question too, and has to paste the token itself.
+      if (page !== pages[0].page) { await until("the question", async () => (await setup()).share.accounts.length === 2); await page.reload(); }
+      await sharePage(page, id);
+      if (page === pages[0].page) { await id("slack-cf-token").fill(TOKEN); await id("slack-cf-go").click(); }
+      await id("slack-cf-accounts").waitFor();
+    });
     { // One of them chooses: the token is still there for it, and nowhere else.
       const page = pages[0].page, left = await box(page, "slack-cf-token").inputValue(); check("the token's box is empty once it is sent", left === "");
       await box(page, `slack-cf-account-${ACCOUNT}`).click();
