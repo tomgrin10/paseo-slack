@@ -1,4 +1,4 @@
-# Slack for Paseo
+# Paseo for Slack
 
 Write to your Paseo agents from Slack. You send a message to an app of your own, the agent you chose gets it as a prompt,
 and its answer comes back in the thread.
@@ -13,7 +13,7 @@ All pictures come from a test Paseo with a stand-in for Slack. Names, messages a
 paseo plugin install npm:paseo-slack
 ```
 
-Then open **Settings, Plugins, Slack for Paseo**. It needs Paseo 0.21 or newer and a Slack workspace where you may make an app.
+Then open **Settings, Plugins, Paseo for Slack**. It needs Paseo 0.21 or newer and a Slack workspace where you may make an app.
 
 ## Set it up
 

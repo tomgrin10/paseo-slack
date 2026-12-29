@@ -1,6 +1,6 @@
 {
   "id": "slack",
-  "name": "Slack for Paseo",
+  "name": "Paseo for Slack",
   "icon": "assets/icon.png",
   "description": "Write to your Paseo agents from Slack: the agent you choose gets the message, and its answer comes back in the thread.",
   "requirements": {
