@@ -23,7 +23,7 @@ write to your agents in your name. Join only if you would let them use your comp
 key, the app's and the workspace's id, the signing secret. It is not Slack's request address.
 
 Somebody may paste the line, or the key, into the app's own chat. Then the relay has seen it. The computer doesn't pass such a
-message on, and says in the chat that the key has to be changed.
+message on, and says in the chat that the key has to be changed. To somebody who isn't in yet, the relay says it itself.
 
 ## Changing the key
 
@@ -55,10 +55,11 @@ What fails a check is thrown away and counted, and the person is told in Paseo. 
 
 **A press** counts only if the message it is under is one this computer sent, and the question and buttons in Slack's signed
 copy are the ones it sent. The relay can post as the app, so it could put a harmless question over a dangerous button.
-Slack writes a message back a little differently: `block_id`, `emoji` and `verbatim` of its own, emoji as names
+Slack writes a message back a little differently: `emoji` and `verbatim` of its own, emoji as names
 (`server/relay/emoji.ts` has them all), `&` as `&amp;`, a bare link in `<` `>`. Only that is evened out (`shown` in
-`server/relay/check.ts`). Everything else counts as it is, and a field nobody here knows makes the press not count. The chat
-then says to write the answer instead.
+`server/relay/check.ts`). Everything else counts as it is, and a field nobody here knows makes the press not count, and so does
+a file added to the message. The chat then says to write the answer instead. A block's id counts too, because what a person types
+comes back under it: the computer gives every block one before it is sent (`named`).
 
 A press from more than ten minutes ago isn't passed on either: "Yes" may not be the answer any more. The chat says so, and the
 buttons are still there. **A message from before the code** that made this computer theirs never counts, so nothing
@@ -76,7 +77,7 @@ computer, asks it at once and gives its answer back to Slack as it is. The compu
 
 - a menu request only comes this way, and a message or a button under one never does
 - Slack signed it in the last five minutes
-- **a pop-up is one this computer sent**: title, buttons, words, and the unseen `callback_id` and `private_metadata`. The
+- **a pop-up is one this computer sent**: title, buttons, words, and the unseen ids and `private_metadata`. The
   relay can open pop-ups as the app, so it could show other words over the same Send button
 
 A computer opens a pop-up only with a trigger the relay just brought it, and changes only one its own person has open. Is the
@@ -98,7 +99,8 @@ files at once for one computer.
 
 A computer that is in says its id as soon as it is connected, and keeps its place while it proves itself. Of the others only so
 many may be in the middle of that, or wait with a code: then the one that has waited longest goes, from wherever most of them
-come. So many connections from one place don't keep anybody else out.
+come. So many connections from one place don't keep anybody else out. A place is an IPv4 address, or the first four groups of an
+IPv6 one: one line at home has endless addresses that begin the same.
 
 ## Joining
 
@@ -167,7 +169,10 @@ replaced by an older one. With a token pasted again, the new code is uploaded ov
 - It takes over at once (`code_update_strategy: immediate`); else Cloudflare lets the old one go on for up to five minutes.
   Every connection closes and comes back by itself. "Up to date" is said only when the relay itself says the new version.
 
-A newer relay has to go on understanding older Paseos: the team doesn't update on the same day. And what it stores has to be
+A newer relay has to go on understanding older Paseos: the team doesn't update on the same day. **And a newer plugin has to
+understand an older relay**: plugins update first, and the relay only when the owner says so. So a computer that is refused after
+saying its id first asks once more without that. From the first release on, a copy of the last released relay stays in the
+tests, and the plugin has to join, get a message and answer through it. And what it stores has to be
 readable by the version after it, so a changed shape needs its own step.
 
 It has 128 MB of memory. So for one computer at most 500 messages or 16 MB wait, sealed bytes lie apart from the list of what
@@ -186,7 +191,8 @@ script, and a test fails while it is old. `tests/cloudflare.test.ts` runs them i
 - use the bot token for everything the app may do in Slack
 - write as anybody, as soon as it also learns the signing secret. Everybody with the line has it, also somebody who was removed,
   until the key is changed
-- write to people **as the app**. If it asks a made-up question and the person answers "yes" in words, that "yes" is real
+- write to people **as the app**, also misleading words or pictures right around a real question. If it
+  asks a made-up question and the person answers "yes" in words, that "yes" is real
   and signed. So words from Slack never approve a command; that is done in Paseo
 - change pictures, files and voice clips: Slack signs only their name and size. They arrive marked as not checked, and so do
   the words of a voice clip

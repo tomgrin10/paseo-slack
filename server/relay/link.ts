@@ -7,7 +7,7 @@ import { readJson, writeFileAtomic } from "../files-atomic.ts";
 import { redactAll, SlackError } from "../slack-api.ts";
 import type { Envelope, SocketLike } from "../slack-socket.ts";
 import { aboutItem, aboutLive, CODE_HALF, deviceId, FILES_AT_ONCE, fromBase64, isHalf, makeKeys, PARTS_MORE, PING, PONG, proof, PROTOCOL, publicKeys, random, readLine, sameText, writeLine, sign, unseal, verify, type Ask, type FromPaseo, type FromRelay, type Keys, type Request, type TeamLine } from "../../shared/relay/protocol.ts";
-import { check, Seen, type Why } from "./check.ts";
+import { check, named, namedView, Seen, type Why } from "./check.ts";
 
 /**
  * This computer's line to a relay (docs/relay.md): it takes the place of the Socket Mode connection and of Slack's Web API.
@@ -49,6 +49,8 @@ export class RelayLink {
   private status_: LinkState = OFF();
   private running = false; private loop: Promise<void> | null = null; private socket: SocketLike | null = null; private wakeUp: (() => void) | null = null;
   private ready = false; private failures = 0; private nextId = 1;
+  /** This connection began with "here"; and whether the next one goes without it. */
+  private saidHere = false; private noHere = false;
   private readonly waiting = new Map<number, Waiting>(); private readonly asked = new Set<Promise<unknown>>(); private readonly noting = new Set<Promise<unknown>>();
   private taking: Promise<void> = Promise.resolve();
   private fetching = 0; private readonly queue: (() => void)[] = [];
@@ -164,13 +166,16 @@ export class RelayLink {
     this.socket.send(words);
   }
 
-  private run(): void { this.running = true; this.failures = 0; this.loop = this.go().catch(e => { this.o.log?.(`the relay's connection stopped: ${(e as Error).name}`); }); }
+  private run(): void { this.running = true; this.failures = 0; this.noHere = false; this.loop = this.go().catch(e => { this.o.log?.(`the relay's connection stopped: ${(e as Error).name}`); }); }
   private async go(): Promise<void> {
     while (this.running) {
       const ended = await this.session();
       this.ready = false; this.socket = null;
       for (const w of [...this.waiting.values()]) w.no(new SlackError(0, "The connection to the relay closed."));
       if (!this.running) break;
+      // A relay from before "here" refuses whoever says it. This plugin is always updated first, so it asks once more without it.
+      this.noHere = ended === "refused" && this.saidHere;
+      if (this.noHere) { this.status_ = { ...this.status_, state: "connecting" }; continue; }
       if (ended === "removed" || ended === "refused" || ended === "replaced") {
         this.status_ = { ...this.status_, state: ended === "removed" ? "removed" : "refused", lastError: ended };
         // Only a new code can change that while joining; else the person has to act.
@@ -193,7 +198,7 @@ export class RelayLink {
       const end = (why: string) => { if (over) return; over = true; clearTimeout(timer); clearInterval(pings); try { socket.close(1000); } catch { /* closed */ } resolve(why); };
       const timer = setTimeout(() => end("The relay didn't answer."), 15_000);
       try { socket = (this.o.open ?? (u => new WebSocket(u) as unknown as SocketLike))(me.line.url); } catch { over = true; clearTimeout(timer); resolve("The relay can't be reached."); return; }
-      this.socket = socket;
+      this.socket = socket; this.saidHere = false;
       // One frame after the other: the handshake is done before anything else is looked at.
       let line: Promise<void> = Promise.resolve();
       const take = async (m: FromRelay): Promise<void> => {
@@ -227,7 +232,7 @@ export class RelayLink {
       socket.addEventListener("message", ev => { heard = true; if (ev.data === PONG) return; line = line.then(() => take(JSON.parse(String(ev.data)) as FromRelay)).catch(() => end("The relay said something else.")); });
       // What it said last (why it closes) is read first.
       socket.addEventListener("close", () => { void line.then(() => end("The relay closed the connection.")); });
-      socket.addEventListener("open", () => { if (!over && me.joined) try { this.send({ t: "here", device: me.id }); } catch { /* closed */ } });
+      socket.addEventListener("open", () => { if (!over && me.joined && !this.noHere) try { this.send({ t: "here", device: me.id }); this.saidHere = true; } catch { /* closed */ } });
       socket.addEventListener("error", () => end("The relay can't be reached."));
     });
   }
@@ -244,8 +249,8 @@ export class RelayLink {
       if (c.ok !== true) { if (!c.ok) this.threw(c.why); return say({ failed: true }); }
       // Before it is asked: the same press never does something twice.
       await this.seen.add(c.number);
-      const ack = await this.o.onLive(c.envelope) ?? undefined;
-      if (ack?.view) await this.seen.askView(ack.view);
+      let ack = await this.o.onLive(c.envelope) ?? undefined;
+      if (ack?.view) { const view = await namedView(ack.view as Record<string, unknown>); ack = { ...ack, view }; await this.seen.askView(view); }
       say(ack ? { ack } : {});
     } catch (error) { this.o.log?.(`the menu got no answer: ${(error as Error).name}`); try { say({ failed: true }); } catch { /* closed */ } }
   }
@@ -304,11 +309,11 @@ export class RelayLink {
     try { return await run; } finally { this.asked.delete(run); }
   }
   /** Into the person's own chat; which one that is, only the relay's list says. */
-  async post(a: Omit<Extract<Ask, { do: "post" }>, "do">): Promise<{ ts: string; dm: string }> { return this.noted(this.ask({ ...a, do: "post" }) as Promise<{ ts: string; dm: string }>, a.blocks); }
-  async update(a: Omit<Extract<Ask, { do: "update" }>, "do">): Promise<{ ts: string; dm: string }> { return this.noted(this.ask({ ...a, do: "update" }) as Promise<{ ts: string; dm: string }>, a.blocks); }
+  async post(a: Omit<Extract<Ask, { do: "post" }>, "do">): Promise<{ ts: string; dm: string }> { if (a.blocks) a = { ...a, blocks: await named(a.blocks) }; return this.noted(this.ask({ ...a, do: "post" }) as Promise<{ ts: string; dm: string }>, a.blocks); }
+  async update(a: Omit<Extract<Ask, { do: "update" }>, "do">): Promise<{ ts: string; dm: string }> { if (a.blocks) a = { ...a, blocks: await named(a.blocks) }; return this.noted(this.ask({ ...a, do: "update" }) as Promise<{ ts: string; dm: string }>, a.blocks); }
   /** Written down first: the person can be quicker than the relay's answer. */
-  async openView(trigger: string, view: Record<string, unknown>): Promise<void> { await this.seen.askView(view); await this.ask({ do: "open", trigger, view }); }
-  async updateView(id: string, view: Record<string, unknown>, hash?: string): Promise<void> { await this.seen.askView(view); await this.ask({ do: "view", id, view, ...(hash ? { hash } : {}) }); }
+  async openView(trigger: string, view: Record<string, unknown>): Promise<void> { view = await namedView(view); await this.seen.askView(view); await this.ask({ do: "open", trigger, view }); }
+  async updateView(id: string, view: Record<string, unknown>, hash?: string): Promise<void> { view = await namedView(view); await this.seen.askView(view); await this.ask({ do: "view", id, view, ...(hash ? { hash } : {}) }); }
   /** Slack signs a file's name and size, never what is in it: whoever gets it has to be told that nobody checked it. */
   async file(id: string): Promise<{ bytes: Uint8Array; checked: false }> {
     // The relay brings only so many at once: the others wait here.

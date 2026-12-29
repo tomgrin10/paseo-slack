@@ -122,8 +122,8 @@ test("a press counts only under the question that was asked", async () => {
   // Or hid one more button.
   await t.post(t.press("delete", ts, [...q, ...question("Or this?", "x")])); await until("one more", () => thrown() === 3);
   assert.equal(l.status().lastWhy, "question"); assert.deepEqual(got, []);
-  // Slack writes it back in its own way: with ids, `&amp;` and the emoji itself.
-  const back = question("Delete 🔥 a &amp; b?", "delete").map((b, i) => ({ block_id: `b${i}`, ...b }));
+  // Slack writes it back in its own way: with `&amp;` and the emoji itself.
+  const back = question("Delete 🔥 a &amp; b?", "delete");
   await t.post(t.press("delete", ts, back)); await until("the real one", () => got.length === 1);
   await t.end();
 });

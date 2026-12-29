@@ -61,9 +61,17 @@ const marked = (s: string) => s.split(/(<[^<>\n]+>)/).map((part, n) => {
   return own && (label === undefined || own.includes(label)) ? (label ?? to!).replace(/&(?!(?:lt|gt|amp);)/g, "&amp;") : part;
 }).join("");
 /** Slack adds these by itself. None changes what a person sees or presses. */
-const SLACKS = new Set(["block_id", "emoji", "verbatim", "dispatch_action_config"]);
+const SLACKS = new Set(["emoji", "verbatim", "dispatch_action_config"]);
 /**
- * What a person sees and can press in a message, as one text. Slack writes blocks back with ids of its own, defaults, emoji as
+ * Every block with an id before it is sent: what a person types comes back under it, so it is compared like everything else, and
+ * Slack only makes one up where there is none. The same blocks get the same ids, so a post that is tried again stays the same.
+ */
+export async function named<T>(blocks: T): Promise<T> {
+  return Array.isArray(blocks) ? await Promise.all(blocks.map(async (b, n) => object(b) && !b.block_id ? { ...b, block_id: `p${n}-${(await sha256(JSON.stringify(b))).slice(0, 12)}` } : b)) as T : blocks;
+}
+export const namedView = async (v: Record<string, unknown>): Promise<Record<string, unknown>> => ({ ...v, blocks: await named(v.blocks) });
+/**
+ * What a person sees and can press in a message, as one text. Slack writes blocks back with defaults, emoji as
  * names and `&` as `&amp;`: exactly that is evened out, and every other field counts as it is. One that nobody here knows
  * makes it another question, and then a press doesn't count.
  */
@@ -80,7 +88,7 @@ export function shown(blocks: unknown): string {
 /** A pop-up as the person sees it, and what comes back with it unseen. */
 export function shownView(v: unknown): string {
   const p: Raw = object(v) ? v : {};
-  return JSON.stringify([p.type ?? "", p.callback_id ?? "", p.private_metadata ?? "", ...[p.title, p.submit, p.close].map(x => shown(object(x) ? [x] : [])), shown(p.blocks)]);
+  return JSON.stringify([p.type ?? "", p.callback_id ?? "", p.external_id ?? "", p.private_metadata ?? "", ...[p.title, p.submit, p.close].map(x => shown(object(x) ? [x] : [])), shown(p.blocks)]);
 }
 
 type File = { version: 1; seen: Record<string, number>; asked: Record<string, { hash: string; at: number }> };
@@ -136,7 +144,7 @@ export async function check(r: Request, who: Whose, seen: Seen, now: number, liv
   if (live) { if (p.type !== "message_action" && !await seen.askedView(p.view)) return no("question"); }
   else if (press) {
     const m: Raw = p.message ?? {};
-    if (p.container?.type !== "message" || p.container.message_ts !== m.ts || m.attachments?.length || !await seen.asked(String(m.ts), m.blocks)) return { ok: false, why: "question", press: envelope };
+    if (p.container?.type !== "message" || p.container.message_ts !== m.ts || m.attachments?.length || m.files?.length || !await seen.asked(String(m.ts), m.blocks)) return { ok: false, why: "question", press: envelope };
   }
   return { ok: true, envelope, number, happened };
 }

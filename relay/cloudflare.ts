@@ -1,6 +1,6 @@
 import { MAX_BODY, Relay, type Store, type Wire } from "./core.ts";
 import { slackWith } from "./slack.ts";
-import { PING, PONG, sameText, sha256, type Jwk } from "../shared/relay/protocol.ts";
+import { PING, PONG, sameText, type Jwk } from "../shared/relay/protocol.ts";
 
 /**
  * The relay on Cloudflare (docs/relay.md): a Worker at the door, and one Durable Object behind it that is the relay.
@@ -71,9 +71,7 @@ export class RelayObject {
     }
     const { 0: theirs, 1: ours } = new WebSocketPair();
     this.state.acceptWebSocket(ours);
-    // Only to tell apart who knocks how often; kept as a hash, and not longer than the knocking.
-    const ip = r.headers.get("cf-connecting-ip");
-    this.on.set(ours, this.relay.connect(this.wire(ours), undefined, ip ? (await sha256(ip)).slice(0, 16) : undefined));
+    this.on.set(ours, this.relay.connect(this.wire(ours), undefined, r.headers.get("cf-connecting-ip") ?? undefined));
     return new Response(null, { status: 101, webSocket: theirs } as ResponseInit);
   }
   async webSocketMessage(s: Socket, data: string | ArrayBuffer): Promise<void> {

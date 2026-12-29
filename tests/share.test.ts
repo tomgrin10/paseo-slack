@@ -27,7 +27,7 @@ async function owner(t: TestContext) {
   const x = {
     cf, slack, logs, paseo, s: await paseo("dev-box"),
     share: async () => (await x.s.setup()).share,
-    async made(o: { account?: string } = {}) { await x.s.act({ do: "share", token: TOKEN, ...o }); await until("the app can be made", async () => { const v = await x.share(); if (v.trouble) throw new Error(v.trouble.problem); return v.state === "app"; }, 20_000); },
+    async made(o: { account?: string } = {}) { await x.s.act({ do: "share", token: TOKEN, ...o }); await until("the app can be made", async () => { const v = await x.share(); if (v.trouble) throw new Error(v.trouble.problem); return v.state === "app"; }); },
     /** What Slack does with the address in the app's settings. */
     async post(words: string, who: { user: string; dm: string }, o: { secret?: string } = {}) {
       const body = JSON.stringify(dmEvent(words, { user: who.user, channel: who.dm, ts: `${Math.floor(Date.now() / 1000)}.${String(Math.floor(Math.random() * 1e6)).padStart(6, "0")}` })), at = String(Math.floor(Date.now() / 1000));
@@ -75,7 +75,7 @@ test("from a token to a teammate's first message: the relay is put there, the ap
   await dana.act({ do: "join", line }); await until("a code", async () => (await dana.setup()).relay?.state === "joining");
   await x.post((await dana.setup()).relay!.code!, DANA); await until("an account", async () => (await dana.setup()).relay?.account === DANA.user);
   await dana.act({ do: "that-is-me", yes: true }); await dana.act({ do: "chat", plugin: null, agent: "agent-one" });
-  await until("asked", async () => (await x.s.setup()).relay!.team?.asking.length === 1, 10_000);
+  await until("asked", async () => (await x.s.setup()).relay!.team?.asking.length === 1);
   const a = (await x.s.setup()).relay!.team!.asking[0]!; assert.deepEqual([a.user, a.name], [DANA.user, "Dana's laptop"]); assert.match(a.url, new RegExp(`${DANA.user}$`), "whose account it is, to look at first");
   await x.s.act({ do: "approve", device: a.device, user: a.user }); await until("in", async () => (await dana.setup()).relay?.state === "connected");
   await x.post("Hello there", DANA);
@@ -150,7 +150,7 @@ async function older(t: TestContext) {
   const x = await owner(t); x.cf.version = "0.0ldc0de"; await x.made(); await x.app(); await x.me();
   const dana = await x.paseo("Dana's laptop"); await dana.act({ do: "join", line: x.s.link.lineForTeam()! }); await until("a code", async () => (await dana.setup()).relay?.state === "joining");
   await x.post((await dana.setup()).relay!.code!, DANA); await until("an account", async () => (await dana.setup()).relay?.account === DANA.user); await dana.act({ do: "that-is-me", yes: true }); await dana.act({ do: "chat", plugin: null, agent: "agent-one" });
-  await until("asked", async () => (await x.s.setup()).relay!.team?.asking.length === 1, 10_000); const a = (await x.s.setup()).relay!.team!.asking[0]!; await x.s.act({ do: "approve", device: a.device, user: a.user }); await until("in", async () => (await dana.setup()).relay?.state === "connected");
+  await until("asked", async () => (await x.s.setup()).relay!.team?.asking.length === 1); const a = (await x.s.setup()).relay!.team!.asking[0]!; await x.s.act({ do: "approve", device: a.device, user: a.user }); await until("in", async () => (await dana.setup()).relay?.state === "connected");
   await x.s.stop(); const place = join(x.s.folder, "relay-place.json"); await writeFile(place, JSON.stringify({ ...JSON.parse(await readFile(place, "utf8")), code: "0.0ldc0de" }));
   x.s = await x.paseo("dev-box", x.s.home); await x.s.start(); await until("connected again", async () => (await x.s.setup()).relay?.state === "connected"); x.cf.version = null; x.cf.calls.length = 0;
   return Object.assign(x, { dana, told: () => x.cf.slack.posts().filter(p => /newer version of the relay/.test(String(p.text))) });
@@ -172,16 +172,16 @@ test("a newer relay takes the old one's place: the team, the address and what wa
   assert.deepEqual(x.cf.calls.map(c => c.replace(/slack-relay-\w+/, "R")), ["GET /workers/scripts/R/settings", "PUT /workers/scripts/R"]);
   assert.deepEqual(x.cf.metadata.bindings, [{ type: "durable_object_namespace", name: "RELAY", class_name: "RelayObject" }, { type: "plain_text", name: "VERSION", text: CURRENT }, ...["ADDRESS", "DOOR", "KEY", "OWNER"].map(name => ({ type: "inherit", name }))]);
   assert.deepEqual([x.cf.metadata.migrations, x.cf.metadata.code_update_strategy], [undefined, { mode: "immediate" }]);
-  await until("up to date", async () => { const v = await x.s.setup(); return v.relay!.team && v.share.update === null; }, 20_000);
+  await until("up to date", async () => { const v = await x.s.setup(); return v.relay!.team && v.share.update === null; });
   assert.deepEqual((await x.s.setup()).relay!.team!.people.map(p => p.user).sort(), [OWNER.user, DANA.user].sort());
   const again = await x.paseo("Dana's laptop", dana.home); await again.start();
-  await until("what waited arrives", () => (again as any).agents.sent.length === 1, 10_000);
-  x.address = address; await x.post("The same address", DANA); await until("so does a new one", () => (again as any).agents.sent.length === 2, 10_000);
+  await until("what waited arrives", () => (again as any).agents.sent.length === 1);
+  x.address = address; await x.post("The same address", DANA); await until("so does a new one", () => (again as any).agents.sent.length === 2);
   assert.equal(x.told().length, 1);
   assert.equal((await kept(x.s.folder) + JSON.stringify([await x.s.setup(), x.logs])).includes(TOKEN), false);
 });
 test("an update that goes wrong changes nothing: the old relay goes on and is never deleted", async t => {
-  const x = await older(t), works = async (words: string) => { const n = (x.dana as any).agents.sent.length; await x.post(words, DANA); await until("it arrives", () => (x.dana as any).agents.sent.length === n + 1, 10_000); };
+  const x = await older(t), works = async (words: string) => { const n = (x.dana as any).agents.sent.length; await x.post(words, DANA); await until("it arrives", () => (x.dana as any).agents.sent.length === n + 1); };
   await assert.rejects(x.s.act({ do: "share-update", token: "w".repeat(40) }), /doesn't accept this token/);
   x.cf.fail = ["PUT", 400]; await assert.rejects(x.s.act({ do: "share-update", token: TOKEN }), /Cloudflare refused it: no <token>/);
   x.cf.fail = ["GET", 403]; await assert.rejects(x.s.act({ do: "share-update", token: TOKEN }), /in the account that has the relay/);
@@ -191,6 +191,8 @@ test("an update that goes wrong changes nothing: the old relay goes on and is ne
   x.cf.slow = false; await works("Not switched yet"); assert.equal(x.cf.calls.some(c => c.startsWith("DELETE")), false);
   // Something it was given is missing: Cloudflare would leave it out without a word.
   const { ADDRESS: _gone, ...rest } = x.cf.env; x.cf.env = rest; await assert.rejects(x.s.act({ do: "share-update", token: TOKEN }), /nothing to inherit: ADDRESS/); await works("Not without its address");
+  // The list of what it was given says so already: then nothing is sent.
+  x.cf.metadata.bindings = x.cf.metadata.bindings.filter((b: any) => b.name !== "ADDRESS"); x.cf.calls.length = 0; await assert.rejects(x.s.act({ do: "share-update", token: TOKEN }), /changed by somebody else/); assert.deepEqual(x.cf.calls.map(c => c.split(" ")[0]), ["GET"]);
   // Deleted on Cloudflare's page: an upload would make an empty one in its place.
   const script = x.cf.script; x.cf.script = null; x.cf.calls.length = 0;
   await assert.rejects(x.s.act({ do: "share-update", token: TOKEN }), /isn't there any more/); assert.deepEqual(x.cf.calls.map(c => c.split(" ")[0]), ["GET"]); x.cf.script = script;
@@ -203,6 +205,6 @@ test("an agent can bring the newer relay with an attached token, after the user 
   const file = join(folder, "CLOUDFLARE"), asked = await run({ do: "share-update", tokenFile: file });
   assert.equal(asked.structuredContent.needsConfirm, true); assert.equal(x.cf.calls.length, 0);
   assert.equal((await run({ do: "share-update", tokenFile: file, confirm: true })).structuredContent.done, true);
-  await until("up to date", async () => { const v = await x.s.setup(); return v.relay!.team && v.share.update === null; }, 20_000);
+  await until("up to date", async () => { const v = await x.s.setup(); return v.relay!.team && v.share.update === null; });
   assert.match((await run({ do: "share-update" })).text, /up to date/);
 });

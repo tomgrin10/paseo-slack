@@ -60,7 +60,9 @@ export async function team() {
     },
     ts: (() => { let n = 0; return () => `${Math.floor(clock.now / 1000)}.${String(++n).padStart(6, "0")}`; })(),
     message: (words: string, who = DANA, o: Parameters<typeof dmEvent>[1] = {}) => JSON.stringify(dmEvent(words, { user: who.user, channel: who.dm, ts: t.ts(), ...o })),
-    press: (value: string, ts: string, blocks: unknown, who = DANA) => { const p = pressPayload(value, { user: who.user, channel: who.dm, ts }); return `payload=${encodeURIComponent(JSON.stringify({ ...p, message: { ts, blocks }, actions: [{ ...p.actions[0], action_ts: t.ts() }] }))}`; },
+    press: (value: string, ts: string, blocks: unknown, who = DANA) => { const p = pressPayload(value, { user: who.user, channel: who.dm, ts }); return `payload=${encodeURIComponent(JSON.stringify({ ...p, message: { ts, blocks: t.withIds(blocks, slack.posts.find(p => p.ts === ts)?.blocks) }, actions: [{ ...p.actions[0], action_ts: t.ts() }] }))}`; },
+    /** Slack sends every block back with the id it was sent with. */
+    withIds: (blocks: unknown, sent: unknown): unknown => Array.isArray(blocks) ? blocks.map((b, n) => ({ block_id: Array.isArray(sent) ? sent[n]?.block_id : undefined, ...b })) : blocks,
     /** The message menu, or a pop-up of it: `view` as Slack sends it back. */
     menu: (type: string, more: Record<string, unknown> = {}, who = DANA) => `payload=${encodeURIComponent(JSON.stringify({ type, api_app_id: FAKE_APP, user: { id: who.user, team_id: FAKE_TEAM.id }, team: { id: FAKE_TEAM.id }, trigger_id: `trigger.${++triggers}`, ...(type === "message_action" ? { callback_id: "send_to_paseo", action_ts: "1800000000.1", channel: { id: "C0ACME0001" }, message: { ts: "1800000000.000100", text: "The deploy fails since noon" } } : {}), ...more }))}`,
     async join(who = DANA, onEnvelope?: LinkOptions["onEnvelope"], onLive?: LinkOptions["onLive"]) {

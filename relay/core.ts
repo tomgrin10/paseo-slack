@@ -61,6 +61,7 @@ export const LINES = {
   full: "Too many messages are waiting for your computer, so this wasn't passed on.",
   away: "Your computer isn't connected right now, so nothing was sent. Try again when it is.",
   code: (name: string) => `This code connects the computer "${name}" to your Slack account. Isn't it yours? Then stop there, and tell whoever runs this app.`,
+  line: "That message has the line for a team in it, and that must stay out of Slack. Delete the message, and ask whoever runs this app to change the key.",
   stranger: "This app doesn't know you yet. Ask whoever runs it for the line to join, and paste it in Paseo, Settings, Slack.",
 } as const;
 
@@ -72,7 +73,7 @@ class No extends Error { readonly code: string; constructor(code: string) { supe
 
 type Raw = Record<string, any>;
 /** Where a request goes. Only to route it: the computer reads the bytes again, and only what it reads counts. */
-type Route = { user: string; dm: string | null; ts: string; thread: string | null; id: string; half: string | null; files: { id: string; url: string }[] };
+type Route = { user: string; dm: string | null; ts: string; thread: string | null; id: string; half: string | null; /** Somebody pasted the line for the team. */ line?: boolean; files: { id: string; url: string }[] };
 export function routeOf(body: string, hash: string): Route | null {
   if (body.startsWith("{")) {
     const p = JSON.parse(body) as Raw, e: Raw = p.event ?? {};
@@ -80,7 +81,7 @@ export function routeOf(body: string, hash: string): Route | null {
     // A forwarded message has its pictures in itself.
     const list = (v: unknown): Raw[] => Array.isArray(v) ? v.filter(x => x && typeof x === "object") : [];
     const files = [...list(e.files), ...list(e.attachments).flatMap(a => [...list(a.files), ...list(a.message_blocks).flatMap(m => list(m.message?.files))])].slice(0, MAX_FILES).flatMap(f => { const url = f?.url_private_download ?? f?.url_private; return typeof f?.id === "string" && typeof url === "string" ? [{ id: f.id, url }] : []; });
-    return { user: e.user, dm: e.channel, ts: String(e.ts), thread: typeof e.thread_ts === "string" ? e.thread_ts : null, id: `e:${String(p.event_id)}`, half: halfOf(e.text), files };
+    return { user: e.user, dm: e.channel, ts: String(e.ts), thread: typeof e.thread_ts === "string" ? e.thread_ts : null, id: `e:${String(p.event_id)}`, half: halfOf(e.text), line: /paseo-slack-team:[\w-]{40}/.test(body), files };
   }
   if (!body.startsWith("payload=")) return null;
   const p = JSON.parse(new URLSearchParams(body).get("payload") ?? "null") as Raw | null;
@@ -142,12 +143,13 @@ export class Relay {
     try {
       const said = await this.one(() => this.save(r, request));
       if (typeof said === "object") await this.post(r.dm!, null, LINES.code(said.code));
+      if (said === "line") await this.post(r.dm!, null, LINES.line);
       if (said === "full" && r.dm) void this.post(r.dm, r.thread ?? r.ts, LINES.full);
       return { status: 200, body: "" };
     } catch (error) { this.say(`a message wasn't saved: ${(error as Error).name}`); return { status: 500, body: "" }; }
   }
 
-  private async save(r: Route, request: Request): Promise<"saved" | "again" | "nobody" | "full" | { /** Whose code it is. */ code: string }> {
+  private async save(r: Route, request: Request): Promise<"saved" | "again" | "nobody" | "full" | "line" | { /** Whose code it is. */ code: string }> {
     if (await this.o.store.get(`seen:${r.id}`)) return "again";
     const now = this.now();
     const to: { id: string; keys: PublicKeys; dm: string }[] = []; let code: string | null = null;
@@ -161,6 +163,8 @@ export class Relay {
     // Whatever somebody else waits for, a person's own computer always gets what they wrote. Only from their own chat with the app, also for a press.
     const id = await this.o.store.get<string>(`person:${r.user}`), d = id ? await this.device(id) : undefined;
     if (d && r.dm === d.dm) to.push(d);
+    // A computer that is in says it itself.
+    if (!to.length && r.line && r.dm) { await this.o.store.write({ [`seen:${r.id}`]: now }); this.soon(HOUR); return "line"; }
     if (!to.length) return "nobody";
     const size = request.body.length, came: [string, number][] = [];
     for (const c of to) {
@@ -253,8 +257,9 @@ export class Relay {
     if (!this.greeting.has(c) || !await this.device(device) || !this.greeting.delete(c)) return;
     this.kept.get(device)?.bye("busy"); this.kept.set(device, c);
   }
-  /** `was`: the computer that proved itself on this connection before the program slept. `from`: where it calls from, as a hash. */
-  connect(wire: Wire, was?: string, from?: string): { receive(m: unknown): Promise<void>; closed(): void } {
+  /** `was`: the computer that proved itself on this connection before the program slept. `address`: where it calls from. Only to tell apart who knocks how often: it stays in memory, and beside a code that waits there is only a hash of it. */
+  connect(wire: Wire, was?: string, address?: string): { receive(m: unknown): Promise<void>; closed(): void } {
+    const from = address && placeOf(address);
     const c = new Connection(wire, from, {
       here: (c, device) => this.here(c, device),
       hello: (c, m) => this.hello(c, m), have: (id, n) => this.have(id, n), ask: (c, id, ask) => this.ask(c, id, ask), said: (id, m) => this.said(id, m),
@@ -280,16 +285,17 @@ export class Relay {
     const known = await this.device(m.device) ?? await this.o.store.get<Joining>(`joining:${m.device}`), keys = known?.keys ?? m.join?.keys;
     const words = { relayKey: this.key, device: m.device, relayNonce: c.nonce, deviceNonce: m.nonce };
     if (!keys || String(m.nonce).length < 32 || m.device !== await deviceId(keys) || !await verify(keys.sign, proof("computer", words), m.proof)) return c.bye("refused");
+    const from = c.from && (await sha256(c.from)).slice(0, 16);
     const state = await this.one(async (): Promise<{ joined: boolean; owner: boolean; items: Kept[] } | null> => {
       const d = await this.device(m.device);
       if (!d && m.join) {
         const { door, name, half } = m.join, all = await this.o.store.list<Joining>("joining:"), now = this.now(), before = all.get(`joining:${m.device}`);
         const busy = [...all.values()].some(j => j.half === half && j.id !== m.device && j.until > now);
         if (!sameText(door, await this.o.store.get<string>("door") ?? this.o.door) || !isHalf(half) || busy) return null;
-        const out = before ? undefined : this.crowd([...all.values()].filter(j => j.until > now && !j.claimed).map(j => ({ id: j.id, from: j.from, until: j.until })).sort((a, b) => a.until - b.until), MAX_JOINING, c.from);
+        const out = before ? undefined : this.crowd([...all.values()].filter(j => j.until > now && !j.claimed).map(j => ({ id: j.id, from: j.from, until: j.until })).sort((a, b) => a.until - b.until), MAX_JOINING, from);
         if (out) { await this.o.store.write({}, await this.traces(out.id)); this.live.get(out.id)?.bye("refused"); }
         // The same code again is only a new connection; another one starts over.
-        if (before?.half !== half) { await this.o.store.write({ [`joining:${m.device}`]: { id: m.device, keys, name: plainName(name), half, until: now + JOIN_MS, seen: {}, claimed: null, ...(c.from ? { from: c.from } : {}) } satisfies Joining }); this.soon(JOIN_MS); }
+        if (before?.half !== half) { await this.o.store.write({ [`joining:${m.device}`]: { id: m.device, keys, name: plainName(name), half, until: now + JOIN_MS, seen: {}, claimed: null, ...(from ? { from } : {}) } satisfies Joining }); this.soon(JOIN_MS); }
       } else if (!d) { const j = await this.o.store.get<Joining>(`joining:${m.device}`); if (!j || j.until < this.now() && !j.claimed) return null; }
       this.live.get(m.device)?.bye("replaced");
       c.device = m.device;
@@ -438,6 +444,18 @@ export class Relay {
 export function fileHost(url: string): boolean { try { const u = new URL(url); return u.protocol === "https:" && u.hostname === "files.slack.com" && !u.username && !u.port; } catch { return false; } }
 /** Shown to the owner: one short line without markup. */
 const plainName = (n: unknown): string => String(n ?? "").replace(/[\p{C}<>&*_~`@]/gu, "").replace(/\s+/g, " ").trim().slice(0, 60) || "A computer";
+
+/**
+ * Where somebody calls from. With IPv6 one line at home has endless addresses that begin the same, so only their first four
+ * groups count.
+ */
+export function placeOf(ip: string): string {
+  const v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)?.[1];
+  if (v4 || !ip.includes(":")) return v4 ?? ip;
+  const [head = "", tail] = ip.toLowerCase().split("::"), a = head ? head.split(":") : [], b = tail ? tail.split(":") : [];
+  const all = tail === undefined ? a : [...a, ...Array<string>(Math.max(0, 8 - a.length - b.length)).fill("0"), ...b];
+  return all.slice(0, 4).map(g => g.replace(/^0+(?=.)/, "")).join(":");
+}
 
 type Handlers = {
   here(c: Connection, device: string): Promise<void>;

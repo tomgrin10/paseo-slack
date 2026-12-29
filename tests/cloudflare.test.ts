@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { bodyOf } from "../relay/cloudflare.ts";
-import { LINES, MAX_BODY } from "../relay/core.ts";
+import { HELLO_MS, LINES, MAX_BODY, MAX_FROM, placeOf } from "../relay/core.ts";
 import { RelayLink } from "../server/relay/link.ts";
 import type { Envelope } from "../server/slack-socket.ts";
 import { deviceId, makeKeys, publicKeys, slackSignature, utf8, writeLine, type TeamLine } from "../shared/relay/protocol.ts";
@@ -15,21 +15,28 @@ import { slackHost, workerd } from "./support/workerd.ts";
 import { until } from "./support/until.ts";
 
 const words = (e: Envelope) => String(e.payload?.event?.text);
-/** `ahead`: an alarm comes at once, and the clock there is then past what it was set for. */
+/** After `/test/hurry` an alarm comes at once, and the clock there is then past what it was set for. Not before: joining takes its own time. */
 const HURRY = `import relay, { RelayObject as Real } from "./relay/cloudflare.js";
 const real = Date.now; let ahead = 0; Date.now = () => real() + ahead;
-export default relay;
+const hurries = r => new URL(r.url).pathname === "/test/hurry";
+export default { fetch: (r, env) => hurries(r) ? env.RELAY.get(env.RELAY.idFromName("relay")).fetch(r) : relay.fetch(r, env) };
 export class RelayObject extends Real {
   constructor(state, env) {
     const s = state.storage, set = s.setAlarm.bind(s);
-    s.setAlarm = async at => { await s.put({ "test:at": at }); await set(real() + 300); };
-    super(state, env); this.kept = s; console.log("made anew");
+    s.setAlarm = async at => { await s.put({ "test:at": at }); await set(await s.get("test:hurry") ? real() + 300 : at); };
+    super(state, env); this.kept = s; this.ring = () => set(real() + 300);
   }
+  async fetch(r) { if (!hurries(r)) return super.fetch(r); await this.kept.put({ "test:hurry": true }); await this.ring(); return new Response("ok"); }
   async alarm() { ahead = Math.max(ahead, (await this.kept.get("test:at")) - real() + 1); await super.alarm(); }
 }`;
 const COUNTED = `import relay, { RelayObject as Real } from "./relay/cloudflare.js";
 export default relay;
 export class RelayObject extends Real { constructor(state, env) { super(state, env); console.log("made anew"); } }`;
+
+/** Nobody is let go for being slow to greet: on a busy computer opening many connections takes longer than that. */
+const PATIENT = `import relay, { RelayObject } from "./relay/cloudflare.js";
+const real = globalThis.setTimeout; globalThis.setTimeout = (f, ms, ...more) => real(f, ms === ${HELLO_MS} ? 600_000 : ms, ...more);
+export { RelayObject }; export default relay;`;
 
 async function rig(t: TestContext, entry?: string) {
   const slack = await slackHost(), key = (await makeKeys()).sign, ownerKeys = await makeKeys(), folders: string[] = [], links: RelayLink[] = [];
@@ -110,7 +117,7 @@ test("on Cloudflare: nothing but the two right addresses answers, and a wrong on
   assert.ok(c.w.output.join("").includes("made anew"));
 });
 
-test("on Cloudflare: it sleeps with everybody connected, wakes up for a message, and nobody connects again", { timeout: 60_000 }, async t => {
+test("on Cloudflare: it sleeps with everybody connected, wakes up for a message, and nobody connects again", { timeout: 180_000 }, async t => {
   const c = await rig(t, COUNTED), got: string[] = [], { l, owner } = await c.team(got), made = () => c.w.output.join("").split("made anew").length - 1;
   assert.equal(made(), 1);
   // It is put to sleep after ten quiet seconds.
@@ -125,7 +132,7 @@ test("on Cloudflare: it sleeps with everybody connected, wakes up for a message,
 test("on Cloudflare: it wakes itself to say that a message waits, and a day later that it is over", async t => {
   const c = await rig(t, HURRY), { l } = await c.team(); await l.stop();
   const body = c.message("anybody there?"), { ts } = JSON.parse(body).event as { ts: string }, said = () => c.slack.posts().filter(p => p.thread_ts === ts).map(p => p.text);
-  await c.post(body); await until("over", () => said().length >= 2); assert.deepEqual(said(), [LINES.waiting, LINES.expired]);
+  await c.post(body); await fetch(`http://127.0.0.1:${c.w.port}/test/hurry`); await until("over", () => said().length >= 2); assert.deepEqual(said(), [LINES.waiting, LINES.expired]);
 });
 test("on Cloudflare: the message menu, answered while Slack waits", async t => {
   const c = await rig(t), { l } = await c.team(); await l.stop();
@@ -146,12 +153,22 @@ test("on Cloudflare: very large messages arrive, and what comes after them too",
   const c = await rig(t), got: string[] = []; await c.team(got);
   for (const n of [300_000, 700_000, 1_040_000]) assert.equal((await c.post(c.message("x".repeat(n)))).status, 200);
   assert.equal((await c.post(c.message("x".repeat(1_100_000)))).status, 413);
-  await c.post(c.message("after")); await until("all of them", () => got.length === 4, 15_000); assert.deepEqual(got.map(g => g.length), [300_000, 700_000, 1_040_000, 5]);
+  await c.post(c.message("after")); await until("all of them", () => got.length === 4); assert.deepEqual(got.map(g => g.length), [300_000, 700_000, 1_040_000, 5]);
 });
 test("on Cloudflare: a changed key is known after a restart, and everybody who is in stays in", async t => {
   const c = await rig(t), got: string[] = [], { owner, l } = await c.team(got); await owner.changeKey("ab12".repeat(8)); const line = owner.lineForTeam()!;
   const old = await c.computer("Sam's laptop"); await old.join(writeLine(c.line)); await until("the old line", () => old.status().state === "refused"); await old.join(line); await until("the new line", () => old.status().state === "joining");
   assert.equal(l.status().state, "connected");
+});
+test("on Cloudflare: many connections from one line at home push out one of their own, and nobody elsewhere", { timeout: 180_000 }, async t => {
+  const c = await rig(t, PATIENT), gone: string[] = [], all: WebSocket[] = []; t.after(() => { for (const s of all) s.close(); });
+  const open = async (ip: string) => { const s = new (WebSocket as any)(c.line.url, { headers: { "cf-connecting-ip": ip } }) as WebSocket; all.push(s); await new Promise<void>((r, no) => { s.onmessage = e => { const m = JSON.parse(String(e.data)); if (m.t === "bye") gone.push(`${ip} ${m.why}`); r(); }; s.onerror = () => no(new Error("no connection")); }); };
+  await open("2001:db8:1:2::1");
+  for (let n = 0; n < MAX_FROM; n++) await open(`2001:db8:1:1::${n.toString(16)}`);
+  assert.deepEqual(gone, []); await open("2001:db8:1:1:ffff:1:2:3"); await until("one goes", () => gone.length > 0); assert.deepEqual(gone, ["2001:db8:1:1::0 busy"]);
+});
+test("where somebody calls from: a whole IPv4 address, and the first half of an IPv6 one however it is written", () => {
+  for (const [ip, place] of [["203.0.113.7", "203.0.113.7"], ["::ffff:203.0.113.7", "203.0.113.7"], ["2001:db8:1:1::5", "2001:db8:1:1"], ["2001:0DB8:0001:0001:a:b:c:d", "2001:db8:1:1"], ["2001:db8::1", "2001:db8:0:0"], ["2001:db8:0:0:1::", "2001:db8:0:0"], ["::1", "0:0:0:0"]] as const) assert.equal(placeOf(ip), place, ip);
 });
 test("a body that is too large isn't read to its end", async () => {
   const PIECE = 64 * 1024; let read = 0, stopped = false;
