@@ -23,7 +23,7 @@ export async function team() {
     }),
   });
   const t = {
-    clock, store, slack, logs, sent, got, wakes, ownerId, relay: make(), down: false, /** The connections that are open, whose each is, and a program that slept. */ wires: [] as { device: string | null; wake(): void }[], deaf: false, folders: [] as string[], links: [] as RelayLink[],
+    clock, store, slack, logs, sent, got, wakes, ownerId, relay: make(), down: false, /** The connections that are open, whose each is, and a program that slept. */ wires: [] as { device: string | null; deaf: boolean; wake(): void }[], folders: [] as string[], links: [] as RelayLink[],
     line: { url: "ws://127.0.0.1:1/", relayKey: publicKeys({ sign: key, box: key }).sign, door: DOOR, app: FAKE_APP, team: FAKE_TEAM.id, secret: SECRET } as TeamLine,
     /** The same store, a new relay: a restart. */
     restart() { t.relay = make(); },
@@ -33,13 +33,13 @@ export async function team() {
       const on: Record<string, ((e: { data?: unknown }) => void)[]> = {}; let closed = false;
       const say = (type: string, e: { data?: unknown } = {}) => queueMicrotask(() => { for (const f of on[type] ?? []) f(e); });
       const close = () => { if (closed) return; closed = true; c?.closed(); say("close"); };
-      let c: ReturnType<Relay["connect"]> | null = null;
+      let c: ReturnType<Relay["connect"]> | null = null, me: (typeof t.wires)[number] | null = null;
       if (t.down) say("error"); else setImmediate(() => {
-        const wire: Wire = { send: m => { if (!closed && !t.deaf) { got.push(m); say("message", { data: JSON.stringify(m) }); } }, close, keep: d => { me.device = d; } };
-        const me = { device: null as string | null, wake: () => { if (closed) return; if (me.device) c = t.relay.connect(wire, me.device); else close(); } };
+        const wire: Wire = { send: m => { if (!closed && !me?.deaf) { got.push(m); say("message", { data: JSON.stringify(m) }); } }, close, keep: d => { me!.device = d; } };
+        me = { device: null as string | null, deaf: false, wake: () => { if (closed) return; if (me!.device) c = t.relay.connect(wire, me!.device); else close(); } };
         t.wires.push(me); c = t.relay.connect(wire);
       });
-      return { addEventListener: (type: string, f: (e: { data?: unknown }) => void) => { (on[type] ??= []).push(f); }, close, send: (d: string) => { sent.push(d); if (d === PING) { if (!t.deaf) say("message", { data: PONG }); return; } void c?.receive(JSON.parse(d)); } };
+      return { addEventListener: (type: string, f: (e: { data?: unknown }) => void) => { (on[type] ??= []).push(f); }, close, send: (d: string) => { sent.push(d); if (d === PING) { if (!me?.deaf) say("message", { data: PONG }); return; } void c?.receive(JSON.parse(d)); } };
     },
     async computer(name: string, onEnvelope: LinkOptions["onEnvelope"] = async () => undefined, folder?: string, pingMs?: number) {
       const directory = folder ?? await mkdtemp(join(tmpdir(), "slack-relay-"));
@@ -52,7 +52,7 @@ export async function team() {
       const l = await t.computer("Owner's computer", onEnvelope); await l.own(t.line, ownerKeys);
       await until("a code", () => l.status().state === "joining"); await l.bringApp(BOT);
       await t.post(t.message(l.status().code!, OWNER)); await until("an account", () => l.status().account === OWNER.user); await l.thatIsMe(true);
-      await until("the owner is connected", () => l.status().state === "connected"); return l; },
+      await until("the owner is connected", async () => l.status().state === "connected" && (await store.list("item:")).size === 0); return l; },
     /** From Slack: signed as Slack does. `secret`: somebody else's key. */
     async post(body: string, o: { secret?: string; at?: number; path?: string; signature?: string } = {}) {
       const timestamp = String(Math.floor((o.at ?? clock.now) / 1000)), bytes = utf8(body);
@@ -70,7 +70,8 @@ export async function team() {
       await l.thatIsMe(true);
       const asking = (await owner.people() as { asking: { device: string; user: string }[] }).asking[0]!;
       await owner.approve(asking.device, asking.user);
-      await until("joined", () => l.status().state === "connected");
+      // The relay's copy of the code is gone too, so a test counts only its own messages.
+      await until("joined", async () => l.status().state === "connected" && (await store.list("item:")).size === 0);
       return l;
     },
     async end() { for (const l of t.links) await l.stop(); for (const f of t.folders) await rm(f, { recursive: true, force: true }); },

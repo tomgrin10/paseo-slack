@@ -173,7 +173,7 @@ test("joining: the relay knows half a code, and an account counts only after the
 test("five tries for a code", async () => {
   const t = await team(); await t.owner(); const l = await t.computer("Dana's laptop");
   await l.join(writeLine(t.line)); await until("a code", () => l.status().state === "joining");
-  const code = l.status().code!, had = () => t.sent.filter(s => s.includes('"have"')).length;
+  const code = l.status().code!, count = () => t.sent.filter(s => s.includes('"have"')).length, before = count(), had = () => count() - before;
   for (const last of ["2222", "3333", "4444", "5555", "6666"]) await t.post(t.message(`${code.slice(0, 4)}${last}`, SAM));
   await until("all looked at", () => had() === 5);
   await t.post(t.message(code)); await until("looked at", () => had() === 6);
@@ -267,12 +267,12 @@ test("the program sleeps with its connections open: nobody notices, and nobody h
 
 test("a computer that looks connected and isn't: the chat says so, and it connects again by itself", async () => {
   const t = await team(); await t.owner(); const got: string[] = [], l = await t.join(DANA, async e => { got.push(words(e)); });
-  await l.stop(); const quick = await t.computer("Dana's laptop", async e => { got.push(words(e)); }, l.directory, 40);
+  await l.stop(); const quick = await t.computer("Dana's laptop", async e => { got.push(words(e)); }, l.directory, 150);
   await quick.start(); await until("connected", () => quick.status().state === "connected");
-  t.deaf = true; await t.post(t.message("hello?"));
+  // Nothing comes through any more, and nobody says so.
+  for (const w of t.wires) w.deaf = true; await t.post(t.message("hello?"));
   t.clock.now += TELL_MS + 1; await t.relay.tick(); assert.equal(t.slack.posts.at(-1)!.text, LINES.waiting);
-  await until("noticed", () => quick.status().state === "connecting"); t.deaf = false;
-  await until("came", () => got.length === 1);
+  await until("noticed, and came on a new one", () => got.length === 1);
   await t.end();
 });
 
@@ -331,5 +331,15 @@ test("only so much waits for one computer", async () => {
   let n = 0; while (!t.slack.posts.length && n < 40) { await t.post(large()); n++; }
   assert.equal(t.slack.posts[0]!.text, LINES.full);
   assert.ok(n > 10 && n < 25, String(n));
+  await t.end();
+});
+
+test("a message that arrived but couldn't be deleted at the relay comes again and counts once", async () => {
+  const { t, l, got } = await dana(), write = t.store.write.bind(t.store);
+  t.store.write = async (put, gone) => { if (!Object.keys(put).length) throw new Error("no"); return write(put, gone); };
+  await t.post(t.message("once")); await until("said", () => t.logs.some(x => x.includes("wasn't deleted")));
+  t.store.write = write; await l.stop(); await l.start();
+  await until("deleted", async () => (await t.store.list("item:")).size === 0);
+  assert.deepEqual(got, ["once"]); assert.equal(l.status().thrownAway, 0);
   await t.end();
 });

@@ -121,7 +121,6 @@ test("on Cloudflare: it sleeps with everybody connected, wakes up for a message,
 
 test("on Cloudflare: it wakes itself to say that a message waits, and a day later that it is over", async t => {
   const c = await rig(t, HURRY), { l } = await c.team(); await l.stop();
-  await c.post(c.message("anybody there?"));
-  await until("said", () => c.slack.posts().length >= 1); assert.equal(c.slack.posts()[0]!.text, LINES.waiting);
-  await until("over", () => c.slack.posts().length >= 2); assert.equal(c.slack.posts()[1]!.text, LINES.expired);
+  const body = c.message("anybody there?"), { ts } = JSON.parse(body).event as { ts: string }, said = () => c.slack.posts().filter(p => p.thread_ts === ts).map(p => p.text);
+  await c.post(body); await until("over", () => said().length >= 2); assert.deepEqual(said(), [LINES.waiting, LINES.expired]);
 });

@@ -183,7 +183,7 @@ export class Relay {
   /** `was`: the computer that proved itself on this connection before the program slept. */
   connect(wire: Wire, was?: string): { receive(m: unknown): Promise<void>; closed(): void } {
     const c = new Connection(wire, {
-      hello: (c, m) => this.hello(c, m), have: (id, n) => this.one(() => this.o.store.write({}, [`item:${id}:${num(n)}`, `body:${id}:${num(n)}`])), ask: (c, id, ask) => this.ask(c, id, ask),
+      hello: (c, m) => this.hello(c, m), have: (id, n) => this.have(id, n), ask: (c, id, ask) => this.ask(c, id, ask),
       sealed: (id, n) => this.o.store.get<Sealed>(`body:${id}:${num(n)}`), greeted: c => { this.greeting.delete(c); },
       closed: c => { this.greeting.delete(c); if (c.device && this.live.get(c.device) === c) this.live.delete(c.device); },
     });
@@ -192,6 +192,11 @@ export class Relay {
     this.greeting.add(c);
     if (this.greeting.size > MAX_HELLOS) c.bye("busy"); else c.greet();
     return on;
+  }
+
+  /** Couldn't be deleted: it comes again with the next connection, and the computer knows its number. */
+  private async have(id: string, n: number): Promise<void> {
+    try { await this.one(() => this.o.store.write({}, [`item:${id}:${num(n)}`, `body:${id}:${num(n)}`])); } catch (error) { this.say(`a message that arrived wasn't deleted: ${(error as Error).name}`); }
   }
 
   private async hello(c: Connection, m: Extract<FromPaseo, { t: "hello" }>): Promise<void> {
