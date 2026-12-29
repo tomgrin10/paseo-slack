@@ -48,7 +48,7 @@ function joins(j: NonNullable<SetupView["join"]>): string {
   const own = `Only the user can do that, in ${WHERE}.`;
   if (j.wrong) return `Joining the team's Slack app didn't work. ${j.wrong}`;
   switch (j.step) {
-    case "press": return `The link is here. ${WHERE} says who runs that app and what they can do, and the user presses Join with Slack. ${own}`;
+    case "press": return `A link is there, from ${j.from} for ${j.team}. ${WHERE} says who runs that app and what they can do, and the user presses Join with Slack. ${own}`;
     case "asking": return "The computer of whoever runs the app is being asked. That takes a few seconds. Look again.";
     case "away": return "The computer of whoever runs the app is off, or its Paseo isn't running. It goes on by itself once it is back.";
     case "allow": return `The user presses Open Slack in ${WHERE}, then Allow. ${own}`;
@@ -100,7 +100,7 @@ export function describe(v: SetupView & Partial<Pick<PageView, "beside">>): stri
         : v.state === "unauthorized" ? `Slack refused a key. ${v.boxes.why ? `${v.boxes.why.problem} ${v.boxes.why.fix}` : ""}`.trim()
           : v.state === "held" ? "Not connected: another plugin has this app at the moment." : `Not connected yet, trying again. ${v.lastError ?? v.reason ?? ""}`.trim(),
     v.relay?.thrownAway ? `${v.relay.thrownAway} from the relay thrown away, because it didn't pass the check that it came from Slack and from the user (${v.relay.why}). Tell the user if this goes on.` : null,
-    v.relay?.team ? [`In the team: ${v.relay.team.people.map(p => `"${p.name}" (${p.person ? `${p.person}, ` : ""}${p.user}, ${p.device})${p.connected ? "" : ", not connected"}`).join("; ")}.`, v.relay.team.asking.length ? `Asking to join: ${v.relay.team.asking.map(p => `"${p.name}" (${p.link ? `${p.link.person}, ` : ""}${p.user})${p.replaces ? `, in place of their computer "${p.replaces.name}"` : ""}`).join("; ")}. The names in quotes are what the computers call themselves. Only the user can let them in, in ${WHERE}.` : ""].filter(Boolean).join("\n") : null,
+    v.relay?.team ? [`In the team: ${v.relay.team.people.map(p => `"${p.name}" (${p.person ? `${p.person}, ` : ""}${p.user}, ${p.device})${p.unnamed ? ", let in by the user, but the relay doesn't name it: it may have left, and gets every new key until it is removed" : p.connected ? "" : ", not connected"}`).join("; ")}.`, v.relay.team.asking.length ? `Asking to join: ${v.relay.team.asking.map(p => `"${p.name}" (${p.link ? `${p.link.person}, ` : ""}${p.user})${p.replaces ? `, in place of their computer "${p.replaces.name}"` : ""}`).join("; ")}. The names in quotes are what the computers call themselves. Only the user can let them in, in ${WHERE}.` : ""].filter(Boolean).join("\n") : null,
     v.share.unheard ? "Nothing from Slack has arrived yet. The user writes one message to the app. If it doesn't come: on the app's Event Subscriptions page the Request URL has to say Verified (if not: Retry), and Enable Events has to be on and saved." : null,
     v.homeOff ? `The app's Home tab in Slack could show who answers, with a link that opens the agent in Paseo. It is switched off: the user switches on Home Tab at ${v.pages.appHome} .` : null,
     v.others ? "Another program also reads this app with the same keys, so some messages may go there. Only one may." : null,
@@ -119,7 +119,7 @@ export function describe(v: SetupView & Partial<Pick<PageView, "beside">>): stri
   return lines.filter(Boolean).join("\n");
 }
 /** What an agent gets as data: the page without the long manifest, links to make an app, and the code itself. */
-const data = ({ manifest: _m, createLink: _c, code, relay, share, join, ...v }: SetupView & Partial<Pick<PageView, "beside">>) => ({ ...v, ...(v.beside ? { beside: { other: v.beside.other, can: v.beside.can, next: v.beside.next && { state: v.beside.next.share.state, step: v.beside.next.share.quick?.step ?? null, host: v.beside.next.share.host } } } : {}), share: { state: share.state, step: share.quick?.step ?? null, keyLeft: share.keyLeft, host: share.host, invite: share.invite, runBy: share.runBy, unheard: share.unheard, tokenLink: share.tokenLink, tokensPage: share.tokensPage, update: share.update, late: share.late, slack: share.slack, trouble: share.trouble, accounts: share.accounts }, join: join && { ...join, link: join.link && "shown in Settings", code: join.code && "shown in Settings" }, relay: relay && { ...relay, code: relay.code && "shown in Settings", team: relay.team && { ...relay.team, asking: relay.team.asking.map(({ link, ...a }) => ({ ...a, person: link?.person ?? null })) } }, code: code && { state: code.state, expiresAt: code.expiresAt } });
+const data = ({ manifest: _m, createLink: _c, code, relay, share, join, ...v }: SetupView & Partial<Pick<PageView, "beside">>) => ({ ...v, ...(v.beside ? { beside: { other: v.beside.other, can: v.beside.can, next: v.beside.next && { state: v.beside.next.share.state, step: v.beside.next.share.quick?.step ?? null, host: v.beside.next.share.host } } } : {}), share: { state: share.state, step: share.quick?.step ?? null, keyLeft: share.keyLeft, host: share.host, invite: share.invite, runBy: share.runBy, crowded: share.crowded, unheard: share.unheard, tokenLink: share.tokenLink, tokensPage: share.tokensPage, update: share.update, late: share.late, slack: share.slack, trouble: share.trouble, accounts: share.accounts }, join: join && { ...join, link: join.link && "shown in Settings", code: join.code && "shown in Settings" }, relay: relay && { ...relay, code: relay.code && "shown in Settings", team: relay.team && { ...relay.team, asking: relay.team.asking.map(({ link, ...a }) => ({ ...a, person: link?.person ?? null })) } }, code: code && { state: code.state, expiresAt: code.expiresAt } });
 
 const LEAVES = "This takes this computer out of the team's Slack app and forgets who it answers. Messages that still wait to be passed on are dropped. To come back, the user needs a link or the line for the team, and another OK.";
 /** What can't simply be pressed again: told first, done with `confirm`. */
@@ -181,14 +181,11 @@ export function slackTools(of: SlackService | Apps) {
             return a.ok ? done() : no(`${a.problem ?? "Slack refused it."} ${a.fix ?? ""}`.trim());
           }
           case "join":
-            if (i.link) {
-              // Whatever the person has begun there is theirs.
-              const { join } = await service.setup();
-              if (join && join.step !== "press" && !join.wrong) return no(`The user is joining an app with a link already. ${joins(join)}`);
-              await service.joinWith(i.link); return done();
-            }
-            if (!i.lineFile) return no("Ask the user for the link they were sent (link). If they have a line instead, which begins with paseo-slack-team:, it holds a key: they attach it as a secret (lineFile), or paste it in Settings, Slack.");
-            if (!await service.joinFile(i.lineFile, !!i.confirm)) return ask("This computer is in that app already, and the line has another key. From then on it takes only messages signed with the new key. Do this only if whoever runs the app said they changed it.");
+            if (!i.link && !i.lineFile) return no("Ask the user for the link they were sent (link). If they have a line instead, which begins with paseo-slack-team:, it holds a key: they attach it as a secret (lineFile), or paste it in Settings, Slack.");
+            // Whatever the person has begun there is theirs, also a link that only waits for their press.
+            { const { join } = await service.setup(); if (join && !join.wrong && (i.lineFile || join.step !== "press")) return no(`The user is joining an app with a link already. ${joins(join)}`); }
+            if (i.link) { await service.joinWith(i.link, true); return done(); }
+            if (!await service.joinFile(i.lineFile!, !!i.confirm)) return ask("This computer is in that app already, and the line has another key. From then on it takes only messages signed with the new key. Do this only if whoever runs the app said they changed it.");
             return done();
           case "invite": {
             const link = await service.inviteLink();

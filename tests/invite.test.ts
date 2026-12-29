@@ -19,7 +19,7 @@ const words = (e: Envelope) => String((e.payload?.event as any)?.text);
 async function rig(t: TestContext) {
   const r = await team(), slack = await fakeSlack(); r.clock.now = Date.now(); r.line.url = `ws://127.0.0.1:1/paseo/${"d0".repeat(16)}`;
   let door!: Door; const errors: unknown[] = [];
-  const owner = await r.owner(undefined, { onTold: (d, l) => door.told(d, l), onBack: (s, b) => { void (async () => { if (await door.waits(s)) await door.came(s, b); })().catch(e => errors.push(e)); }, onReady: () => { void door?.ready().catch(e => errors.push(e)); } });
+  const owner = await r.owner(undefined, { onTold: (d, l, from) => door.told(d, l, from), onBack: (s, b) => { void (async () => { if (await door.waits(s)) await door.came(s, b); })().catch(e => errors.push(e)); }, onReady: () => { void door?.ready().catch(e => errors.push(e)); } });
   door = new Door({ directory: owner.directory, link: owner, client: async () => ({ app: FAKE_APP, id: CLIENT, secret: CLIENT_SECRET }), base: slack.base, now: () => r.clock.now, log: l => r.logs.push(l) });
   t.after(async () => { await r.end(); await slack.close(); assert.deepEqual(errors, []); });
   const x = {
@@ -72,17 +72,17 @@ test("joining with a link: Allow, the same code on both sides, and only then the
   assert.deepEqual(x.slack.signIn.ended.length, 1, "the key that came with Slack's answer is ended");
   // Before the owner's yes: no key here, and nothing of theirs arrives.
   await x.r.post(x.r.message("too early", SAM)); assert.equal(await readFile(join(s.link.directory, "relay.json"), "utf8").then(f => f.includes(SECRET)), false); assert.equal(s.link.status().state, "waiting-for-ok");
-  await x.door.approve(it.device, it.user); await until("in", () => s.link.status().state === "connected" && s.joined() === 1);
+  await x.door.approve(it.device, it.user, mine.code); await until("in", () => s.link.status().state === "connected" && s.joined() === 1);
   // Slack's stand-in signed with the real time; what is written after it counts.
   x.r.clock.now = Date.now() + 2_000; await x.r.post(x.r.message("hello", SAM)); await until("it came", () => s.got.length === 1); assert.deepEqual([s.got, s.secrets, await s.joiner.view(), s.link.info()!.dm], [["hello"], [true], null, SAM.dm]);
-  assert.deepEqual([await x.asking(), [...(await x.door.names()).values()]], [[], ["Sam Example"]]);
+  assert.deepEqual([await x.asking(), (await x.door.list()).map(l => l.person)], [[], ["Sam Example"]]);
   // The relay had none of it: not the word, not the key, not Slack's answer, not the client secret.
   const all = x.r.sent.join() + JSON.stringify(x.r.got) + x.r.store.dump() + x.r.logs.join(), i = readInvite(await x.invite())!; for (const secret of [i.word, SECRET, CLIENT_SECRET]) assert.equal(all.includes(secret), false);
 });
 test("an agent brought the link: nothing goes out before the person presses", async t => {
   const x = await rig(t), s = await x.computer(), before = x.r.sent.length; await s.joiner.begin(await x.invite(), true);
   await s.joiner.next(); assert.deepEqual([(await s.joiner.view())!.step, (await s.joiner.view())!.link, s.link.info(), x.r.sent.length], ["press", null, null, before]);
-  await s.joiner.press(); await x.see(s.joiner, "the way to Slack", v => v.link);
+  await s.joiner.press((await s.joiner.view())!.mark); await x.see(s.joiner, "the way to Slack", v => v.link);
 });
 test("a request without the link's word is dropped, and with an old link too; the new one works", async t => {
   const x = await rig(t), old = await x.invite(), i = readInvite(old)!, bad = await x.computer("Mallory"); await bad.joiner.begin(writeInvite({ ...i, word: "ab".repeat(16) }), false);
@@ -125,7 +125,7 @@ test("somebody else's account on Sam's computer: their Allow needs Sam's own way
 });
 test("only computers the owner let in here get the key: one the relay names itself doesn't, and a changed key goes to the others by itself", async t => {
   const x = await rig(t), s = await x.computer(); await s.joiner.begin(await x.invite(), false); await x.allow((await x.see(s.joiner, "the way", v => v.link)).link!); await x.see(s.joiner, "the code", v => v.code);
-  const { it } = await until1(x); await assert.rejects(x.door.approve(it.device, DANA.user), /another account/); await x.door.approve(it.device, it.user); await until("in", () => s.joined() === 1);
+  const { it, mine } = await until1(x); await assert.rejects(x.door.approve(it.device, DANA.user, mine.code), /another account/); await x.door.approve(it.device, it.user, mine.code); await until("in", () => s.joined() === 1);
   // By code, as ever: the relay lets it in, and no sealed key goes there.
   const m = await mallory(x), store = x.r.store; await store.write({ [`joining:${m.device}`]: { ...await store.get<object>(`joining:${m.device}`), claimed: DANA.user, seen: { [DANA.user]: DANA.dm } } });
   await x.door.approve(m.device, DANA.user); assert.deepEqual(m.notes, []);
@@ -133,16 +133,46 @@ test("only computers the owner let in here get the key: one the relay names itse
   // An older letter of the owner's, brought again: the key stays.
   const me = s.link.self()!, own = x.owner.self()!, i = readInvite(await x.invite())!, old = (n: number, by = own.keys) => writeLetter({ side: "owner", relayKey: i.relayKey, device: me.device }, by.sign, publicKeys(me.keys).box, { t: "in", n, app: i.app, team: i.team, user: SAM.user, secret: SECRET });
   await s.joiner.got(await old(1)); await s.joiner.got(await old(99, await makeKeys())); assert.equal(s.link.isKey(next), true);
-  await x.door.remove(it.device); await until("out", () => s.link.status().state === "removed"); assert.equal((await x.door.names()).size, 0);
+  await x.door.remove(it.device); await until("out", () => s.link.status().state === "removed"); assert.equal((await x.door.list()).length, 0);
 });
 test("the owner's computer is off: it says so, goes on by itself, and a yes reaches somebody who was away", async t => {
   const x = await rig(t), url = await x.invite(); await x.owner.stop(); const s = await x.computer(); await s.joiner.begin(url, false); await x.see(s.joiner, "off", v => v.step === "away");
   await x.owner.start(); await until("back", () => x.owner.status().state === "connected"); x.r.clock.now += 5_000; const a = await x.see(s.joiner, "the way", v => v.link);
-  await x.allow(a.link!); await x.see(s.joiner, "the code", v => v.code); const { it } = await until1(x); await s.link.stop(); await x.door.approve(it.device, it.user); assert.equal(s.joined(), 0); await s.link.start(); await until("in", () => s.joined() === 1);
+  await x.allow(a.link!); await x.see(s.joiner, "the code", v => v.code); const { it, mine } = await until1(x); await s.link.stop(); await x.door.approve(it.device, it.user, mine.code); assert.equal(s.joined(), 0); await s.link.start(); await until("in", () => s.joined() === 1);
 });
-test("the owner's name: signed by Slack for the owner's keys, only from their own account", async t => {
-  const x = await rig(t); await x.allow(await x.door.sayWho(), DANA, { name: "Mallory" }); assert.equal(await x.door.who(), null); await x.allow(await x.door.sayWho(), OWNER, { name: "Dana Example" }); await until("known", async () => await x.door.who() === "Dana Example");
-  const s = await x.computer(); await s.joiner.begin(await x.invite(), false); const v = await x.see(s.joiner, "the way", v => v.link); assert.deepEqual([v.by, v.from], ["Dana Example", "Dana Example"]);
+test("whose account signed in as the one who runs it: only the owner's own at the owner's, and only with the number of the owner's keys at the other one's", async t => {
+  const x = await rig(t); await x.allow(await x.door.sayWho(), DANA, { name: "Mallory" }); await until("Slack was asked", () => x.slack.signIn.ended.length === 1); await x.invite(); assert.equal(await x.door.who(), null, "looked at after the answer was read");
+  await x.allow(await x.door.sayWho(), OWNER, { name: "Dana Example" }); await until("known", async () => await x.door.who() === "Dana Example");
+  const s = await x.computer(); await s.joiner.begin(await x.invite(), false); const v = await x.see(s.joiner, "the way", v => v.link); assert.deepEqual([v.by, v.from], [{ user: OWNER.user, name: "Dana Example" }, "Dana Example"]);
+  // The owner's computer says the name of somebody whose answer from Slack was for something else.
+  const o = await letters(x, s), go = JSON.parse(await readFile(join(s.link.directory, "invite.json"), "utf8")).asking.go; await o.say({ t: "go", id: o.id, ...go, by: signedAnswer({ user: DANA.user, name: "Dana", nonce: "0".repeat(64) }) }); assert.equal((await s.joiner.view())!.by, null);
+});
+/** What a changed program on the owner's side could write to a computer that joins. */
+async function letters(x: Awaited<ReturnType<typeof rig>>, s: { link: RelayLink; joiner: Joiner }) {
+  const me = s.link.self()!, own = x.owner.self()!, i = readInvite(await x.invite())!, { id } = JSON.parse(await readFile(join(s.link.directory, "invite.json"), "utf8")).asking as { id: string };
+  return { i, id, me, say: async (w: ToJoiner) => s.joiner.got(await writeLetter({ side: "owner", relayKey: i.relayKey, device: me.device }, own.keys.sign, publicKeys(me.keys).box, w)) };
+}
+test("Slack's answer counts for the computer that joins only with its own number: another sign-in of the same person doesn't", async t => {
+  const x = await rig(t), s = await x.computer(); await s.joiner.begin(await x.invite(), false); const a = await x.see(s.joiner, "the way", v => v.link), o = await letters(x, s);
+  await o.say({ t: "signed", id: o.id, token: signedAnswer({ user: SAM.user, name: "Sam Example", nonce: await numberOf({ app: o.i.app, team: o.i.team, relayKey: o.i.relayKey, owner: o.i.owner }, publicKeys(await makeKeys()), random(32)) }) });
+  const v = (await s.joiner.view())!; assert.match(v.wrong!, /doesn't fit this computer/); assert.deepEqual([v.me, v.code, s.link.info()!.user], [null, null, null]);
+  await s.joiner.over(); await x.allow((await x.see(s.joiner, "a new way", v => v.link)).link!); await x.see(s.joiner, "the code", v => v.code); assert.ok(a.link);
+});
+test("the key is taken only for the account that Slack named here", async t => {
+  const x = await rig(t), s = await x.computer(); await s.joiner.begin(await x.invite(), false); await x.allow((await x.see(s.joiner, "the way", v => v.link)).link!); await x.see(s.joiner, "the code", v => v.code); const o = await letters(x, s), key = "9".repeat(32), w = { t: "in" as const, n: 50, app: o.i.app, team: o.i.team, secret: key };
+  await o.say({ ...w, user: DANA.user }); assert.deepEqual([s.link.isKey(key), s.link.noSecretYet()], [false, true]); await o.say({ ...w, user: SAM.user }); assert.equal(s.link.isKey(key), true);
+});
+test("a letter counts only from the computer whose keys are in it, and messages wait at the relay until the key is here", async t => {
+  const x = await rig(t), m = await mallory(x), keys = await makeKeys(), a = random(32), it = { id: random(16), keys: publicKeys(keys), name: "x", hash: await sha256(a), r: random(32) };
+  await m.say({ t: "ask", ...it, proof: await proofOf(m.i.word, m.i.relayKey, it) }, keys); await m.ask("ab".repeat(16)); await until("the next one is answered", () => m.notes.length > 0); assert.deepEqual(m.notes.map(n => n?.t), ["no"], "only the second, for its wrong word");
+  // The relay sends a message to somebody who has no key to check it with.
+  const s = await x.computer(); await s.joiner.begin(await x.invite(), false); await x.see(s.joiner, "the way", v => v.link); const l = s.link as any, sent: any[] = [], send = l.send.bind(l); l.send = (w: any) => { sent.push(w); return send(w); };
+  await l.item({ t: "item", n: 1, sealed: { eph: "x", iv: "x", box: "x" } }, () => undefined); assert.deepEqual([sent.filter(w => w.t === "have"), s.got, s.link.status().thrownAway], [[], [], 0], "neither taken nor thrown away");
+});
+test("one place can't use up the requests for everybody, the owner hears when many ask, and a new link begins anew", async t => {
+  const x = await rig(t), i = readInvite(await x.invite())!, ask = async (from: string) => { const keys = await makeKeys(), a = random(32), it = { id: random(16), keys: publicKeys(keys), name: "x", hash: await sha256(a), r: random(32) }, device = await deviceId(it.keys); await x.door.told(device, await writeLetter({ side: "joiner", relayKey: i.relayKey, device }, keys.sign, i.owner.box, { t: "ask", ...it, proof: await proofOf(i.word, i.relayKey, it) }), from).catch(() => undefined); return JSON.parse(await readFile(join(x.owner.directory, "door.json"), "utf8")).asks.some((k: any) => k.device === device); };
+  for (let n = 0; n < 20; n++) assert.equal(await ask("one"), true); assert.equal(x.door.crowded(), false); assert.deepEqual([await ask("one"), x.door.crowded(), await ask("another")], [false, true, true]);
+  await x.door.fresh(); assert.equal(x.door.crowded(), false); const s = await x.computer(); await s.joiner.begin(await x.invite(), false); await x.see(s.joiner, "the way", v => v.link);
 });
 test("Slack's answer counts only when it is Slack's, for this app, this workspace, now, and with the right number", async t => {
   const slack = await fakeSlack(); t.after(() => slack.close()); const now = Date.now(), s = Math.floor(now / 1000), read = (token: string, o = {}) => readSigned(token, { client: CLIENT, team: FAKE_TEAM.id, number: "n", base: slack.base, now, ...o }), good = signedAnswer({ user: SAM.user, nonce: "n" });

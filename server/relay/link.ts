@@ -32,7 +32,7 @@ export type LinkOptions = {
   /** Somebody came back from Slack. The relay's word only: what it is worth, Slack says. */
   onBack?: (state: string, back: Back) => void;
   /** A letter: for the owner from a computer that wants to join, or for this one from the owner's. Sealed, and the relay's word until it is read. */
-  onTold?: (device: string, letter: Sealed) => Promise<void>; onNote?: (letter: Sealed) => Promise<void>;
+  onTold?: (device: string, letter: Sealed, /** The place it asks from. */ from: string | null) => Promise<void>; onNote?: (letter: Sealed) => Promise<void>;
   /** The relay is there, whether this computer is in or not. */
   onOpen?: () => void;
   /** Connected as one of the team. */
@@ -286,7 +286,7 @@ export class RelayLink {
         if (m.t === "joined") { if (this.me!.invited) return this.goIn(); if (this.me!.user) { this.status_ = { ...this.status_, state: "connected" }; await this.entered(); } return; }
         if (m.t === "item") { this.taking = this.taking.then(() => this.item(m, () => end("A message couldn't be saved."))); return; }
         if (m.t === "live") { const run = this.question(m).finally(() => this.noting.delete(run)); this.noting.add(run); return; }
-        if (m.t === "told") { if (this.me!.owner && typeof m.device === "string" && this.o.onTold) this.letter(() => this.o.onTold!(m.device, m.box)); return; }
+        if (m.t === "told") { if (this.me!.owner && typeof m.device === "string" && this.o.onTold) this.letter(() => this.o.onTold!(m.device, m.box, typeof m.from === "string" ? m.from.slice(0, 80) : null)); return; }
         if (m.t === "note") { if (this.o.onNote) this.letter(async () => { await this.o.onNote!(m.box); if (this.socket === socket) this.send({ t: "noted", n: m.n }); }); return; }
         if (m.t === "back") { if (typeof m.state === "string") this.o.onBack?.(m.state, backOf(m)); return; }
         if (m.t === "part" || m.t === "answer") this.answer(m);

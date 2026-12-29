@@ -136,6 +136,7 @@ The link holds the relay's address and key, the owner's public keys, the app, th
 that opens anything**: whoever has the link may ask to join, and nothing more. The relay never sees the word. The page it opens
 (`pages/join`) is one static file. It gets nothing sent of what is behind the `#`, shows nothing of it and names nobody, because a
 false link could name anybody. **A pasted link does nothing before the person presses "Join with Slack"**, also when an agent brought it.
+An agent can't put another link in the place of one that waits, and the press says which link was on the screen.
 
 What the two computers say to each other goes through the relay as letters, sealed for the one and signed by the other:
 
@@ -149,18 +150,27 @@ What the two computers say to each other goes through the relay as letters, seal
    number, and that it is new.
 5. **Both show the same code of eight characters.** The owner sees who it is by Slack's word, and compares the code in person, by phone or in
    their own chat with them. Not in the chat with the app: the relay reads that and writes there.
-6. The owner lets them in. Only now the signing secret goes to that one computer, sealed and signed. The owner's computer keeps a list of its
-   own of who is in (`door.json`), so the relay can't add anybody to it.
+6. The owner lets them in. **That yes carries the code that was on the screen**: the relay can name a computer before Slack said who it is, and
+   without the right code nothing goes there. Only now the signing secret goes to that one computer, sealed and signed. The owner's computer keeps a list of its
+   own of who is in (`door.json`), so the relay can't add anybody to it. Whoever
+   is on it and isn't named by the relay is shown too, since every new key goes there.
 
-A changed signing secret goes the same way to everybody on that list, and the number on it only goes up. Removing somebody makes a new
-word, so the old link is dead. "Who runs this app" is said as Slack's word only when Slack signed it for the owner's keys. Otherwise
-the page says that it can't be checked.
+A changed signing secret goes the same way to everybody on that list, and the number on it only goes up. One that
+can't be reached doesn't stop the others. Removing somebody makes a new word, however they came: the old link is dead, and so are the
+requests that Slack said nothing about yet. A "no" to somebody who asks doesn't, and the page offers a new link then.
+
+**Nobody can check who runs an app.** The page says that only the link says so. When the owner signed in to the app once, it shows that Slack
+account too, with a link to it, and that names can be chosen freely. It proves no more than that this account signed in: somebody else's
+sign-in to a false app looks the same.
+
+The word is the same for everybody, so somebody with the link can ask again and again. The relay says from which place a request comes (a
+hash), and one place gets 20 in ten minutes, all together 100. The owner's page says when that is reached. A new link begins anew.
 
 The owner's computer has to be on while somebody joins, since Slack's code ends after ten minutes. The page says when it is off. The line and the code
 stay for an app made by hand, for a relay from before, and where an admin has to approve signing in.
 
 **What a false link can do:** lead to somebody else's app, whose owner then writes to the person's agents. The code doesn't help there,
-because the false owner says yes. So the page says who runs the app and what that person can do, before anything happens.
+because the false owner says yes. So the page says what the person who runs the app can do, and to make sure where the link came from, before anything happens.
 
 ## Set it up for me
 

@@ -150,7 +150,7 @@ export type FromRelay =
   | { t: "part"; id: number; data: string }
   | ({ t: "back"; state: string } & Back)
   /** Letters between the owner's computer and one that joins with a link: the relay can read none. */
-  | { t: "told"; device: string; box: Sealed } | { t: "note"; n: number; box: Sealed }
+  | { t: "told"; device: string; box: Sealed; /** Of the place it asks from, to tell apart who asks how often. */ from?: string } | { t: "note"; n: number; box: Sealed }
   | { t: "answer"; id: number; value: unknown } | { t: "answer"; id: number; refused: Refused }
   | { t: "bye"; why: "replaced" | "removed" | "refused" | "old" | "busy" };
 

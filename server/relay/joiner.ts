@@ -2,8 +2,8 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeFileAtomic } from "../files-atomic.ts";
 import { SlackError } from "../slack-api.ts";
-import { random, sha256, type PublicKeys, type Sealed } from "../../shared/relay/protocol.ts";
-import { codeOf, numberOf, ownerNumber, proofOf, readInvite, readLetter, writeLetter, type Invite, type Team, type ToJoiner, type ToOwner } from "../../shared/relay/invite.ts";
+import { random, sameText, sha256, type PublicKeys, type Sealed } from "../../shared/relay/protocol.ts";
+import { codeOf, numberOf, ownerNumber, proofOf, readInvite, readLetter, writeInvite, writeLetter, type Invite, type Team, type ToJoiner, type ToOwner } from "../../shared/relay/invite.ts";
 import { readSigned, signInLink } from "./signed.ts";
 import type { RelayLink } from "./link.ts";
 
@@ -12,14 +12,16 @@ import type { RelayLink } from "./link.ts";
  * before a person here pressed Join, and nothing from Slack reaches an agent before the owner let it in: until then there is
  * no signing secret here. What the relay says counts for nothing; the letters are the owner's, by the keys in the link.
  */
-type Asking = { id: string; a: string; r: string; b?: string; go?: { state: string; until: number; client: string }; /** Slack signed that the owner's keys are theirs. */ by?: string; wrong?: string; /** Who pressed Allow, as Slack signed it. */ me?: { user: string; name: string } };
+type Asking = { id: string; a: string; r: string; b?: string; go?: { state: string; until: number; client: string }; /** The account that signed in to the app with the owner's keys, as Slack signed it. Whoever it is chose the name. */ by?: { user: string; name: string }; wrong?: string; /** Who pressed Allow, as Slack signed it. */ me?: { user: string; name: string } };
 type File = { version: 1; invite: Omit<Invite, "word"> & { /** Gone once this computer is in. */ word: string | null }; /** Somebody has to press first: an agent brought the link. */ waits: boolean; keys: PublicKeys | null; asking: Asking | null; /** The number of the last secret from the owner: never an older one again. */ n: number };
 export type Joining = {
   /** press: waits for the person. asking: the owner's computer is asked. away: it is off. allow: `link` goes to Slack. checking: they were there. code: to be compared. */
-  step: "press" | "asking" | "away" | "allow" | "code"; from: string; team: string; by: string | null; link: string | null; wrong: string | null; /** It can be tried again with the same link. */ again: boolean; me: { user: string; name: string } | null; code: string | null;
+  step: "press" | "asking" | "away" | "allow" | "code"; from: string; team: string; /** Of this link: the press says which one the person saw. */ mark: string; by: { user: string; name: string } | null; link: string | null; wrong: string | null; /** It can be tried again with the same link. */ again: boolean; me: { user: string; name: string } | null; code: string | null;
 };
 export type JoinerOptions = { directory: string; link: RelayLink; base?: string; now?: () => number; log?: (line: string) => void; /** The signing secret is here, for the first time or a new one. */ onSecret?: (first: boolean) => void };
 /** Asked again when no answer came, and a way to Slack is made anew before it ends. */
+const TAKEN = "The user has another link there already. They press Start over in Settings, Slack, before a new one counts.";
+const markOf = async (i: Invite): Promise<string> => (await sha256(writeInvite(i))).slice(0, 32);
 const AGAIN_MS = 4_000, SOON_MS = 90_000;
 
 export class Joiner {
@@ -37,16 +39,22 @@ export class Joiner {
   async underWay(): Promise<boolean> { return !!(await this.read())?.invite.word; }
   async is(i: Invite): Promise<boolean> { const f = await this.read(); return !!f && f.invite.relayKey === i.relayKey && f.invite.url === i.url; }
 
-  /** `waits`: an agent brought it. Then the person presses first, where it says who runs the app and what they can do. */
-  async begin(pasted: string, waits: boolean): Promise<void> {
+  /** `waits`: the person presses first, where it says who runs the app and what they can do. `keep`: never in the place of another link that is there. */
+  async begin(pasted: string, waits: boolean, keep = false): Promise<void> {
     const invite = readInvite(pasted);
     if (!invite) throw new Error("That isn't an invitation. Copy the whole link.");
+    const was = await this.read();
+    if (keep && was?.invite.word && !was.asking?.wrong) { if (await this.markOf(was) === await markOf(invite)) return; throw new Error(TAKEN); }
     await this.forget();
     await this.save({ version: 1, invite, waits, keys: null, asking: null, n: 0 });
-    if (!waits) await this.press();
+    if (!waits) await this.press(await markOf(invite));
   }
-  /** The person joins. */
-  async press(): Promise<void> {
+  private async markOf(f: File): Promise<string> { return markOf({ ...f.invite, word: f.invite.word ?? "" }); }
+  /** A throw: another link is there than the one the person saw. */
+  async sees(mark: string): Promise<void> { const f = await this.read(); if (!f?.invite.word || !sameText(mark, await this.markOf(f))) throw new Error("There is another link now than the one you saw. Look again."); }
+  /** The person joins, with the link that was on the screen. */
+  async press(mark: string): Promise<void> {
+    await this.sees(mark);
     const f = await this.read();
     if (!f?.invite.word || f.keys) return;
     const { url, relayKey, door, app, team, name } = f.invite;
@@ -86,7 +94,7 @@ export class Joiner {
     if (!k || w.id !== k.id || k.me && w.t !== "no") return;
     const save = async (part: Partial<Asking>) => { this.sent.at = 0; await this.save({ ...f, asking: { ...k, ...part } }); };
     if (w.t === "answer") { if (!k.b && /^[0-9a-f]{64}$/.test(w.b)) await save({ b: w.b }); }
-    else if (w.t === "go") { if (k.b && /^[\d.]{5,100}$/.test(w.client) && /^[0-9a-f.]{97}$/.test(w.state) && Number.isFinite(w.until)) await save({ go: { state: w.state, until: w.until, client: w.client }, ...(await this.runs(f, w) ? { by: this.name } : {}) }); }
+    else if (w.t === "go") { if (k.b && /^[\d.]{5,100}$/.test(w.client) && /^[0-9a-f.]{97}$/.test(w.state) && Number.isFinite(w.until)) await save({ go: { state: w.state, until: w.until, client: w.client }, by: await this.runs(f, w) }); }
     else if (w.t === "no") await save({ wrong: WHY[w.why as keyof typeof WHY] ?? WHY.failed });
     else if (w.t === "signed" && k.go) {
       const s = await readSigned(w.token, { client: k.go.client, team: f.invite.team, number: await numberOf(this.team(f), f.keys!, k.r), base: this.o.base, now: this.now() });
@@ -96,12 +104,10 @@ export class Joiner {
       await save({ me: { user: s.user, name: s.name } });
     }
   }).then(() => this.next()); }
-  private name = "";
-  private async runs(f: File, w: Extract<ToJoiner, { t: "go" }>): Promise<boolean> {
-    if (!w.by) return false;
+  private async runs(f: File, w: Extract<ToJoiner, { t: "go" }>): Promise<Asking["by"]> {
+    if (!w.by) return undefined;
     const s = await readSigned(w.by, { client: w.client, team: f.invite.team, number: await ownerNumber(this.team(f)), old: true, base: this.o.base, now: this.now() }).catch(() => null);
-    this.name = s?.name ?? "";
-    return !!s;
+    return s ? { user: s.user, name: s.name } : undefined;
   }
   private async letIn(f: File, w: Extract<ToJoiner, { t: "in" }>): Promise<void> {
     if (!Number.isSafeInteger(w.n) || w.n <= f.n || w.app !== f.invite.app || w.team !== f.invite.team || w.user !== this.o.link.info()?.user || !/^[0-9a-f]{32}$/.test(w.secret)) return;
@@ -115,7 +121,7 @@ export class Joiner {
     const f = await this.read(), k = f?.asking;
     if (!f?.invite.word) return null;
     const go = k?.go && k.go.until > this.now() ? k.go : null, by = k?.by ?? null;
-    return { step: !k ? "press" : k.me ? "code" : go ? "allow" : this.away ? "away" : "asking", from: f.invite.from, team: f.invite.name, by, wrong: k?.wrong ?? null, again: k?.wrong !== WHY.dead && k?.wrong !== WHY.refused, me: k?.me ?? null,
+    return { step: !k ? "press" : k.me ? "code" : go ? "allow" : this.away ? "away" : "asking", from: f.invite.from, team: f.invite.name, mark: await this.markOf(f), by, wrong: k?.wrong ?? null, again: k?.wrong !== WHY.dead && k?.wrong !== WHY.refused, me: k?.me ?? null,
       link: go && !k!.me && !k!.wrong ? signInLink({ client: go.client, team: f.invite.team, state: go.state, number: await numberOf(this.team(f), f.keys!, k!.r), back: this.back(f) }) : null,
       code: k?.me ? await codeOf(this.team(f), f.keys!, k.a, k.b!) : null };
   }

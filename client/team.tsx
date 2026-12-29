@@ -177,18 +177,29 @@ function AppKeys({ onDone, ...p }: Page & { onDone: () => void }) {
 
 /** The owner's: the line to send, who asks, and who is in. */
 export function People(p: Page) {
-  const { kit, v, act } = p, { theme, compact, t } = kit, c = theme.colors, toast = useToast(), ask = useRpc(teamLineRpc), team = v.relay!.team, [sure, setSure] = useState<string | null>(null), [byLine, setByLine] = useState(false);
+  const { kit, v, act } = p, { theme, compact, t } = kit, c = theme.colors, toast = useToast(), ask = useRpc(teamLineRpc), team = v.relay!.team, [sure, setSure] = useState<string | null>(null), [byLine, setByLine] = useState(false), [refused, setRefused] = useState<{ device: string; person: string } | null>(null);
   const copy = async () => { try { const { line } = await ask({}); if (line) kit.copy(line); else toast.error("There is no line yet."); } catch (error) { toast.error(errorText(error)); } };
   // Every row has the same buttons, so the computer is part of which one it is.
   const on = (device: string, a: ActInput) => { const o = act.on(`${a.do}-${device}`, a); return { ...o, onPress: () => { setSure(null); o.onPress(); } }; };
+  // With the link anybody can ask again.
+  const again = useSend(p);
+  const refuse = (a: { device: string; link: { person: string } | null }) => { const o = on(a.device, { do: "remove", device: a.device }); return { ...o, onPress: () => { setRefused(a.link && { device: a.device, person: a.link.person }); o.onPress(); } }; };
   const line = (key: string, name: string, about: ReactNode, buttons: ReactNode, first: boolean) => <View key={key} testID={`slack-person-${key}`} style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: 10, paddingTop: first ? 0 : 12, borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
     <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 2 }}><Text style={t.body} numberOfLines={1}>{name}</Text>{about}</View>{buttons ? <View style={row}>{buttons}</View> : null}</View>;
   return <SettingsSection title="Your team"><View style={{ gap: 12 }}>
     <KeyLeft {...p} />
     {!!team?.asking.length && <Card kit={kit} testID="slack-asking">
       {team.asking.map((a, n) => line(a.device, `${a.link?.person ?? a.name} wants to join`, a.link ? <AsksWithLink kit={kit} a={{ ...a, link: a.link }} /> : <Text style={t.meta}><Link kit={kit} title="See whose Slack account it is" url={a.url} /> before you let them in.{a.replaces ? ` This replaces their computer ${a.replaces.name}, in since ${day(a.replaces.since)}. If they didn't tell you about it, ask them first.` : ""}</Text>, <>
-        <Button theme={theme} compact={compact} kind="primary" title={a.link ? "It's the same, let them in" : "Let them in"} {...on(a.device, { do: "approve", device: a.device, user: a.user })} testID="slack-approve" />
-        <Button theme={theme} compact={compact} title={a.link ? "No" : "Not now"} {...on(a.device, { do: "remove", device: a.device })} testID="slack-refuse" /></>, n === 0))}
+        <Button theme={theme} compact={compact} kind="primary" title={a.link ? "It's the same, let them in" : "Let them in"} {...on(a.device, { do: "approve", device: a.device, user: a.user, code: a.link?.code ?? null })} testID="slack-approve" />
+        <Button theme={theme} compact={compact} title={a.link ? "No" : "Not now"} {...refuse(a)} testID="slack-refuse" /></>, n === 0))}
+    </Card>}
+    {refused && v.share.invite && team && !team.asking.some(a => a.device === refused.device) && <Card kit={kit} testID="slack-refused">
+      <Text style={t.body}>{refused.person} isn't in. If that wasn't really them, somebody else has the link and can ask again. A new link ends the one from before.</Text>
+      <View style={row}>
+        <Button theme={theme} compact={compact} title="Make a new link" {...again.on("slack-refused-new")} onPress={() => void (async () => { if (await again.send({ do: "invite-new" }, "slack-refused-new")) setRefused(null); })()} />
+        <Button theme={theme} compact={compact} kind="ghost" title="Keep the link" onPress={() => setRefused(null)} testID="slack-refused-keep" />
+      </View>
+      {again.wrong && <Warning kit={kit} tone="danger" words={again.wrong} />}
     </Card>}
     <Card kit={kit} testID="slack-invite">
       {v.share.invite && <InviteLink {...p} first={!team?.asking.length} />}
@@ -198,7 +209,7 @@ export function People(p: Page) {
       <ChangeKey {...p} />
     </Card>
     <Card kit={kit} testID="slack-people">{!team ? <Busy kit={kit} words="Asking the relay who is in" />
-      : [...team.people].sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name)).map((m, n) => line(m.device, m.person ? `${m.person}, ${m.name}` : m.name, sure === m.device ? <Text style={t.meta} testID="slack-remove-what">They still have the app's key. After removing them, change the key above, so it is worth nothing to them.</Text> : <Text style={t.meta}>{m.owner ? "You" : m.connected ? "Connected" : "Away. Messages wait up to a day."}{m.owner ? null : <>{"  "}<Link kit={kit} title="Slack account" url={m.url} /></>}</Text>,
+      : [...team.people].sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name)).map((m, n) => line(m.device, m.person ? `${m.person}, ${m.name}` : m.name, sure === m.device ? <Text style={t.meta} testID="slack-remove-what">They still have the app's key. After removing them, change the key above, so it is worth nothing to them.</Text> : <Text style={t.meta}>{m.owner ? "You" : m.unnamed ? "You let them in, but the relay doesn't name them. They may have left. Until you remove them they get every new key." : m.connected ? "Connected" : "Away. Messages wait up to a day."}{m.owner ? null : <>{"  "}<Link kit={kit} title="Slack account" url={m.url} /></>}</Text>,
         m.owner ? null : sure === m.device
           ? <><Button theme={theme} compact={compact} kind="primary" title="Yes, remove" {...on(m.device, { do: "remove", device: m.device })} testID="slack-remove-yes" /><Button theme={theme} compact={compact} title="Keep" disabled={act.doing !== null} onPress={() => setSure(null)} /></>
           : <Button theme={theme} compact={compact} title="Remove" accessibilityLabel={`Remove ${m.name}`} {...on(m.device, { do: "remove", device: m.device })} onPress={() => setSure(m.device)} testID="slack-remove" />, n === 0))}</Card>

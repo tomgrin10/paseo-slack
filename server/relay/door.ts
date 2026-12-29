@@ -5,6 +5,7 @@ import { backState, deviceId, random, sameText, sha256, type Back, type Keys, ty
 import { codeOf, isAsked, numberOf, ownerNumber, plain, readLetter, writeInvite, writeLetter, type Team, type ToJoiner, type ToOwner } from "../../shared/relay/invite.ts";
 import { readSigned, signInLink, tradeSignIn } from "./signed.ts";
 import type { RelayLink } from "./link.ts";
+import { SlackError } from "../slack-api.ts";
 
 /**
  * Inviting with a link, on the owner's computer (docs/relay.md, "A link instead of the line"). It asks Slack itself who somebody
@@ -17,11 +18,12 @@ type In = { device: string; keys: PublicKeys; name: string; user: string; person
 type File = { version: 1; word: string; /** Of the letters with the secret: a number is never used twice. */ n: number; /** Of the signing secret the links are for. */ key?: string; /** Slack's signed answer about the owner. */ by?: { token: string; name: string }; me?: State; asks: Asks[]; list: In[]; /** Who asked, and when, for the last day. */ lately: { user: string; at: number }[] };
 export type Asking = { device: string; code: string; person: string; /** How often as this account in the last day, with this one. */ times: number; /** Somebody in with the same name and another account. */ twin: boolean; /** Their computer that goes when this one is let in, from the own list. */ replaces: { name: string; since: number } | null };
 export type DoorOptions = { directory: string; link: RelayLink; client: () => Promise<{ app: string; id: string; secret: string } | null>; /** The computer's name. */ base?: string; now?: () => number; log?: (line: string) => void };
-const GO_MS = 10 * 60_000, KEEP_MS = 24 * 60 * 60_000, MAX_ASKS = 50, FEW_MS = 10 * 60_000, FEW = 100, LETTER = 12_000;
+const GO_MS = 10 * 60_000, KEEP_MS = 24 * 60 * 60_000, FEW_MS = 10 * 60_000, FEW = 100, /** From one place: a whole office may be behind one. */ FEW_HERE = 20, MAX_ASKS = FEW, LETTER = 12_000;
+const LOOK = "Look again: this computer came with a link, and it is let in only with the code you see beside it.";
 
 export class Door {
   private readonly o: DoorOptions; private readonly path: string; private readonly now: () => number;
-  private file: File | null | undefined; private line: Promise<unknown> = Promise.resolve(); private times: number[] = [];
+  private file: File | null | undefined; private line: Promise<unknown> = Promise.resolve(); private times: { at: number; from: string | null }[] = []; private full: number | null = null;
   constructor(o: DoorOptions) { this.o = o; this.now = o.now ?? Date.now; this.path = join(o.directory, "door.json"); }
   private async read(): Promise<File | null> { return this.file === undefined ? this.file = await readJson<File>(this.path) : this.file; }
   private async save(f: File): Promise<void> { await writeFileAtomic(this.path, JSON.stringify(f)); this.file = f; }
@@ -41,10 +43,20 @@ export class Door {
     return writeInvite({ url: l.url, relayKey: l.relayKey, door: l.door, owner: this.team().owner, app: l.app, team: l.team, name: l.name ?? l.team, from: f.by?.name ?? (plain(from) || "Somebody"), word: f.word });
   }); }
   /** The links that are out there are worth nothing from now on. Whoever was asking has to ask with the new one. */
-  fresh(): Promise<void> { return this.one(async () => { const f = await this.read(); if (f) await this.save({ ...f, word: random(16), asks: f.asks.filter(a => a.user) }); }); }
+  fresh(): Promise<void> { return this.one(() => this.renew(f => f)); }
+  /** A new word. Requests that Slack has said nothing about yet began with the old one: they end, and hear it. */
+  private async renew(part: (f: File) => File): Promise<void> {
+    const f = await this.read(); if (!f) return;
+    const over = f.asks.filter(a => !a.user);
+    this.times = []; this.full = null;
+    await this.save(part({ ...f, word: random(16), asks: f.asks.filter(a => a.user) }));
+    for (const a of over) await this.say(a, { t: "no", id: a.id, why: "dead" }).catch(() => undefined);
+  }
+  /** So many ask with the present link that others may not get through. */
+  crowded(): boolean { return this.full !== null && this.now() - this.full < FEW_MS; }
 
-  /** A letter from a computer that wants to join. */
-  told(device: string, letter: Sealed): Promise<void> { return this.one(async () => {
+  /** A letter from a computer that wants to join. `from`: the place it asks from, as the relay tells them apart. */
+  told(device: string, letter: Sealed, from: string | null = null): Promise<void> { return this.one(async () => {
     const l = this.o.link.lineOf(), client = await this.o.client(), f = await this.read();
     if (!l || !client || !f || JSON.stringify(letter ?? null).length > LETTER) return;
     const w = await readLetter<ToOwner>({ side: "joiner", relayKey: l.relayKey, device }, this.self().keys.box, letter, x => x.t === "ask" ? String(x.keys?.sign) : f.asks.find(a => a.device === device && a.id === x.id)?.keys.sign ?? null);
@@ -55,9 +67,9 @@ export class Door {
       if (![w.id, w.name, w.hash, w.r, w.proof, w.keys?.box].every(x => typeof x === "string" && x.length <= 200) || !/^[0-9a-f]{32}$/.test(w.id) || !/^[0-9a-f]{64}$/.test(w.hash) || !/^[0-9a-f]{64}$/.test(w.r) || await deviceId(w.keys) !== device) return;
       // Whoever has no right link hears only that.
       if (!await isAsked(f.word, l.relayKey, w)) return this.say({ device, keys: w.keys }, { t: "no", id: w.id, why: "dead" });
-      this.times = this.times.filter(at => now - at < FEW_MS);
-      if (this.times.length >= FEW) return;
-      this.times.push(now);
+      this.times = this.times.filter(x => now - x.at < FEW_MS);
+      if (this.times.length >= FEW || from !== null && this.times.filter(x => x.from === from).length >= FEW_HERE) { this.full = now; return; }
+      this.times.push({ at: now, from });
       const next: Asks = { id: w.id, device, keys: { sign: w.keys.sign, box: w.keys.box }, name: plain(w.name) || "A computer", hash: w.hash, r: w.r, b: random(32), at: now, states: [] };
       const others = f.asks.filter(a => a.device !== device && now - a.at < KEEP_MS), out = others.filter(a => !a.user).slice(0, Math.max(0, others.length - MAX_ASKS + 1));
       await this.save({ ...f, asks: [...others.filter(a => !out.includes(a)), next] });
@@ -113,23 +125,33 @@ export class Door {
     const was = (a: Asks) => f.list.find(x => x.user === a.user && x.device !== a.device);
     return Promise.all(f.asks.filter(a => a.user).map(async a => ({ replaces: was(a) ? { name: was(a)!.name, since: was(a)!.at } : null, device: a.device, person: a.person!, code: await codeOf(t, a.keys, a.a!, a.b), times: f.lately.filter(x => x.user === a.user && this.now() - x.at < KEEP_MS).length, twin: f.list.some(x => x.user !== a.user && x.person.toLowerCase() === a.person!.toLowerCase()) })));
   }
-  /** Whose computers these are, for the ones that came with a link. */
-  async names(): Promise<Map<string, string>> { return new Map((await this.read())?.list.map(x => [x.device, x.person])); }
-  /** The owner said the code is the same. Written down here first; then the secret goes to it, then the relay lets it in. */
-  approve(device: string, user: string): Promise<void> { return this.one(async () => {
-    const f = await this.read(), a = f?.asks.find(x => x.device === device && x.user);
+  /** Who the owner let in, by the own list. The relay may leave somebody out, who gets every new key all the same. */
+  async list(): Promise<{ device: string; name: string; user: string; person: string }[]> { return (await this.read())?.list.map(({ device, name, user, person }) => ({ device, name, user, person })) ?? []; }
+  /**
+   * The owner said the code is the same: `code` is the one they saw. A computer that came with a link is let in only with that, since the relay
+   * can name it before Slack said who it is. Written down here first; then the secret goes to it, then the relay lets it in.
+   */
+  approve(device: string, user: string, code: string | null = null): Promise<void> { return this.one(async () => {
+    const f = await this.read(), a = f?.asks.find(x => x.device === device);
+    if (!a && code !== null) throw new Error("This request is over. Look again.");
     if (f && a) {
+      if (!a.user || code === null || !sameText(code, await codeOf(this.team(), a.keys, a.a!, a.b))) throw new Error(LOOK);
       if (a.user !== user) throw new Error("That is another account than the one that asked. Look again.");
-      await this.save({ ...f, asks: f.asks.filter(x => x !== a), list: [...f.list.filter(x => x.user !== user && x.device !== device), { device, keys: a.keys, name: a.name, user, person: a.person!, at: this.now(), has: "" }] });
-      await this.deliver();
+      await this.save({ ...f, list: [...f.list.filter(x => x.user !== user && x.device !== device), { device, keys: a.keys, name: a.name, user, person: a.person!, at: this.now(), has: "" }] });
+      await this.deliver(device);
     }
     await this.o.link.approve(device, user);
+    if (a) { const now = (await this.read())!; await this.save({ ...now, asks: now.asks.filter(x => x.device !== device) }); }
   }); }
-  /** Not let in, or put out. After somebody was put out, the links that are out there end too. */
-  async remove(device: string): Promise<void> {
+  /** Not let in, or put out. `out`: they were in, so the links that are out there end too, whichever way they came. */
+  async remove(device: string, out = false): Promise<void> {
     const f = await this.read(), a = f?.asks.find(x => x.device === device);
     if (a) await this.say(a, { t: "no", id: a.id, why: "refused" }).catch(() => undefined);
-    await this.one(async () => { const f = await this.read(); if (f) await this.save({ ...f, asks: f.asks.filter(x => x.device !== device), list: f.list.filter(x => x.device !== device), ...(f.list.some(x => x.device === device) ? { word: random(16) } : {}) }); });
+    await this.one(async () => {
+      const f = await this.read(); if (!f) return;
+      const part = (f: File): File => ({ ...f, asks: f.asks.filter(x => x.device !== device), list: f.list.filter(x => x.device !== device) });
+      if (out || f.list.some(x => x.device === device)) await this.renew(part); else await this.save(part(f));
+    });
     await this.o.link.remove(device);
   }
   /** The app has another signing secret: everybody on the own list gets it, sealed for them, and the links from before end. */
@@ -149,14 +171,18 @@ export class Door {
     for (const a of f.asks) if (a.user && !a.told) await this.vouch(a);
     for (const s of [...f.asks.flatMap(a => a.states), ...(f.me ? [f.me] : [])]) if (s.until > this.now()) { const b = await this.o.link.expect(s.state); if (b.code || b.error) void this.came(s.state, b); }
   }); }
-  private async deliver(): Promise<void> {
+  /** One that can't be reached doesn't stop the others: it is tried again with the next connection. `must`: this one has to get it now. */
+  private async deliver(must?: string): Promise<void> {
     const was = await this.read(); if (!was || !this.o.link.lineOf()) return;
     const { key, list } = await this.keyed(was);
     for (const x of list) if (x.has !== key) {
       const f = (await this.read())!, l = this.o.link.lineOf()!, n = f.n + 1;
       // Counted first: a number is never used twice.
       await this.save({ ...f, n });
-      await this.say(x, { t: "in", n, app: l.app, team: l.team, user: x.user, secret: l.secret });
+      try { await this.say(x, { t: "in", n, app: l.app, team: l.team, user: x.user, secret: l.secret }); } catch (error) {
+        if (x.device === must) throw error;
+        this.o.log?.(`a computer didn't get the new key: ${error instanceof SlackError ? error.code : (error as Error)?.name}`); continue;
+      }
       const now = (await this.read())!; await this.save({ ...now, list: now.list.map(y => y.device === x.device ? { ...y, has: key! } : y) });
     }
   }

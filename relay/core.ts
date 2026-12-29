@@ -59,7 +59,7 @@ type Note = { n: number; box: Sealed };
 type Expected = { until: number; got?: Back };
 
 export const DAY = 24 * 60 * 60_000, HOUR = 60 * 60_000, JOIN_MS = 10 * 60_000, TELL_MS = 60_000;
-export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_WAITING_BYTES = 16 * 1024 * 1024, MAX_JOINING = 50, MAX_HELLOS = 100, MAX_FROM = 20, MAX_SEEN = 5, HELLO_MS = 10_000, MAX_FILES = 50, MAX_BACK = 20, MAX_NOTES = 8, MAX_LETTER = 12_000, MAX_TELLS = 60;
+export const MAX_BODY = 1024 * 1024, MAX_WAITING = 500, MAX_WAITING_BYTES = 16 * 1024 * 1024, MAX_JOINING = 50, MAX_HELLOS = 100, MAX_FROM = 20, MAX_SEEN = 5, HELLO_MS = 10_000, MAX_FILES = 50, MAX_BACK = 200, MAX_NOTES = 8, MAX_LETTER = 12_000, MAX_TELLS = 60;
 /** Slack waits three seconds, and a trigger lives as long. */
 export const LIVE_MS = 2_600, TRIGGER_MS = 10_000, MAX_LIVE = 50;
 const MAX_VIEW = 250_000, MAX_HOME = 20_000;
@@ -398,7 +398,7 @@ export class Relay {
       const to = this.live.get(this.o.owner), n = (this.tells.get(c) ?? 0) + 1;
       if (!isLetter(a.box) || n > MAX_TELLS) throw new No("invalid_arguments");
       if (!to || !await this.device(this.o.owner)) throw new No("owner_away");
-      this.tells.set(c, n); to.send({ t: "told", device: me, box: a.box });
+      this.tells.set(c, n); const from = (await store.get<Joining>(`joining:${me}`))?.from; to.send({ t: "told", device: me, box: a.box, ...(from ? { from } : {}) });
       return {};
     }
     if (a.do === "leave") return this.one(async () => {

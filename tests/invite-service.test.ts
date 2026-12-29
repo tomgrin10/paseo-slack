@@ -7,12 +7,12 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { SlackService } from "../server/service.ts";
 import { slackTools } from "../server/tools.ts";
-import { readInvite } from "../shared/relay/invite.ts";
+import { readInvite, writeInvite } from "../shared/relay/invite.ts";
 import { slackSignature, utf8 } from "../shared/relay/protocol.ts";
 import { FakeAgents } from "./support/fake-agents.ts";
 import { fakeCloudflare } from "./support/fake-cloudflare.ts";
 import { CLIENT_SECRET, dmEvent, fakeSlack, SIGNING, STRONG } from "./support/fake-slack.ts";
-import { OWNER, SAM } from "./support/team.ts";
+import { DANA, OWNER, SAM } from "./support/team.ts";
 import { until } from "./support/until.ts";
 
 const NEXT = "ab12".repeat(8);
@@ -30,6 +30,8 @@ async function rig(t: TestContext) {
       see: async <T>(what: string, ok: (v: Awaited<ReturnType<SlackService["setup"]>>) => T): Promise<T> => { let r!: T; await until(what, async () => (r = ok(await p.s.setup())), 15_000); await p.view(); return r; },
       async restart() { await p.s.stop(); p.s = make(); await p.s.start(); },
       files: async () => { let all = ""; for (const f of await readdir(p.folder).catch(() => [])) all += `${f}: ${await readFile(join(p.folder, f), "utf8").catch(() => "")}\n`; return all; },
+      /** The link that is on the page now. */
+      async press() { await p.s.act({ do: "invite-press", link: (await p.s.setup()).join?.mark ?? "" }); },
       code: () => p.see("the code", v => v.join?.code),
     };
     return p;
@@ -41,10 +43,10 @@ async function rig(t: TestContext) {
     async allow(url: string, who: { user: string }, more: Record<string, unknown> = {}) { const q = new URL(url).searchParams, code = `code-${randomBytes(4).toString("hex")}`; slack.signIn.codes.set(code, { user: who.user, nonce: q.get("nonce")!, ...more }); await fetch(relay(`/back?${new URLSearchParams({ state: q.get("state")!, code })}`)); },
     /** Up to the code on both sides. */
     async asks(p: Awaited<ReturnType<typeof paseo>>, who = SAM) {
-      await p.s.act({ do: "join", line: await x.link() }); await p.s.act({ do: "invite-press" }); await x.allow((await p.see("the way to Slack", v => v.join?.link))!, who); const code = await p.code();
+      await p.s.act({ do: "join", line: await x.link() }); await p.press(); await x.allow((await p.see("the way to Slack", v => v.join?.link))!, who); const code = await p.code();
       const a = (await owner.see("somebody asks", v => v.relay?.team?.asking[0]))!; return { a, code };
     },
-    async lets(p: Awaited<ReturnType<typeof paseo>>) { const { a } = await x.asks(p); await owner.s.act({ do: "approve", device: a.device, user: a.user }); await p.see("in", v => v.connected && v.person && v.relay?.state === "connected"); return a; },
+    async lets(p: Awaited<ReturnType<typeof paseo>>, who = SAM) { const { a } = await x.asks(p, who); await owner.s.act({ do: "approve", device: a.device, user: a.user, code: a.link?.code ?? null }); await p.see("in", v => v.connected && v.person && v.relay?.state === "connected"); return a; },
     async post(words: string, who = SAM, secret = SIGNING) {
       const at = String(Math.floor(Date.now() / 1000)), body = JSON.stringify(dmEvent(words, { user: who.user, channel: who.dm, ts: `${Number(at) + 1}.${String(Math.floor(Math.random() * 1e6)).padStart(6, "0")}` }));
       assert.equal((await fetch(relay(`/slack/${cf.env.ADDRESS}`), { method: "POST", body, headers: { "x-slack-request-timestamp": at, "x-slack-signature": await slackSignature(secret, at, utf8(body)) } })).status, 200);
@@ -65,12 +67,12 @@ test("the whole way: an agent may bring the link, the person joins, both see one
   const v = await sam.view(); assert.deepEqual([v.join?.step, v.join?.from, v.join?.link, v.relay, v.connected, sam.s.link.info(), x.slack.calls.length], ["press", "Dana", null, null, false, null, calls]);
   await sam.restart(); assert.equal((await sam.view()).join?.step, "press");
   assert.equal((await sam.tool({ do: "look" })).structuredContent.join.step, "press"); await assert.rejects(sam.tool({ do: "invite-press" }));
-  await sam.s.act({ do: "invite-press" }); const url = (await sam.see("the way to Slack", v => v.join?.link))!; assert.match((await sam.tool({ do: "join", link })).text, /is joining an app with a link already/);
+  await sam.press(); const url = (await sam.see("the way to Slack", v => v.join?.link))!; assert.match((await sam.tool({ do: "join", link })).text, /is joining an app with a link already/);
   await x.allow(url, SAM); const code = await sam.code(), a = (await x.owner.see("asks", v => v.relay?.team?.asking[0]))!;
   assert.deepEqual([a.link?.code, a.link?.person, a.name, a.link?.times, a.link?.twin], [code, "Sam Example", "Sam's laptop".replace("'", "'"), 1, false]);
   assert.deepEqual([(await sam.view()).person, (await sam.view()).connected], [null, false]); assert.equal((await sam.files()).includes(SIGNING), false);
   assert.match((await x.owner.tool({})).text, /Asking to join: "Sam's laptop" \(Sam Example, U0SAM00001\)/);
-  await x.owner.s.act({ do: "approve", device: a.device, user: a.user }); await sam.see("in", v => v.connected && v.person?.user === SAM.user);
+  await x.owner.s.act({ do: "approve", device: a.device, user: a.user, code: a.link?.code ?? null }); await sam.see("in", v => v.connected && v.person?.user === SAM.user);
   await until("told in Slack", () => x.cf.slack.posts().some(p => p.channel === SAM.dm && /^Connected\./.test(p.text!)));
   await sam.s.act({ do: "chat", plugin: null, agent: "agent-one" }); await x.post("Hello there"); await until("the agent has it", () => sam.agents.sent.length === 1); assert.match(sam.agents.sent[0]!.text, /Hello there/);
   assert.equal((await x.owner.see("the name", v => v.relay?.team?.people.find(p => p.user === SAM.user)))!.person, "Sam Example"); assert.deepEqual([(await sam.view()).join, (await sam.view()).relay?.invited], [null, true]);
@@ -79,7 +81,7 @@ test("the whole way: an agent may bring the link, the person joins, both see one
   await x.owner.see("connected", v => v.share.invite); assert.notEqual(await x.link(), link);
   // Taken out: the link that was good until then isn't.
   const old = await x.link(); await x.owner.s.act({ do: "remove", device: a.device }); await sam.see("out", v => v.relay?.state === "removed"); assert.notEqual(await x.link(), old);
-  await sam.s.act({ do: "join", line: old }); await sam.s.act({ do: "invite-press" }); assert.deepEqual(await sam.see("a dead link", v => v.join?.wrong && [/doesn't work any more/.test(v.join.wrong), v.join.again]), [true, false]);
+  await sam.s.act({ do: "join", line: old }); await sam.press(); assert.deepEqual(await sam.see("a dead link", v => v.join?.wrong && [/doesn't work any more/.test(v.join.wrong), v.join.again]), [true, false]);
   await x.lets(sam); await x.post("Back again", SAM, NEXT); await until("it came again", () => sam.agents.sent.length >= 3 || sam.s.setup().then(v => v.waiting.count === 1));
   // Nothing of it on any page, in any answer of a tool, or in the log. The code is only on the two pages.
   for (const secret of [SIGNING, NEXT, CLIENT_SECRET, STRONG]) assert.equal((x.shown() + x.logs.join()).includes(secret), false); assert.equal((await sam.tool({})).text.includes(code!), false);
@@ -90,29 +92,62 @@ test("the owner says no; and one who changes their mind before that is nobody", 
   await x.owner.s.act({ do: "remove", device: a.device }); const j = await sam.see("no", v => v.join?.wrong && v.join); assert.ok(j); assert.deepEqual([j.again, j.code], [false, j.code]); assert.match(j.wrong!, /didn't let this computer in|doesn't work any more/);
   await sam.s.act({ do: "disconnect" }); assert.deepEqual([(await sam.view()).join, (await sam.view()).relay], [null, null]); await until("nobody asks", async () => (await x.owner.s.setup()).relay?.team?.asking.length === 0);
   // The account that is asked for has to be the one that Slack signed.
-  const again = await x.asks(sam); await assert.rejects(x.owner.s.act({ do: "approve", device: again.a.device, user: OWNER.user }), /another account/); assert.equal(again.a.link?.times, 2);
+  const again = await x.asks(sam); await assert.rejects(x.owner.s.act({ do: "approve", device: again.a.device, user: OWNER.user, code: again.code as string }), /another account/); assert.equal(again.a.link?.times, 2);
 });
 test("somebody who is in asks from another computer: the owner hears which one goes, from their own list, and only the new one stays", async t => {
   const x = await rig(t), sam = await x.paseo("Sam's laptop"), next = await x.paseo("Sam's new laptop"), first = await x.lets(sam); assert.equal(first.replaces, undefined);
   // The relay leaves it out.
   const people = x.owner.s.link.people.bind(x.owner.s.link); (x.owner.s.link as any).people = async () => { const p = JSON.parse(JSON.stringify(await people())); for (const a of p.asking) delete a.replaces; return p; };
   const { a } = await x.asks(next); assert.equal(a.replaces?.name, "Sam's laptop"); assert.match((await x.owner.tool({})).text, /in place of their computer "Sam's laptop"/);
-  await x.owner.s.act({ do: "approve", device: a.device, user: a.user }); await next.see("the new one is in", v => v.connected && v.person); await sam.see("the old one is out", v => v.relay?.state === "removed");
+  await x.owner.s.act({ do: "approve", device: a.device, user: a.user, code: a.link?.code ?? null }); await next.see("the new one is in", v => v.connected && v.person); await sam.see("the old one is out", v => v.relay?.state === "removed");
 });
 test("Slack doesn't let them: they say so, try again, or paste the line instead, which works as ever", async t => {
-  const x = await rig(t), sam = await x.paseo("Sam's laptop"); await sam.s.act({ do: "join", line: await x.link() }); await sam.s.act({ do: "invite-press" });
+  const x = await rig(t), sam = await x.paseo("Sam's laptop"); await sam.s.act({ do: "join", line: await x.link() }); await sam.press();
   const url = new URL((await sam.see("the way to Slack", v => v.join?.link))!); await fetch(x.cf.here(`https://${x.cf.script}.${x.cf.sub}.workers.dev/back?state=${url.searchParams.get("state")}&error=access_denied`));
   assert.match((await sam.see("it says so", v => v.join?.wrong))!, /Allow wasn't pressed/); await sam.s.act({ do: "invite-over" }); await sam.see("a new way", v => v.join?.link);
   // Also when Slack has said who they are and nobody let them in yet.
   await x.allow((await sam.see("it", v => v.join?.link))!, SAM); await sam.code();
   await sam.s.act({ do: "join", line: x.owner.s.link.lineForTeam()! }); const code = await sam.see("today's code", v => !v.join && v.relay?.code); await x.post(code as string); await sam.see("Is this you?", v => v.relay?.state === "is-this-you"); await sam.s.act({ do: "that-is-me", yes: true });
-  const a = (await x.owner.see("asks", v => v.relay?.team?.asking.find(a => !a.link)))!; await x.owner.s.act({ do: "approve", device: a.device, user: a.user }); await sam.see("in", v => v.connected && v.person);
+  const a = (await x.owner.see("asks", v => v.relay?.team?.asking.find(a => !a.link)))!; await x.owner.s.act({ do: "approve", device: a.device, user: a.user, code: a.link?.code ?? null }); await sam.see("in", v => v.connected && v.person);
 });
 test("who runs it is signed by Slack once the owner pressed Allow; the owner's own link is refused here, and an app made by hand has only the line", async t => {
   const x = await rig(t), sam = await x.paseo("Sam's laptop"); await assert.rejects(x.owner.s.act({ do: "join", line: await x.link() }), /This is your own app/);
   await x.allow(await x.owner.s.door.sayWho(), OWNER, { name: "Dana Example" }); assert.equal(await x.owner.see("signed", v => v.share.runBy), "Dana Example");
-  await sam.s.act({ do: "join", line: await x.link() }); await sam.s.act({ do: "invite-press" }); assert.equal(await sam.see("the name", v => v.join?.by), "Dana Example");
+  await sam.s.act({ do: "join", line: await x.link() }); await sam.press(); { const by = (await sam.see("the account", v => v.join?.by))!; assert.deepEqual([by.name, by.user, by.url.includes(OWNER.user)], ["Dana Example", OWNER.user, true]); }
   const first = await x.link(); assert.equal((await x.owner.tool({ do: "invite-new" })).structuredContent.needsConfirm, true); assert.equal(await x.link(), first); await x.owner.tool({ do: "invite-new", confirm: true }); assert.notEqual(await x.link(), first);
   await x.owner.s.stop(); const file = join(x.owner.folder, "relay-place.json"), { client: _gone, ...place } = JSON.parse(await readFile(file, "utf8")); await writeFile(file, JSON.stringify(place)); await x.owner.restart();
   const v = await x.owner.see("connected", v => v.relay?.team && v); assert.equal(v && v.share.invite, false); assert.equal(await x.owner.s.inviteLink(), null); assert.match((await x.owner.tool({ do: "invite" })).text, /copies the line/); assert.match((await sam.tool({ do: "invite" })).text, /Only whoever runs/);
+});
+
+const no = async (f: () => Promise<unknown>) => { try { await f(); return null; } catch (e) { return (e as Error).message; } };
+/** The relay's list, as somebody who took it over would send it. */
+function lies(s: SlackService, change: (p: any) => void) { const l = s.link as any, people = l.people.bind(l); l.people = async () => { const p = JSON.parse(JSON.stringify(await people())); change(p); return p; }; }
+test("the yes is for the code on the screen: a computer that the relay names before Slack said who it is gets no key, whatever the owner presses", async t => {
+  const x = await rig(t), m = await x.paseo("Sam's laptop"); await m.s.act({ do: "join", line: await x.link() }); await m.press(); const url = (await m.see("the way", v => v.join?.link))!, device = m.s.link.self()!.device;
+  lies(x.owner.s, p => { if (!p.asking.some((a: any) => a.device === device)) p.asking.push({ device, name: "Sam's laptop", user: SAM.user }); });
+  const seen = (await x.owner.see("asks", v => v.relay?.team?.asking.find(a => a.device === device)))!, yes = (code: string | null | undefined) => no(() => x.owner.s.act({ do: "approve", device: seen.device, user: seen.user, code })); assert.equal(seen.link, null);
+  assert.match((await yes(null))!, /Look again/, "also before Slack has said anything"); await x.allow(url, SAM); const code = await m.code() as string;
+  for (const wrong of [null, undefined, "", "AAAA-AAAA"]) assert.match((await yes(wrong))!, /Look again/); assert.equal((await m.files()).includes(SIGNING), false); assert.equal((await m.view()).connected, false);
+  await x.owner.see("the code", v => v.relay?.team?.asking[0]?.link?.code === code); assert.equal(await yes(code), null); await m.see("in", v => v.connected && v.person); assert.match((await yes(code))!, /is over/);
+});
+test("somebody left by themself: a changed key still reaches the others, somebody new can be let in, and the owner sees who is still on their list", async t => {
+  const x = await rig(t), a = await x.paseo("Dana's laptop"), b = await x.paseo("Sam's laptop"), NEW = { user: "U0NEW00001", dm: "D0NEWDM001" }; for (const p of [DANA, NEW]) x.cf.slack.chats.set(p.user, p.dm);
+  const first = await x.lets(a, DANA); await x.owner.see("nobody asks", v => v.relay?.team && !v.relay.team.asking.length); await x.lets(b); await a.s.act({ do: "disconnect" });
+  await x.owner.s.link.changeKey(NEXT); await x.owner.s.door.newKey(); await until("the key is there", () => b.s.link.isKey(NEXT));
+  const gone = (await x.owner.see("not named", v => v.relay?.team?.people.find(p => p.unnamed)))!; assert.deepEqual([gone.device, gone.person, gone.connected], [first.device, "Sam Example", false]); assert.match((await x.owner.tool({})).text, /the relay doesn't name it/);
+  await x.owner.tool({ do: "remove", device: gone.device, confirm: true }); await x.owner.see("off the list", v => v.relay?.team && !v.relay.team.people.some(p => p.unnamed)); await x.lets(await x.paseo("A new laptop"), NEW);
+});
+test("a link waits for the press: an agent can't put another link or a line in its place, and the press is for the one that was on the screen", async t => {
+  const x = await rig(t), sam = await x.paseo("Sam's laptop"), mine = await x.link(), other = writeInvite({ ...readInvite(mine)!, url: `wss://relay.example/paseo/${"a".repeat(32)}` }); await sam.s.act({ do: "join", line: mine }); const seen = (await sam.view()).join!.mark;
+  assert.match((await sam.tool({ do: "join", link: mine })).text, /presses Join with Slack/); assert.match((await sam.tool({ do: "join", link: other })).text, /another link there already/); assert.equal((await sam.view()).join!.mark, seen);
+  await writeFile(join(sam.folder, "line"), x.owner.s.link.lineForTeam()!); assert.match((await sam.tool({ do: "join", lineFile: join(sam.folder, "line") })).text, /joining an app with a link already/); assert.equal((await sam.view()).join!.mark, seen);
+  // Another one is there after all, with the same names.
+  await sam.s.act({ do: "join", line: other }); const v = (await sam.view()).join!; assert.deepEqual([v.from, v.team, v.mark === seen], ["Dana", "Acme Example", false]); await assert.rejects(sam.s.act({ do: "invite-press", link: seen }), /another link now/); assert.deepEqual([(await sam.view()).join!.step, sam.s.link.info()], ["press", null]);
+});
+test("putting somebody out ends the link whichever way they came, and the requests that began with it; a no to somebody who asks doesn't", async t => {
+  const x = await rig(t), link = await x.link(), sam = await x.paseo("Sam's laptop"), late = await x.paseo("Late"); x.cf.slack.chats.set(DANA.user, DANA.dm); await sam.s.act({ do: "join", line: x.owner.s.link.lineForTeam()! }); await x.post((await sam.see("a code", v => v.relay?.code)) as string); await sam.see("you?", v => v.relay?.state === "is-this-you"); await sam.s.act({ do: "that-is-me", yes: true });
+  const a = (await x.owner.see("asks", v => v.relay?.team?.asking[0]))!; await x.owner.s.act({ do: "approve", device: a.device, user: a.user }); await sam.see("in", v => v.connected && v.person);
+  const { a: asks } = await x.asks(late, DANA); await x.owner.s.act({ do: "remove", device: asks.device }); assert.equal(await x.link(), link); await late.s.act({ do: "disconnect" });
+  await late.s.act({ do: "join", line: link }); await late.press(); const url = (await late.see("the way", v => v.join?.link))!; await x.owner.see("on the list", v => v.relay?.team?.people.some(p => p.device === a.device));
+  await x.owner.s.act({ do: "remove", device: a.device }); assert.notEqual(await x.link(), link); assert.match((await late.see("told", v => v.join?.wrong))!, /doesn't work any more/); const q = new URL(url).searchParams; x.slack.signIn.codes.set("late", { user: DANA.user, nonce: q.get("nonce")! }); await x.owner.s.door.came(q.get("state")!, { code: "late" }); assert.deepEqual(await x.owner.s.door.asking(), []);
 });

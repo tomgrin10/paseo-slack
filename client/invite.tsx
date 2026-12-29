@@ -15,12 +15,15 @@ const WHERE_TO_ASK = "in person, by phone or in your own chat with them, not in 
 
 /** What two people compare. */
 const Same = ({ kit, code, testID }: { kit: Kit; code: string; testID: string }) => <Text selectable accessibilityLabel={code.split("").join(" ")} testID={testID} style={{ ...codeText(kit), fontSize: 24, lineHeight: 32, letterSpacing: 4, fontWeight: "700" }}>{code}</Text>;
-/** Who runs the app: Slack's word when there is one, else only the link's. */
-const Runs = ({ kit, j }: { kit: Kit; j: JoinView }) => <Text style={kit.t.body} testID="slack-invite-from">{j.by ? `${j.by} runs this app in ${j.team}. Slack confirms that it's them.` : `The link says that ${j.from} runs this app in ${j.team}. Paseo can't check that, so make sure you got the link from them.`}</Text>;
+/** Who runs the app: only the link says that. Of the account Slack says no more than that it signed in, and its name is whatever its person chose. */
+const Runs = ({ kit, j }: { kit: Kit; j: JoinView }) => <View style={{ gap: 6 }}>
+  <Text style={kit.t.body} testID="slack-invite-from">The link says that {j.from} runs this app in {j.team}. Paseo can't check that, so make sure you got the link from them.</Text>
+  {j.by && <Text style={kit.t.meta} testID="slack-invite-by">Slack says that this account signed in to the app: {j.by.name}. Names can be chosen freely. <Link kit={kit} title="See the account in Slack" url={j.by.url} /></Text>}
+</View>;
 
 /** The second step: the person says yes here, then in Slack. */
 export function WhoYouAre({ j, ...p }: Page & { j: JoinView }) {
-  const { kit, act } = p, { theme, compact, t } = kit, them = j.by ?? j.from, long = useLong(j.step === "asking" && !j.wrong, 30_000);
+  const { kit, act } = p, { theme, compact, t } = kit, them = j.from, long = useLong(j.step === "asking" && !j.wrong, 30_000);
   if (j.wrong) return <>
     <Warning kit={kit} tone="danger" testID="slack-invite-wrong" words={j.wrong} />
     <View style={row}>{j.again ? <Button theme={theme} compact={compact} kind="primary" title="Try again" {...act.on("slack-invite-over", { do: "invite-over" })} testID="slack-invite-over" />
@@ -29,7 +32,7 @@ export function WhoYouAre({ j, ...p }: Page & { j: JoinView }) {
   if (j.step === "press") return <>
     <Runs kit={kit} j={j} />
     <Warning kit={kit} testID="slack-join-trust" words={TRUST} />
-    <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Join with Slack" {...act.on("slack-invite-press", { do: "invite-press" })} testID="slack-invite-press" /></View>
+    <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Join with Slack" {...act.on("slack-invite-press", { do: "invite-press", link: j.mark })} testID="slack-invite-press" /></View>
   </>;
   if (j.step === "away") return <View style={{ gap: 6 }} testID="slack-invite-away"><Busy kit={kit} words={`Waiting for ${them}'s computer`} /><Text style={t.meta}>It is off, or Paseo isn't running there. Ask them to start it. This goes on by itself while this page is open, and you can come back later.</Text></View>;
   if (j.step === "asking") return <View style={{ gap: 6 }}><Busy kit={kit} words={`Asking ${them}'s computer`} />{j.trouble || long ? <Warning kit={kit} testID="slack-invite-late" words={`This takes longer than usual. ${j.trouble ?? "Their Paseo may be very busy."} It is tried again by itself.`} /> : <Text style={t.meta}>That takes a few seconds.</Text>}</View>;
@@ -42,7 +45,7 @@ export function WhoYouAre({ j, ...p }: Page & { j: JoinView }) {
 }
 /** The third: both see the same code, and the other one says yes. */
 export function TheirOk({ kit, j }: { kit: Kit; j: JoinView }) {
-  const them = j.by ?? j.from;
+  const them = j.from;
   return <View style={{ gap: 10 }}>
     <Text style={kit.t.body}>You are {j.me!.name} in Slack. {them} now sees this code too:</Text>
     <Same kit={kit} code={j.code!} testID="slack-invite-code" />
@@ -67,14 +70,15 @@ export function InviteLink({ first, ...p }: Page & { /** Nobody is asking now. *
   const copy = async () => { try { const { link } = await ask({}); if (link) kit.copy(link); else toast.error("There is no link yet."); } catch (error) { toast.error(errorText(error)); } };
   const confirm = async () => { try { open((await who({})).url); } catch (error) { toast.error(errorText(error)); } };
   return <>
+    {v.share.crowded && <Warning kit={kit} testID="slack-invite-crowded" words="Very many computers ask to join with this link, so others may not get through. Make a new link, and send it only to the people you want." />}
     <View style={{ gap: 2 }}><Text style={t.label}>Invite somebody</Text><Text style={t.meta}>Send them this link. It holds no key, so it can go into a channel too. Whoever opens it asks to join, and you let each of them in here.</Text></View>
     <View style={row}>
       <Button theme={theme} compact={compact} kind={first ? "primary" : "secondary"} icon="Copy" title="Copy the link" onPress={() => void copy()} testID="slack-copy-link" />
       <Button theme={theme} compact={compact} kind="ghost" title="Make a new link" accessibilityLabel="Make a new link. The one from before ends" {...act.on("slack-invite-new", { do: "invite-new" })} testID="slack-invite-new" />
     </View>
-    {v.share.runBy ? <Text style={t.meta} testID="slack-run-by">Slack confirms to everybody with the link that {v.share.runBy} runs this app.</Text>
-      : <View style={{ gap: 8 }}><Text style={t.meta}>Whoever gets the link can't check yet that you run this app. Slack can confirm it: press Allow there once.</Text>
-        <View style={row}><Button theme={theme} compact={compact} small icon="ExternalLink" title="Let Slack confirm it's you" onPress={() => void confirm()} testID="slack-say-who" /></View></View>}
+    {v.share.runBy ? <Text style={t.meta} testID="slack-run-by">Whoever gets the link sees that your Slack account, {v.share.runBy}, signed in to this app.</Text>
+      : <View style={{ gap: 8 }}><Text style={t.meta}>Whoever gets the link sees only the name in it. Press Allow in Slack once, and they see your Slack account too.</Text>
+        <View style={row}><Button theme={theme} compact={compact} small icon="ExternalLink" title="Show them my Slack account" onPress={() => void confirm()} testID="slack-say-who" /></View></View>}
   </>;
 }
 type Asks = NonNullable<RelayView["team"]>["asking"][number];
