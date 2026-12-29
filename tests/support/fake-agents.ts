@@ -4,6 +4,8 @@ import type { AgentInfo, Agents, Turn } from "../../server/agent-chat.ts";
 export class FakeAgents implements Agents {
   readonly all = new Map<string, AgentInfo>();
   readonly sent: { agent: string; text: string; id: string }[] = [];
+  /** When each was sent, by its id. */
+  readonly times = new Map<string, number>();
   readonly refreshed: string[] = [];
   readonly history = new Map<string, Turn[]>();
   asked = 0;
@@ -22,7 +24,7 @@ export class FakeAgents implements Agents {
     this.up();
     const was = this.sent.find(s => s.id === id);
     if (was && was.text !== text) throw new Error("agent_request_key_conflict");
-    if (!was) this.sent.push({ agent, text, id });
+    if (!was) { this.sent.push({ agent, text, id }); this.times.set(id, Date.now()); }
     if (this.lost-- > 0) throw new Error("no answer");
   };
   turns = async (id: string) => { this.up(); if (this.unreadable) throw new Error("no timeline"); return structuredClone(this.history.get(id) ?? []); };
