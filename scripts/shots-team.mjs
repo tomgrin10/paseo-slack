@@ -9,7 +9,7 @@ import { ACCOUNT, OTHER, TOKEN } from "../tests/support/fake-cloudflare.ts";
 import { dmEvent } from "../tests/support/fake-slack.ts";
 import { DANA, OWNER, SAM, SECRET } from "../tests/support/team.ts";
 
-export async function teamShots({ slack, cf, act, setup, until, sleep, check, shot, keys, cli, root, home, exec, client, pages }) {
+export async function teamShots({ out, slack, cf, act, setup, until, sleep, check, shot, keys, cli, root, home, exec, client, pages }) {
   const others = [];
   /** Somebody else's Paseo. */
   const paseo = async computer => {
@@ -29,7 +29,7 @@ export async function teamShots({ slack, cf, act, setup, until, sleep, check, sh
   keys.push(TOKEN, SECRET);
   const back = async (page, id) => { await id("slack-team-back").click(); await id("slack-steps").waitFor(); };
   try {
-    await shot("ways", "slack-steps", ["slack-join-open", "slack-share-open"], async page => { await box(page, "slack-share-open").scrollIntoViewIfNeeded(); }, true);
+    await shot("ways", "slack-steps", ["slack-join-line", "slack-share-open"], async page => { await box(page, "slack-share-open").scrollIntoViewIfNeeded(); }, true);
     const joinPage = async (_page, id) => { await id("slack-join-open").click(); await id("slack-line").waitFor(); }, sharePage = async (_page, id) => { await id("slack-share-open").click(); await id("slack-cf-token").waitFor(); };
     await shot("join-1", "slack-steps", ["slack-join-1"], async (page, id) => { await joinPage(page, id); await back(page, id); await joinPage(page, id); }, true);
     await shot("join-wrong", "slack-steps", ["slack-join-wrong"], async (page, id) => { await joinPage(page, id); await id("slack-line").fill("https://acme-example.slack.com"); await id("slack-join-go").click(); await id("slack-join-wrong").waitFor(); });
@@ -37,7 +37,7 @@ export async function teamShots({ slack, cf, act, setup, until, sleep, check, sh
     // Sharing one.
     await shot("share-1", "slack-steps", ["slack-share-1"], sharePage, true);
     await shot("share-refused", "slack-steps", ["slack-share-trouble"], async (page, id) => { await sharePage(page, id); await id("slack-cf-token").fill(`wrong_${"x".repeat(34)}`); await id("slack-cf-go").click(); await id("slack-share-trouble").waitFor(); });
-    cf.accounts.push({ id: OTHER, name: "Dana's own account" });
+    cf.accounts.push({ id: OTHER, name: "Dana's own account" }); cf.version = "0.0ldc0de";
     let let_; cf.hold = new Promise(r => { let_ = r; }); cf.quiet = true;
     await shot("share-accounts", "slack-steps", ["slack-cf-accounts"], async (page, id) => { // One asks. A page opened later sees the question too, and has to paste the token itself.
       if (page !== pages[0].page) { await until("the question", async () => (await setup()).share.accounts.length === 2); await page.reload(); }
@@ -84,6 +84,19 @@ export async function teamShots({ slack, cf, act, setup, until, sleep, check, sh
     const s = (await setup()).relay.team?.asking.find(a => a.user === SAM.user) ?? await until("Sam", async () => (await setup()).relay.team?.asking[0]); await act({ do: "approve", device: s.device, user: s.user }); await isIn(of(sam), "connected");
     await sam.stop(); await until("Sam's is away", async () => (await setup()).relay.team?.people.some(p => p.user === SAM.user && !p.connected));
     await shot("people", "slack-people", ["slack-people"], undefined, true);
+    // The relay is from an older plugin.
+    const place = join(home, "plugin-data", "slack", "relay-place.json"); await fs.writeFile(place, JSON.stringify({ ...JSON.parse(await fs.readFile(place, "utf8")), code: "0.0ldc0de" })); cf.version = null;
+    await cli("plugin", "reload", "slack"); await until("back", async () => { const v = await setup().catch(() => null); return v?.relay?.state === "connected" && v.share.update === "old"; }, 60_000);
+    await shot("update", "slack-update", ["slack-update"], undefined, true);
+    await until("told in Slack", () => cf.slack.posts().some(p => /newer version of the relay/.test(p.text))); check("the owner is told in Slack once", cf.slack.posts().filter(p => /newer version of the relay/.test(p.text)).length === 1);
+    await shot("update-token", "slack-update", ["slack-update"], async (_page, id) => { await id("slack-update-open").click(); await id("slack-update-token").waitFor(); }, true);
+    await shot("update-refused", "slack-update", ["slack-update-wrong"], async (_page, id) => { await id("slack-update-open").click(); await id("slack-update-token").fill(`wrong_${"x".repeat(34)}`); await id("slack-update-go").click(); await id("slack-update-wrong").waitFor(); });
+    cf.slow = true; await act({ do: "share-update", token: TOKEN }); await shot("update-settling", "slack-update", ["slack-update"]); cf.slow = false;
+    await fs.writeFile(place, JSON.stringify({ ...JSON.parse(await fs.readFile(place, "utf8")), code: "0.0ldc0de" })); await cli("plugin", "reload", "slack"); await until("old again", async () => (await setup().catch(() => null))?.share.update === "old", 60_000);
+    await first.goto(first.url()); await box(first, "slack-update-open").click(); await box(first, "slack-update-token").fill(TOKEN); await box(first, "slack-update-go").click();
+    await box(first, "slack-update-done").waitFor({ timeout: 40_000 }); check("the box is gone and the page says it is up to date", !await box(first, "slack-update-token").isVisible().catch(() => false));
+    await first.screenshot({ path: join(out, "update-done.png") });
+    await until("everybody is back", async () => (await setup()).relay?.team?.people.find(p => p.user === DANA.user)?.connected, 30_000); check("the team is still in after the update", true);
     await shot("remove", "slack-people", ["slack-people"], async (_page, id) => { await id("slack-remove").click(); await id("slack-remove-yes").waitFor(); });
     await shot("stop", "slack-details", ["slack-details-open"], async (_page, id) => { await id("slack-details").click(); await id("slack-stop-forget").click(); await id("slack-stop-forget-yes").waitFor(); });
     await shot("stop-refused", "slack-details", ["slack-stop-wrong"], async (_page, id) => { await id("slack-details").click(); await id("slack-stop-token").fill(`wrong_${"x".repeat(34)}`); await id("slack-stop-go").click(); await id("slack-stop-wrong").waitFor(); });

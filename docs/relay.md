@@ -102,7 +102,23 @@ because the Slack app's settings hold its address. Then the person makes the app
 here, and its bot token, which goes to the relay. The app's id isn't asked: the first message with the right signature says
 it. Once the owner has joined, the request address is deleted here. Taking it down needs a token again.
 
-What it is given when it is put there: the address, the door, its own private key and the id of the owner's computer.
+What it is given when it is put there: the address, the door, its own private key, the id of the owner's computer and which
+version it is.
+
+**A newer version.** The plugin brings the relay's code with a number that only goes up. The relay tells the owner's computer
+which one it is. When the plugin's is newer, the owner sees it in Settings and is told once in Slack; a newer relay is never
+replaced by an older one. With a token pasted again, the new code is uploaded over the old:
+
+- Storage stays: who is in, what waits, the bot token. Nobody joins again.
+- The request address and the relay's key are known to nobody here any more. So the upload says "as before" for them
+  (`inherit`, with `bindings_inherit=strict`): Cloudflare takes them over or refuses the upload, and never leaves one out.
+- It is looked up first. An upload to a relay that somebody deleted would make a new, empty one.
+- Nothing is ever deleted when it fails: the old one goes on.
+- It takes over at once (`code_update_strategy: immediate`); else Cloudflare lets the old one go on for up to five minutes.
+  Every connection closes and comes back by itself. "Up to date" is said only when the relay itself says the new version.
+
+A newer relay has to go on understanding older Paseos: the team doesn't update on the same day. And what it stores has to be
+readable by the version after it, so a changed shape needs its own step.
 
 It has 128 MB of memory. So for one computer at most 500 messages or 16 MB wait, sealed bytes lie apart from the list of what
 waits, and nothing large is read before its turn.
@@ -126,5 +142,4 @@ Slack's "Delayed Events" (every hour, for a day; a switch on the app's page, not
 
 ## Not in this draft
 
-The message menu and its pop-ups, bringing a newer version of the relay there, moving to another address, two computers for
-one person. Not tried yet: a real Cloudflare account, and Slack's real servers reaching it.
+The message menu and its pop-ups. Later: moving to another address, two computers for one person. Not tried yet: a real Cloudflare account, and Slack's real servers reaching it.

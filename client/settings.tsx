@@ -12,7 +12,7 @@ import { Create, Manifest } from "./create";
 import { AppTokenDrawing, InstallDrawing } from "./drawings";
 import { Busy, Card, Code, Lines, Link, open, row, Step, useKit, Warning, type Kit } from "./parts";
 import { Picture } from "./picture";
-import { Join, joining, outWords, People, Share, StopSharing, thrownWords } from "./team";
+import { Join, joining, outWords, People, Share, StopSharing, thrownWords, UpdateRelay } from "./team";
 
 const KEY = ["slack", "setup"];
 const NOBODY = "", AGENT = "agent", PICK = "pick";
@@ -32,7 +32,7 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
       // A team's app: somebody has to do something in Slack, at Cloudflare or in their own Paseo.
       if (v.relay && v.relay.state !== "connected") return v.relay.state === "removed" || v.relay.state === "refused" ? 20_000 : 1_500;
       if (v.share.state === "making" || v.share.state === "starting") return 1_500;
-      if (v.relay?.owner) return 5_000;
+      if (v.relay?.owner) return v.share.update === "settling" ? 1_500 : 5_000;
       if (!v.connected) return false;
       return v.code?.state === "open" || v.state !== "connected" && v.state !== "unauthorized" ? 1_500 : v.waiting.count || v.waiting.refused || v.menuNeeds ? 5_000 : 20_000;
     },
@@ -80,9 +80,9 @@ function SetUp({ again, ...p }: Page & { again: () => Promise<void> }) {
     </Card></SettingsSection>}
     {there && !fresh && !started
       ? <View style={{ ...row, marginBottom: 20 }}><Button theme={theme} compact={compact} kind="ghost" icon="ChevronRight" title="Make a new Slack app instead" onPress={() => setFresh(true)} testID="slack-new-app" /></View>
-      : <SettingsSection title={there ? "A new Slack app" : "Set up Slack"}><Guide {...p} /></SettingsSection>}
+      : <SettingsSection title={there ? "A new Slack app" : "Set up Slack"}><Guide {...p} before={started ? undefined : <View style={row} testID="slack-join-line"><Text style={[t.body, { flexShrink: 1 }]}>Does your team already have an app?</Text><Button theme={theme} compact={compact} title="Join it" accessibilityLabel="Join my team's app" onPress={() => setPicked("join")} testID="slack-join-open" /></View>} /></SettingsSection>}
     {!started && <View style={{ ...row, marginBottom: 20 }}>
-      <Button theme={theme} compact={compact} kind="ghost" icon="ChevronRight" title="Join my team's app" onPress={() => setPicked("join")} testID="slack-join-open" />
+      {there && !fresh && <Button theme={theme} compact={compact} kind="ghost" icon="ChevronRight" title="Join my team's app" onPress={() => setPicked("join")} testID="slack-join-open" />}
       <Button theme={theme} compact={compact} kind="ghost" icon="ChevronRight" title="Share one app with my team" onPress={() => setPicked("share")} testID="slack-share-open" />
     </View>}
   </>;
@@ -91,7 +91,7 @@ function SetUp({ again, ...p }: Page & { again: () => Promise<void> }) {
 /** Whether they went to Slack to make the app: nothing here can know whether they did it. Kept while Paseo is open. */
 let went = false;
 /** The four steps: the one they are at is open, the others are one line. The first token carries the app's id, so from then on every button opens that app's own page. */
-function Guide(p: Page) {
+function Guide({ before, ...p }: Page & { /** A line above the first step. */ before?: React.ReactNode }) {
   const { kit, v } = p, { theme, compact, t } = kit, toast = useToast(), send = useRpc(pasteRpc), [made, setMade] = useState(went);
   const has = { app: v.connected || v.boxes.app === "checked", bot: v.connected || v.boxes.bot === "checked" }, proven = has.app || has.bot;
   const at = !proven && !made ? 1 : !has.app ? 2 : !has.bot ? 3 : 4;
@@ -100,8 +100,9 @@ function Guide(p: Page) {
     onPress={() => void send({ box, text: null }).then(r => p.onView(r.view), error => toast.error(errorText(error)))} />;
   const beside = (words: React.ReactNode, drawing: React.ReactNode) => <View style={{ flexDirection: compact ? "column" : "row", gap: compact ? 12 : 20, alignItems: compact ? "stretch" : "flex-start" }}><View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 10 }}>{words}</View>{drawing}</View>;
   return <Card kit={kit} testID="slack-steps">
-    <Step kit={kit} n={1} first title="Make the app" testID="slack-step-1" state={at === 1 ? "now" : proven ? "done" : "past"} hint={at === 1 ? "Slack opens with everything filled in. Pick your workspace there, then press Next and Create." : undefined}
-      right={at > 1 && !proven ? <Button theme={theme} compact={compact} small kind="ghost" title="Back to it" onPress={back} testID="slack-step-back" /> : undefined}>{at === 1 && <Create {...p} onGone={go} />}</Step>
+    {before}
+    <Step kit={kit} n={1} first={!before} title="Make the app" testID="slack-step-1" state={at === 1 ? "now" : proven ? "done" : "past"} hint={at === 1 ? "Slack opens with everything filled in. Pick your workspace there, then press Next and Create." : undefined}
+      right={at > 1 && !proven ? <Button theme={theme} compact={compact} small kind="ghost" title="Show again" accessibilityLabel="Show how to make the app again" onPress={back} testID="slack-step-back" /> : undefined}>{at === 1 && <Create {...p} onGone={go} />}</Step>
     <Step kit={kit} n={2} title="Get the app-level token" testID="slack-step-2" state={has.app ? "done" : at === 2 ? "now" : "later"} right={has.app ? change("app") : undefined}>{at === 2 && <>
       {beside(<><Lines kit={kit} lines={["In your new app, under Basic Information, scroll to App-Level Tokens. Press Generate Token and Scopes.", "Give it any name, press Add Scope and choose connections:write. Then press Generate.", "Copy the token."]} />
         <Text style={t.meta}>Somewhere else in Slack? <Link kit={kit} title="Open your Slack apps" url={v.pages.appLevelTokens} /> and choose this one.</Text></>, <AppTokenDrawing kit={kit} />)}
@@ -166,6 +167,7 @@ function Connected(p: Page) {
       {!refused && v.code && <Hello {...p} />}
     </Card></SettingsSection>}
 
+    {r?.owner && <UpdateRelay {...p} />}
     {v.person && <SettingsSection title="What arrives from Slack"><View style={{ gap: 12 }}>
       <SettingsCard><Stack on={compact} value={picking ? "" : v.chat?.label ?? ""}><SettingsSelect testID="slack-chat" label="Your messages go to" hint={v.chat ? "It answers in the same thread. If you change this, a thread stays with whoever is in it." : "Whoever you pick answers in the same thread. What you write is kept until then."} value={picking ? PICK : agent ? AGENT : plugin?.plugin ?? NOBODY} options={whoGets} disabled={act.doing !== null} onValueChange={choose} /></Stack></SettingsCard>
       {member && v.chat?.free && !picking && <Warning kit={kit} testID="slack-asks-nothing" words={`${v.chat.label} runs commands without asking you first. On a shared app, pick a mode for it that asks: whoever runs the app could write to it in your name.`} />}
@@ -178,7 +180,7 @@ function Connected(p: Page) {
     <View style={{ gap: 12, marginBottom: 20 }}>
       {v.person && !refused && !member && <><View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={picture ? "ChevronDown" : "ChevronRight"} title="Give it a picture" onPress={() => setPicture(!picture)} testID="slack-picture-fold" /></View>
         {picture && <Picture kit={kit} v={v} />}</>}
-      <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={details ? "ChevronDown" : "ChevronRight"} title={details ? "Less" : !r ? "Tokens, moving and disconnecting" : r.owner ? "Stop sharing" : "Leave this app"} onPress={() => setDetails(!details)} testID="slack-details" /></View>
+      <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={details ? "ChevronDown" : "ChevronRight"} title={!r ? "Tokens, moving and disconnecting" : r.owner ? "Stop sharing" : "Leave this app"} onPress={() => setDetails(!details)} testID="slack-details" /></View>
       {details && r?.owner && <Card kit={kit} testID="slack-details-open"><StopSharing {...p} /></Card>}
       {details && !r?.owner && <Details {...p} refused={refused !== null} />}
     </View>

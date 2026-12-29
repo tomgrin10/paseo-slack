@@ -30,6 +30,8 @@ export type RelayOptions = {
   key: Jwk; door: string;
   /** The computer that made this relay, by its id. It joins with a code like everybody, and needs nobody's OK. */
   owner: string;
+  /** Which version of this program it is, for the owner's computer: it knows whether there is a newer one. */
+  version?: string;
   /** `tick` has something to do then. It may be asked earlier too. */
   wake?: (at: number) => void;
   now?: () => number; log?: (line: string) => void;
@@ -296,6 +298,7 @@ export class Relay {
       case "people": return {
         people: [...(await store.list<Device>("device:")).values()].map(p => ({ device: p.id, name: p.name, user: p.user, owner: p.owner, connected: this.live.has(p.id) })),
         asking: [...(await store.list<Joining>("joining:")).values()].filter(j => j.claimed).map(j => ({ device: j.id, name: j.name, user: j.claimed })),
+        version: this.o.version,
       };
       case "approve": return this.one(async () => {
         const j = await store.get<Joining>(`joining:${a.device}`);

@@ -25,6 +25,8 @@ export type LinkOptions = {
   onEnvelope: (e: Envelope, about: { late: boolean }) => Promise<unknown>;
   /** Once: this computer is one of the team's from now on. */
   onJoined?: () => void;
+  /** Connected as one of the team. */
+  onReady?: () => void;
   open?: (url: string) => SocketLike; now?: () => number; backoff?: { min: number; max: number }; answerMs?: number; pingMs?: number; log?: (line: string) => void;
 };
 export const LATE_MS = 2 * 60_000, PING_MS = 30_000, CODE_MS = 10 * 60_000, TRIES = 5;
@@ -154,7 +156,7 @@ export class RelayLink {
         continue;
       }
       this.failures++;
-      this.status_ = { ...this.status_, state: "connecting", lastError: ended };
+      this.status_ = { ...this.status_, state: "connecting", lastError: ended !== "old" ? ended : this.me?.owner ? "It is another version than this Paseo expects. Update the relay below." : "It is another version than this Paseo expects. Update this plugin, and ask whoever runs the app to update the relay." };
       const wait = backoffMs(this.failures, this.o.backoff);
       await Promise.race([sleep(wait), new Promise<void>(resolve => { this.wakeUp = resolve; })]);
       this.wakeUp = null;
@@ -190,7 +192,7 @@ export class RelayLink {
           pings.unref?.();
           this.status_ = { ...this.status_, lastError: null, state: m.state === "joined" && this.me!.user ? "connected" : this.me!.user ? "waiting-for-ok" : this.status_.account ? "is-this-you" : "joining" };
           // Said yes, and the relay didn't hear it: the connection closed in between.
-          if (m.state === "joined") await this.entered();
+          if (m.state === "joined") { await this.entered(); this.o.onReady?.(); }
           if (m.state === "waiting" && this.me!.user) void this.claim(this.me!.user).catch(e => { this.o.log?.(`the relay didn't take who this is: ${(e as SlackError).code ?? (e as Error).name}`); });
           return;
         }

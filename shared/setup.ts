@@ -14,7 +14,7 @@ export const moveView = z.object({
 export type MoveView = z.infer<typeof moveView>;
 const member = z.object({ device: z.string(), /** The computer. */ name: z.string(), user: z.string() });
 /** What the relay says to its owner. `url` in the view: that account's page in Slack, since the relay knows no names. */
-export const relayPeople = z.object({ people: z.array(member.extend({ owner: z.boolean(), connected: z.boolean() })), asking: z.array(member) });
+export const relayPeople = z.object({ people: z.array(member.extend({ owner: z.boolean(), connected: z.boolean() })), asking: z.array(member), /** Which one it is. */ version: z.string().max(60).optional() });
 /** This computer in a team's app, behind a relay (docs/relay.md). `why`: the last message that was thrown away, and why. */
 export const relayView = z.object({
   state: z.enum(["off", "connecting", "joining", "is-this-you", "waiting-for-ok", "connected", "removed", "refused"]), host: z.string(), owner: z.boolean(),
@@ -35,6 +35,8 @@ export const shareView = z.object({
   /** To choose from, when the token is for several. */ accounts: z.array(z.object({ id: z.string(), name: z.string() })),
   /** The app's link and settings, with the address Slack posts to in it: whoever has that and the signing secret can write as anybody. */
   createLink: z.string().nullable(), manifest: z.string().nullable(),
+  /** old: this plugin brings a newer relay. settling: the newer one is there, and Cloudflare hasn't switched to it yet. */
+  update: z.enum(["old", "settling"]).nullable(),
 });
 export type ShareView = z.infer<typeof shareView>;
 export const setupView = z.object({
@@ -81,6 +83,7 @@ export const actInput = z.discriminatedUnion("do", [
   // One's own relay. Tokens and keys go where they are needed and are kept nowhere here, but for the signing secret.
   z.object({ do: z.literal("share"), token: z.string().max(400), account: z.string().max(40).optional() }),
   z.object({ do: z.literal("share-app"), secret: z.string().max(200), bot: z.string().max(400) }),
+  z.object({ do: z.literal("share-update"), token: z.string().max(400) }),
   z.object({ do: z.literal("share-stop"), /** Null: only forget it here. */ token: z.string().max(400).nullable() }),
   z.object({ do: z.literal("remove"), device: z.string().max(100) }),
 ]);

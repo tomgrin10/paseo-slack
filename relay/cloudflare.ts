@@ -17,6 +17,8 @@ export type Env = {
   RELAY: { idFromName(name: string): unknown; get(id: unknown): { fetch(r: Request): Promise<Response> } };
   /** Set when it is put there. None of them is Slack's signing secret. */
   ADDRESS: string; DOOR: string; KEY: string; OWNER: string;
+  /** Said to the owner's computer, and comes anew with every version. */
+  VERSION?: string;
 };
 declare const WebSocketPair: new () => { 0: Socket; 1: Socket };
 declare const WebSocketRequestResponsePair: new (ask: string, answer: string) => unknown;
@@ -46,7 +48,7 @@ export class RelayObject {
   private alarmAt: number | null | undefined; private setting: Promise<void> = Promise.resolve();
   constructor(state: State, env: Env) {
     this.state = state;
-    this.relay = new Relay({ store: storeOn(state.storage), slack: slackWith, address: env.ADDRESS, door: env.DOOR, key: JSON.parse(env.KEY) as Jwk, owner: env.OWNER, wake: at => this.wake(at), log: line => console.log(line) });
+    this.relay = new Relay({ store: storeOn(state.storage), slack: slackWith, address: env.ADDRESS, door: env.DOOR, key: JSON.parse(env.KEY) as Jwk, owner: env.OWNER, version: env.VERSION, wake: at => this.wake(at), log: line => console.log(line) });
     state.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
     // Awake again: whoever proved itself is still who it was. A connection in the middle of its hello starts over.
     for (const s of state.getWebSockets()) { const was = s.deserializeAttachment(); if (typeof was === "string") this.on.set(s, this.relay.connect(this.wire(s), was)); else s.close(1012); }

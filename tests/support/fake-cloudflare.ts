@@ -7,7 +7,7 @@ export const ACCOUNT = "0123456789abcdef0123456789abcdef", OTHER = "fedcba987654
 export async function fakeCloudflare() {
   const slack = await slackHost(), x = {
     slack, calls: [] as string[], accounts: [{ id: ACCOUNT, name: "Acme Example" }], sub: null as string | null, on: false, /** The next call with this method is refused. */ fail: null as [string, number] | null,
-    /** Uploads wait for it. */ hold: null as Promise<void> | null, /** The new address doesn't answer yet. */ quiet: false,
+    /** Uploads wait for it. */ hold: null as Promise<void> | null, /** The new address doesn't answer yet. */ quiet: false, /** What is uploaded says that it is this version: a relay from an older plugin. */ version: null as string | null, /** An upload is taken, and the one before goes on. */ slow: false, env: {} as Record<string, string>,
     script: null as string | null, metadata: null as any, relay: null as Awaited<ReturnType<typeof workerd>> | null,
     base: "",
     /** The relay's public address, on this computer. */
@@ -16,24 +16,32 @@ export async function fakeCloudflare() {
   };
   const server = createServer(async (r, s) => {
     const all: Buffer[] = []; for await (const b of r) all.push(b as Buffer);
-    const path = String(r.url).split("?")[0]!, body = Buffer.concat(all);
+    const [path = "", query] = String(r.url).split("?"), body = Buffer.concat(all);
     const say = (status: number, result: unknown, message = "") => { s.writeHead(status, { "content-type": "application/json" }); s.end(JSON.stringify({ success: status < 400, result, errors: message ? [{ code: 1, message }] : [] })); };
     x.calls.push(`${r.method} ${path.replace(/^\/accounts\/[^/]+/, "")}`);
     if (r.headers.authorization !== `Bearer ${TOKEN}`) return say(401, null, `Invalid token ${r.headers.authorization}`);
     if (x.fail?.[0] === r.method) { const [, status] = x.fail; x.fail = null; return say(status, null, `no ${TOKEN}`); }
     if (path === "/accounts") return say(200, x.accounts);
     if (path === `/accounts/${ACCOUNT}/workers/subdomain`) { if (r.method === "PUT") x.sub = JSON.parse(String(body)).subdomain; return x.sub ? say(200, { subdomain: x.sub }) : say(404, null, "none yet"); }
-    const m = /^\/accounts\/([^/]+)\/workers\/scripts\/([^/]+)(\/subdomain)?$/.exec(path);
+    const m = /^\/accounts\/([^/]+)\/workers\/scripts\/([^/]+)(\/subdomain|\/settings)?$/.exec(path);
     if (!m || m[1] !== ACCOUNT) return say(404, null, "not found");
+    if (m[3] === "/settings") return m[2] === x.script ? say(200, { bindings: x.metadata.bindings.map((b: any) => ({ type: b.type === "inherit" ? "secret_text" : b.type, name: b.name })) }) : say(404, null, "not found");
     if (m[3]) { if (JSON.parse(String(body)).previews_enabled !== false) return say(400, null, "previews are one more door"); x.on = JSON.parse(String(body)).enabled; return say(200, { enabled: x.on }); }
     if (r.method === "DELETE") { if (m[2] !== x.script) return say(404, null, "not found"); await x.relay?.end(); x.relay = null; x.script = null; return say(200, null); }
     await x.hold;
     const form = await new Response(body, { headers: { "content-type": r.headers["content-type"]! } }).formData(), modules: { name: string; text: string }[] = [];
-    x.metadata = JSON.parse(await (form.get("metadata") as Blob).text());
+    const metadata = JSON.parse(await (form.get("metadata") as Blob).text()), again = m[2] === x.script, before = again ? x.env : {}, env: Record<string, string> = {};
+    for (const b of metadata.bindings) {
+      if (b.type === "inherit") { if (b.name in before) env[b.name] = before[b.name]!; else if (query?.includes("bindings_inherit=strict")) return say(400, null, `nothing to inherit: ${b.name}`); }
+      else if (typeof b.text === "string") env[b.name] = b.name === "VERSION" && x.version || b.text;
+    }
+    // The class is there already: Cloudflare refuses to make it again.
+    if (again && metadata.migrations) return say(412, null, "migration tag");
+    x.metadata = metadata; x.env = env;
     for (const [name, f] of form) if (name !== "metadata") modules.push({ name, text: await (f as Blob).text() });
     modules.sort(a => a.name === x.metadata.main_module ? -1 : 1);
     x.script = m[2]!;
-    x.relay = await workerd({ modules, internet: slack.port, env: Object.fromEntries(x.metadata.bindings.filter((b: any) => b.type === "secret_text").map((b: any) => [b.name, b.text])) });
+    if (!again) x.relay = await workerd({ modules, internet: slack.port, env }); else if (!x.slow) await x.relay!.replace(modules, env);
     say(200, { id: x.script });
   });
   // A Paseo that has this for Cloudflare looks for the relay here too (relayOpener).

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { CODE, relayCode } from "../scripts/relay-modules.mjs";
 import { runsFree } from "../server/paseo.ts";
-import { cloudflareBase, relayOpener, TOKEN_LINK } from "../server/relay/cloudflare-api.ts";
+import { cloudflareBase, CURRENT, isOlder, relayOpener, TOKEN_LINK } from "../server/relay/cloudflare-api.ts";
 import { SlackService } from "../server/service.ts";
 import { slackTools } from "../server/tools.ts";
 import { readLine, slackSignature, utf8 } from "../shared/relay/protocol.ts";
@@ -54,7 +54,7 @@ test("from a token to a teammate's first message: the relay is put there, the ap
   assert.deepEqual([(await x.share()).state, await readdir(x.s.home)], ["none", []]);
   await x.made();
   assert.deepEqual(x.cf.calls.map(c => c.replace(/slack-relay-\w+/, "R")), ["GET /accounts", "GET /workers/subdomain", "PUT /workers/subdomain", "PUT /workers/scripts/R", "POST /workers/scripts/R/subdomain"]);
-  assert.deepEqual(x.cf.metadata.bindings.map((b: any) => `${b.type} ${b.name}`), ["durable_object_namespace RELAY", "secret_text ADDRESS", "secret_text DOOR", "secret_text KEY", "secret_text OWNER"]);
+  assert.deepEqual(x.cf.metadata.bindings.map((b: any) => `${b.type} ${b.name}`), ["durable_object_namespace RELAY", "plain_text VERSION", "secret_text ADDRESS", "secret_text DOOR", "secret_text KEY", "secret_text OWNER"]);
   const v = await x.share(), m = JSON.parse(v.manifest!).settings;
   assert.equal(m.socket_mode_enabled, false); assert.equal(m.interactivity.request_url, m.event_subscriptions.request_url); assert.match(m.event_subscriptions.request_url, /^https:\/\/slack-relay-\w+\.paseo-\w+\.workers\.dev\/slack\/[0-9a-f]{64}$/);
   // The address is half of what somebody needs to write as anybody: no agent gets it.
@@ -122,4 +122,64 @@ test("what Cloudflare refuses is said in words, never with the token, and leaves
   await x.made({ account: ACCOUNT });
   // Without the token it is only forgotten here.
   await x.s.act({ do: "share-stop", token: null }); assert.notEqual(x.cf.script, null); assert.equal((await x.share()).state, "none");
+});
+
+/** The owner and Dana are in, on a relay from an older plugin; then the owner's plugin is updated. */
+async function older(t: TestContext) {
+  const x = await owner(t); x.cf.version = "0.0ldc0de"; await x.made(); await x.app(); await x.me();
+  const dana = await x.paseo("Dana's laptop"); await dana.act({ do: "join", line: x.s.link.lineForTeam()! }); await until("a code", async () => (await dana.setup()).relay?.state === "joining");
+  await x.post((await dana.setup()).relay!.code!, DANA); await until("an account", async () => (await dana.setup()).relay?.account === DANA.user); await dana.act({ do: "that-is-me", yes: true }); await dana.act({ do: "chat", plugin: null, agent: "agent-one" });
+  await until("asked", async () => (await x.s.setup()).relay!.team?.asking.length === 1, 10_000); const a = (await x.s.setup()).relay!.team!.asking[0]!; await x.s.act({ do: "approve", device: a.device, user: a.user }); await until("in", async () => (await dana.setup()).relay?.state === "connected");
+  await x.s.stop(); const place = join(x.s.folder, "relay-place.json"); await writeFile(place, JSON.stringify({ ...JSON.parse(await readFile(place, "utf8")), code: "0.0ldc0de" }));
+  x.s = await x.paseo("dev-box", x.s.home); await x.s.start(); await until("connected again", async () => (await x.s.setup()).relay?.state === "connected"); x.cf.version = null; x.cf.calls.length = 0;
+  return Object.assign(x, { dana, told: () => x.cf.slack.posts().filter(p => /newer version of the relay/.test(String(p.text))) });
+}
+test("which relay is newer: one with a higher number never is replaced, one without a version always is", () => {
+  const [n] = CURRENT.split(".").map(Number) as [number];
+  assert.deepEqual([CURRENT, "", "nonsense", `${n}.abc`, `${n - 1}.abc`, `${n + 1}.abc`].map(isOlder), [false, true, true, true, true, false]);
+});
+test("a newer relay takes the old one's place: the team, the address and what waits stay, and the owner is told once", async t => {
+  const x = await older(t), { dana } = x, address = x.address;
+  assert.equal((await x.share()).update, "old");
+  await until("told in Slack", () => x.told().length === 1); assert.equal(x.told()[0]!.channel, OWNER.dm);
+  await x.s.stop(); x.s = await x.paseo("dev-box", x.s.home); await x.s.start(); await until("connected again", async () => (await x.s.setup()).relay?.state === "connected");
+  // Something waits while Dana's laptop is closed.
+  await dana.stop(); await x.post("Written while it was closed", DANA);
+  await x.s.act({ do: "share-update", token: TOKEN });
+  assert.deepEqual(x.cf.calls.map(c => c.replace(/slack-relay-\w+/, "R")), ["GET /workers/scripts/R/settings", "PUT /workers/scripts/R"]);
+  assert.deepEqual(x.cf.metadata.bindings, [{ type: "durable_object_namespace", name: "RELAY", class_name: "RelayObject" }, { type: "plain_text", name: "VERSION", text: CURRENT }, ...["ADDRESS", "DOOR", "KEY", "OWNER"].map(name => ({ type: "inherit", name }))]);
+  assert.deepEqual([x.cf.metadata.migrations, x.cf.metadata.code_update_strategy], [undefined, { mode: "immediate" }]);
+  await until("up to date", async () => { const v = await x.s.setup(); return v.relay!.team && v.share.update === null; }, 20_000);
+  assert.deepEqual((await x.s.setup()).relay!.team!.people.map(p => p.user).sort(), [OWNER.user, DANA.user].sort());
+  const again = await x.paseo("Dana's laptop", dana.home); await again.start();
+  await until("what waited arrives", () => (again as any).agents.sent.length === 1, 10_000);
+  x.address = address; await x.post("The same address", DANA); await until("so does a new one", () => (again as any).agents.sent.length === 2, 10_000);
+  assert.equal(x.told().length, 1);
+  assert.equal((await kept(x.s.folder) + JSON.stringify([await x.s.setup(), x.logs])).includes(TOKEN), false);
+});
+test("an update that goes wrong changes nothing: the old relay goes on and is never deleted", async t => {
+  const x = await older(t), works = async (words: string) => { const n = (x.dana as any).agents.sent.length; await x.post(words, DANA); await until("it arrives", () => (x.dana as any).agents.sent.length === n + 1, 10_000); };
+  await assert.rejects(x.s.act({ do: "share-update", token: "w".repeat(40) }), /doesn't accept this token/);
+  x.cf.fail = ["PUT", 400]; await assert.rejects(x.s.act({ do: "share-update", token: TOKEN }), /Cloudflare refused it: no <token>/);
+  x.cf.fail = ["GET", 403]; await assert.rejects(x.s.act({ do: "share-update", token: TOKEN }), /in the account that has the relay/);
+  assert.equal((await x.share()).update, "old"); await works("Still there");
+  // Taken, but Cloudflare goes on with the old one for a while.
+  x.cf.slow = true; await x.s.act({ do: "share-update", token: TOKEN }); assert.equal((await x.share()).update, "settling");
+  x.cf.slow = false; await works("Not switched yet"); assert.equal(x.cf.calls.some(c => c.startsWith("DELETE")), false);
+  // Something it was given is missing: Cloudflare would leave it out without a word.
+  const { ADDRESS: _gone, ...rest } = x.cf.env; x.cf.env = rest; await assert.rejects(x.s.act({ do: "share-update", token: TOKEN }), /nothing to inherit: ADDRESS/); await works("Not without its address");
+  // Deleted on Cloudflare's page: an upload would make an empty one in its place.
+  const script = x.cf.script; x.cf.script = null; x.cf.calls.length = 0;
+  await assert.rejects(x.s.act({ do: "share-update", token: TOKEN }), /isn't there any more/); assert.deepEqual(x.cf.calls.map(c => c.split(" ")[0]), ["GET"]); x.cf.script = script;
+});
+test("an agent can bring the newer relay with an attached token, after the user agreed", async t => {
+  const x = await older(t), tool = slackTools(x.s)[0]! as any, run = (i: object) => tool.execute(i, { agent: { id: "a" } });
+  assert.match((await run({ do: "look" })).text, /newer version of the relay/);
+  assert.match((await run({ do: "share-update" })).text, /create the token/);
+  const { mkdir } = await import("node:fs/promises"), folder = join(x.s.home, "secrets", "one"); await mkdir(folder, { recursive: true }); await writeFile(join(folder, "CLOUDFLARE"), TOKEN, { mode: 0o600 });
+  const file = join(folder, "CLOUDFLARE"), asked = await run({ do: "share-update", tokenFile: file });
+  assert.equal(asked.structuredContent.needsConfirm, true); assert.equal(x.cf.calls.length, 0);
+  assert.equal((await run({ do: "share-update", tokenFile: file, confirm: true })).structuredContent.done, true);
+  await until("up to date", async () => { const v = await x.s.setup(); return v.relay!.team && v.share.update === null; }, 20_000);
+  assert.match((await run({ do: "share-update" })).text, /up to date/);
 });

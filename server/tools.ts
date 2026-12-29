@@ -59,6 +59,7 @@ export function describe(v: SetupView): string {
   const m = v.move;
   const lines = [
     sharing(v.share),
+    v.share.update === "old" ? `There is a newer version of the relay. do: share-update, with a Cloudflare token.` : v.share.update ? "The newer relay is there, and Cloudflare switches to it within a few minutes." : null,
     v.relay ? inTeam(v.relay) : v.share.state !== "none" ? null : !v.connected ? notYet(v)
       : v.state === "connected" ? `Connected to ${v.team} as app ${v.app}.`
         : v.state === "unauthorized" ? `Slack refused a key. ${v.boxes.why ? `${v.boxes.why.problem} ${v.boxes.why.fix}` : ""}`.trim()
@@ -81,7 +82,7 @@ export function describe(v: SetupView): string {
   return lines.filter(Boolean).join("\n");
 }
 /** What an agent gets as data: the page without the long manifest, links to make an app, and the code itself. */
-const data = ({ manifest: _m, createLink: _c, code, relay, share, ...v }: SetupView) => ({ ...v, share: { state: share.state, host: share.host, tokenLink: share.tokenLink, trouble: share.trouble, accounts: share.accounts }, relay: relay && { ...relay, code: relay.code && "shown in Settings" }, code: code && { state: code.state, expiresAt: code.expiresAt } });
+const data = ({ manifest: _m, createLink: _c, code, relay, share, ...v }: SetupView) => ({ ...v, share: { state: share.state, host: share.host, tokenLink: share.tokenLink, update: share.update, trouble: share.trouble, accounts: share.accounts }, relay: relay && { ...relay, code: relay.code && "shown in Settings" }, code: code && { state: code.state, expiresAt: code.expiresAt } });
 
 const LEAVES = "This takes this computer out of the team's Slack app and forgets who it answers. Messages that still wait to be passed on are dropped. To come back, the user needs the line for the team, a new code and another OK.";
 /** What can't simply be pressed again: told first, done with `confirm`. */
@@ -97,19 +98,19 @@ export function slackTools(service: SlackService) {
     name: "slack_setup", title: "Set up Slack",
     description: "Set up Slack for this Paseo, see how it is doing, or change it. Without `do` it only looks, and says what comes next.",
     input: z.object({
-      do: z.enum(["look", "keys", "code", "chat", "menu", "name", "check", "move", "move-back", "let-go", "disconnect", "join", "remove", "share", "share-app", "share-stop"]).default("look")
-        .describe("keys: connect the app. code: a new one-time code while nobody is connected; the user sees it in Settings, you don't. chat, menu: who gets the messages, or the message menu; chat asks first when somebody is chosen already. check: ask Slack again. join: a team's app, with the line somebody sent the user. remove: a computer from the user's own team app. share: one app for a team, through a relay on the user's Cloudflare account. share-app: its two keys. share-stop: take the relay down. move, move-back, let-go, disconnect, remove, share and share-stop first say what will happen"),
+      do: z.enum(["look", "keys", "code", "chat", "menu", "name", "check", "move", "move-back", "let-go", "disconnect", "join", "remove", "share", "share-app", "share-update", "share-stop"]).default("look")
+        .describe("keys: connect the app. code: a new one-time code while nobody is connected; the user sees it in Settings, you don't. chat, menu: who gets the messages, or the message menu; chat asks first when somebody is chosen already. check: ask Slack again. join: a team's app, with the line somebody sent the user. remove: a computer from the user's own team app. share: one app for a team, through a relay on the user's Cloudflare account. share-app: its two keys. share-update: a newer version of that relay. share-stop: take the relay down. move, move-back, let-go, disconnect, remove, share, share-update and share-stop first say what will happen"),
       plugin: z.string().nullable().optional().describe("For chat and menu: a plugin id, as look lists them, or null for nobody"),
       agent: z.string().max(200).optional().describe("For chat, instead of plugin: the id of the agent that gets the messages, or \"me\" for yourself"),
       name: z.string().max(80).optional().describe("For name"),
       appKeyFile: z.string().optional().describe("For keys: the path of the attached secret with the app-level token (xapp-). Never read the file."),
       botKeyFile: z.string().optional().describe("For keys: the path of the attached secret with the bot token (xoxb-). Never read the file."),
       lineFile: z.string().optional().describe("For join: the path of the attached secret with the line for the team (paseo-slack-team:). Never read the file."),
-      tokenFile: z.string().optional().describe("For share and share-stop: the path of the attached secret with a Cloudflare token. The user makes it with `share.tokenLink`."),
+      tokenFile: z.string().optional().describe("For share, share-update and share-stop: the path of the attached secret with a Cloudflare token. The user makes it with `share.tokenLink`."),
       account: z.string().max(40).optional().describe("For share, when the token is for several Cloudflare accounts: the id of one"),
       secretFile: z.string().optional().describe("For share-app: the path of the attached secret with the app's signing secret. The bot token goes into botKeyFile."),
       device: z.string().max(100).optional().describe("For remove: the computer's id, as look lists it"),
-      confirm: z.boolean().optional().describe("The user agreed. For move, move-back, let-go, disconnect, remove, share and share-stop, and for chat when somebody else gets the messages now"),
+      confirm: z.boolean().optional().describe("The user agreed. For move, move-back, let-go, disconnect, remove, share, share-update and share-stop, and for chat when somebody else gets the messages now"),
     }),
     async execute(i, { agent }) {
       const done = async (first: string | null = null, did = true) => { const v = await service.setup(true); return { text: [first, describe(v)].filter(Boolean).join("\n"), structuredContent: { ...did ? { done: true } : {}, ...data(v) } }; };
@@ -151,6 +152,13 @@ export function slackTools(service: SlackService) {
           case "share-app":
             if (!i.secretFile || !i.botKeyFile) return no("Both are needed, as attached secrets: secretFile and botKeyFile.");
             await service.shareAppFiles(i.secretFile, i.botKeyFile); return done();
+          case "share-update": {
+            const { share } = await service.setup();
+            if (share.update !== "old") return no(share.update ? "The newer relay is there already, and Cloudflare switches to it within a few minutes." : share.host ? "The relay is up to date." : "There is no relay from here.");
+            if (!i.tokenFile) return no(`Ask the user to open ${share.tokenLink} , create the token and attach it as a secret, or to paste it in ${WHERE}.`);
+            if (!i.confirm) return ask("This puts the newer relay in the place of the one on the user's Cloudflare account. The team, the app and what still waits stay. Everybody is disconnected for a moment.");
+            await service.shareUpdateFile(i.tokenFile); return done();
+          }
           case "share-stop":
             if (!i.confirm) return ask(`This takes the team's Slack app away from everybody: the relay is deleted with every message that still waits in it. ${i.tokenFile ? "" : "Without a Cloudflare token (tokenFile) it is only forgotten here, and stays on the user's Cloudflare account."}`.trim());
             await service.shareStopFile(i.tokenFile ?? null); return done();

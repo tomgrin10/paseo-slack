@@ -107,8 +107,9 @@ export class SlackService {
     this.link = new RelayLink({
       directory: this.directory, name: o.computer ?? hostname().split(".")[0]!, open: o.open, now: o.now, backoff: o.backoff, log: o.log,
       onEnvelope: (e, { late }) => this.fromRelay(e, late), onJoined: () => { void this.during(this.joined()).catch(error => o.log?.(`after joining: ${String((error as Error)?.message ?? error).slice(0, 200)}`)); },
+      onReady: () => { void this.during(this.tellNewer()).catch(error => o.log?.(`a newer relay wasn't said: ${(error as Error)?.name}`)); },
     });
-    this.share = new Share({ directory: this.directory, base: o.cloudflare, open: o.open, at: o.at });
+    this.share = new Share({ directory: this.directory, base: o.cloudflare, open: o.open, now: o.now, at: o.at });
     this.files = new Files({ directory: this.directory, token: () => this.line.botToken(), base: this.line.base,
       relay: async () => (await this.line.info()).relay ? async id => (await this.link.file(id)).bytes : null });
     this.out = new Out({ file: sentFile(this.directory), api: fn => this.line.withApi(fn), clean: async t => this.link.clean(await this.line.clean(t)),
@@ -276,6 +277,16 @@ export class SlackService {
     } catch { await this.link.forget(); throw new Error("The relay didn't take the bot token. Try again in a moment."); }
     await this.sync();
   }
+  /** The new version takes the old one's place, with everything it keeps. */
+  private async shareUpdate(token: string): Promise<void> {
+    await this.share.renew(token).catch((error: unknown) => { throw error instanceof CloudflareError ? new Error(`${error.message} ${error.fix}`) : error; });
+    this.asking.at = 0;
+  }
+  /** Nobody looks at Settings by themself, and a newer relay may be a safer one. */
+  private async tellNewer(): Promise<void> {
+    const p = this.link.status().owner ? await this.line.person() : null;
+    if (p && await this.share.tell()) await this.says(p.id, "There is a newer version of the relay your team uses. You can update it in Paseo, Settings, Slack.");
+  }
   private async shareStop(token: string | null): Promise<void> {
     const to = await this.share.there();
     if (!to) throw new Error("There is no relay from here.");
@@ -284,17 +295,17 @@ export class SlackService {
     await this.share.remove(token).catch((error: unknown) => { throw error instanceof CloudflareError ? new Error(`${error.message} ${error.fix}`) : error; });
     await this.clear();
   }
-  private asking: { at: number; team: RelayView["team"] } = { at: 0, team: null };
+  private asking: { at: number; team: RelayView["team"]; /** The relay's own. Null: it wasn't asked. */ version: string | null } = { at: 0, team: null, version: null };
   private async relayed(): Promise<RelayView | null> {
     const t = this.link.info(), s = this.link.status();
     if (!t) return null;
-    if (!s.owner || s.state !== "connected") this.asking = { at: 0, team: null };
+    if (!s.owner || s.state !== "connected") this.asking = { at: 0, team: null, version: null };
     else if (Date.now() - this.asking.at > PEOPLE_MS) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const said = await Promise.race([this.link.people().catch(() => null), new Promise<null>(r => { timer = setTimeout(() => r(null), LINK_MS); })]);
       clearTimeout(timer);
       const team = relayPeople.safeParse(said), page = <T extends { user: string }>(p: T) => ({ ...p, url: accountUrl(t.home, t.team, p.user) });
-      this.asking = { at: Date.now(), team: team.success ? { people: team.data.people.map(page), asking: team.data.asking.map(page) } : null };
+      this.asking = { at: Date.now(), team: team.success ? { people: team.data.people.map(page), asking: team.data.asking.map(page) } : null, version: team.success ? team.data.version ?? "" : null };
     }
     return { state: s.state, host: new URL(t.url).host, owner: s.owner, code: s.code, account: s.account, accountUrl: s.account && accountUrl(t.home, t.team, s.account), thrownAway: s.thrownAway, why: s.lastWhy, lastError: s.lastError, team: this.asking.team };
   }
@@ -494,7 +505,7 @@ export class SlackService {
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
         why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
       code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, menu: there(p?.menu ?? null), offers: list,
-      relay, share: { state: sh.state, tokenLink: TOKEN_LINK, host: sh.host, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], createLink: sh.address && createLink(name, false, sh.address), manifest: sh.address && manifestText(name, false, sh.address) }, menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
+      relay, share: { state: sh.state, tokenLink: TOKEN_LINK, host: sh.host, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], createLink: sh.address && createLink(name, false, sh.address), manifest: sh.address && manifestText(name, false, sh.address), update: await this.share.newer(this.asking.version) }, menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
     };
   }
   /** Who it waits for, when that is whoever is in its thread and not the chosen one. */
@@ -508,6 +519,7 @@ export class SlackService {
   /** For an agent: the same as in Settings, out of files with attached secrets. */
   async shareFile(token: string, account?: string): Promise<void> { await this.act({ do: "share", token: await this.line.secret(token, CLOUDFLARE_TOKEN, "The Cloudflare token"), ...(account ? { account } : {}) }); await this.share.idle(); }
   async shareAppFiles(secret: string, bot: string): Promise<void> { return this.shareApp(await this.line.secret(secret, /^[0-9a-f]{32}$/i, "The signing secret"), await this.line.secret(bot, BOT_TOKEN_SHAPE, SLACK_BOT_TOKEN)); }
+  async shareUpdateFile(token: string): Promise<void> { return this.shareUpdate(await this.line.secret(token, CLOUDFLARE_TOKEN, "The Cloudflare token")); }
   async shareStopFile(token: string | null): Promise<void> { return this.shareStop(token && await this.line.secret(token, CLOUDFLARE_TOKEN, "The Cloudflare token")); }
   async connectFiles(app: string, bot: string): Promise<PasteAnswer> { return (await this.line.info()).relay ? inTeam("app") : this.pasted(await this.line.connect({ app, bot })); }
   private async pasted(answer: PasteAnswer): Promise<PasteAnswer> {
@@ -581,6 +593,7 @@ export class SlackService {
       case "that-is-me": await this.link.thatIsMe(a.yes); return this.sync();
       case "share": await this.free(); await this.share.make(a.token.trim(), a.account ?? null); void this.during(this.share.idle()); return;
       case "share-app": return this.shareApp(a.secret, a.bot);
+      case "share-update": return this.shareUpdate(a.token.trim());
       case "share-stop": return this.shareStop(a.token?.trim() ?? null);
       case "approve": this.asking.at = 0; await this.link.approve(a.device, a.user); return;
       case "remove": this.asking.at = 0; await this.link.remove(a.device); return;

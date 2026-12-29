@@ -33,10 +33,11 @@ export async function slackHost() {
 async function freePort() { const s = createServer(); await new Promise<void>(r => s.listen(0, "127.0.0.1", r)); const { port } = s.address() as AddressInfo; await new Promise(r => s.close(r)); return port; }
 
 export async function workerd(o: { env: Record<string, string>; internet: number; /** The files as they were uploaded. */ modules?: { name: string; text: string }[]; /** Around the relay's object: a clock that runs ahead. */ entry?: string }) {
-  const folder = await mkdtemp(join(tmpdir(), "slack-workerd-")), port = await freePort(), modules = [...o.modules ?? await relayModules()] as { name: string; text: string }[], output: string[] = [];
+  const folder = await mkdtemp(join(tmpdir(), "slack-workerd-")), port = await freePort(), output: string[] = [];
   const entry = o.entry ? [{ name: "test-entry.js", text: o.entry }] : [];
-  for (const m of [...entry, ...modules]) { await mkdir(dirname(join(folder, m.name)), { recursive: true }); await writeFile(join(folder, m.name), m.text); }
   await mkdir(join(folder, "data"));
+  const write = async (modules: { name: string; text: string }[], env: Record<string, string>) => {
+  for (const m of [...entry, ...modules]) { await mkdir(dirname(join(folder, m.name)), { recursive: true }); await writeFile(join(folder, m.name), m.text); }
   const list = (o.entry ? [...entry, ...modules] : [modules.find(m => m.name === MAIN)!, ...modules.filter(m => m.name !== MAIN)]).map(m => `(name = ${text(m.name)}, esModule = embed ${text(m.name)})`).join(", ");
   await writeFile(join(folder, "config.capnp"), `using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
@@ -44,7 +45,7 @@ const config :Workerd.Config = (
     (name = "main", worker = (
       modules = [${list}],
       compatibilityDate = "2026-12-01",
-      bindings = [(name = "RELAY", durableObjectNamespace = "RelayObject"), ${Object.entries(o.env).map(([k, v]) => `(name = ${text(k)}, text = ${text(v)})`).join(", ")}],
+      bindings = [(name = "RELAY", durableObjectNamespace = "RelayObject"), ${Object.entries(env).map(([k, v]) => `(name = ${text(k)}, text = ${text(v)})`).join(", ")}],
       durableObjectNamespaces = [(className = "RelayObject", uniqueKey = "relay", enableSql = true)],
       durableObjectStorage = (localDisk = "data"), globalOutbound = "internet")),
     (name = "internet", external = (address = "127.0.0.1:${o.internet}", http = ())),
@@ -53,6 +54,8 @@ const config :Workerd.Config = (
   sockets = [(name = "http", address = "127.0.0.1:${port}", http = (), service = "main")]
 );
 `);
+  };
+  await write([...o.modules ?? await relayModules()] as { name: string; text: string }[], o.env);
   let child: ChildProcess | null = null;
   const w = {
     port, folder, output,
@@ -62,6 +65,8 @@ const config :Workerd.Config = (
       await until("it answers", () => { if (child?.exitCode !== null) throw new Error(`workerd ended: ${output.join("").slice(0, 2_000)}`); return fetch(`http://127.0.0.1:${port}/`).then(r => r.status === 404, () => false); });
     },
     async kill() { const c = child; child = null; if (!c || c.exitCode !== null) return; const gone = new Promise(r => c.once("exit", r)); c.kill("SIGKILL"); await gone; },
+    /** Another version in its place: what it keeps stays, every connection closes. */
+    async replace(modules: { name: string; text: string }[], env: Record<string, string>) { await w.kill(); await write(modules, env); await w.start(); },
     async end() { await w.kill(); await rm(folder, { recursive: true, force: true }); },
   };
   if (!existsSync(BINARY)) throw new Error("workerd isn't installed: npm install");
