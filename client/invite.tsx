@@ -84,13 +84,14 @@ export function InviteLink({ first, ...p }: Page & { /** Nobody is asking now. *
 type Asks = NonNullable<RelayView["team"]>["asking"][number];
 /** Somebody with a link asks: what to compare before saying yes. */
 export function AsksWithLink({ kit, a }: { kit: Kit; a: Asks & { link: NonNullable<Asks["link"]> } }) {
-  const { t } = kit, { code, person, times, twin } = a.link;
+  const { t } = kit, { code, person, times, twin, hasKey } = a.link;
   return <View style={{ gap: 8 }}>
     <Text style={t.meta}>From the computer {a.name}. <Link kit={kit} title="See the Slack account" url={a.url} /></Text>
     <Same kit={kit} code={code} testID="slack-asking-code" />
     <Text style={t.meta}>Does {person} see the same code? Ask {WHERE_TO_ASK}.</Text>
     {a.replaces && <Warning kit={kit} testID="slack-asking-replaces" words={`This replaces their computer ${a.replaces.name}, in since ${day(a.replaces.since)}. If they didn't tell you about it, ask them first.`} />}
     {twin && <Warning kit={kit} testID="slack-asking-twin" words={`Somebody called ${person} is in already, with another Slack account. Look at both accounts first.`} />}
+    {hasKey && <Warning kit={kit} testID="slack-asking-key" words={`You said yes, but it didn't get through. ${person} may have the app's key already. Let them in again, or say no and then change the key.`} />}
     {times > 1 && <Warning kit={kit} testID="slack-asking-times" words={`This account asked ${times} times today. If ${person} doesn't know about that, say no.`} />}
   </View>;
 }

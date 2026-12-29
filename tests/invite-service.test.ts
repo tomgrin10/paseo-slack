@@ -151,3 +151,25 @@ test("putting somebody out ends the link whichever way they came, and the reques
   await late.s.act({ do: "join", line: link }); await late.press(); const url = (await late.see("the way", v => v.join?.link))!; await x.owner.see("on the list", v => v.relay?.team?.people.some(p => p.device === a.device));
   await x.owner.s.act({ do: "remove", device: a.device }); assert.notEqual(await x.link(), link); assert.match((await late.see("told", v => v.join?.wrong))!, /doesn't work any more/); const q = new URL(url).searchParams; x.slack.signIn.codes.set("late", { user: DANA.user, nonce: q.get("nonce")! }); await x.owner.s.door.came(q.get("state")!, { code: "late" }); assert.deepEqual(await x.owner.s.door.asking(), []);
 });
+test("a yes that breaks off after the key went out: the owner hears that they may have it, a no ends the link, and a second yes lets them in", async t => {
+  const x = await rig(t), sam = await x.paseo("Sam's laptop"), { a } = await x.asks(sam), link = x.owner.s.link as any, real = link.approve.bind(link), yes = () => no(() => x.owner.s.act({ do: "approve", device: a.device, user: a.user, code: a.link!.code })); assert.equal(a.link!.hasKey, false);
+  link.approve = async () => { throw new Error("The relay didn't answer."); }; assert.match((await yes())!, /didn't answer/); link.approve = real;
+  // At the next look, not some seconds later.
+  assert.equal((await x.owner.s.setup()).relay?.team?.asking[0]?.link?.hasKey, true); assert.match((await x.owner.tool({})).text, /may have the app's key already/); await until("the key is there", async () => (await sam.files()).includes(SIGNING));
+  const before = await x.link(); await x.owner.s.act({ do: "remove", device: a.device }); assert.notEqual(await x.link(), before); assert.deepEqual(await x.owner.s.door.list(), []);
+  await sam.s.act({ do: "disconnect" }); const again = (await x.asks(sam)).a; assert.equal(again.link!.hasKey, false);
+  link.approve = async () => { throw new Error("The relay didn't answer."); }; const second = () => no(() => x.owner.s.act({ do: "approve", device: again.device, user: again.user, code: again.link!.code })); assert.ok(await second()); link.approve = real; assert.equal(await second(), null); await sam.see("in", v => v.connected && v.person);
+});
+test("the key can't be brought to them: nobody is let in at the relay without it", async t => {
+  const x = await rig(t), sam = await x.paseo("Sam's laptop"), { a } = await x.asks(sam), link = x.owner.s.link as any, real = { note: link.note.bind(link), approve: link.approve.bind(link) }; let letIn = 0;
+  link.approve = async (...p: unknown[]) => { letIn++; return real.approve(...p); }; link.note = async () => { throw new Error("The letter didn't go out."); };
+  const yes = () => no(() => x.owner.s.act({ do: "approve", device: a.device, user: a.user, code: a.link!.code })); assert.match((await yes())!, /didn't go out/); assert.equal(letIn, 0); assert.equal((await sam.files()).includes(SIGNING), false);
+  link.note = real.note; assert.equal(await yes(), null); await sam.see("in", v => v.connected && v.person); assert.equal(letIn, 1);
+});
+test("a yes for another computer breaks off, then a no: the one they had stays in, and a changed key reaches it", async t => {
+  const x = await rig(t), sam = await x.paseo("Sam's laptop"), next = await x.paseo("Sam's new laptop"); await x.lets(sam); const { a } = await x.asks(next), link = x.owner.s.link as any, real = link.approve.bind(link);
+  link.approve = async () => { throw new Error("The relay didn't answer."); }; assert.ok(await no(() => x.owner.s.act({ do: "approve", device: a.device, user: a.user, code: a.link!.code }))); link.approve = real;
+  const seen = (await x.owner.s.setup()).relay!.team!.asking[0]!; assert.deepEqual([seen.link?.hasKey, seen.replaces?.name], [true, "Sam's laptop"]);
+  await x.owner.s.act({ do: "remove", device: a.device }); assert.deepEqual((await x.owner.s.door.list()).map(c => c.name), ["Sam's laptop"]);
+  await x.owner.s.act({ do: "share-key", secret: NEXT }); await until("the new key", async () => (await sam.files()).includes(NEXT)); assert.equal((await next.files()).includes(NEXT), false);
+});

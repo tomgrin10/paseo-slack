@@ -25,7 +25,7 @@ export const relayView = z.object({
   /** The owner's computer only. Null: not the owner's, or the relay didn't say. */
   team: z.object({
     people: z.array(member.extend({ owner: z.boolean(), connected: z.boolean(), url: z.string(), /** Whose computer it is, as Slack signed it. Null: they came with a code. */ person: z.string().nullable(), /** Let in here, and the relay doesn't name it. */ unnamed: z.boolean() })),
-    asking: z.array(member.extend({ url: z.string(), /** They came with a link: what the two people compare, the name Slack signed, how often that account asked in the last day, and whether somebody of the same name is in with another account. */ link: z.object({ code: z.string(), person: z.string(), times: z.number(), twin: z.boolean() }).nullable(), replaces: z.object({ name: z.string(), since: z.number() }).optional() })),
+    asking: z.array(member.extend({ url: z.string(), /** They came with a link: what the two people compare, the name Slack signed, how often that account asked in the last day, and whether somebody of the same name is in with another account. */ link: z.object({ code: z.string(), person: z.string(), times: z.number(), twin: z.boolean(), /** A yes broke off on the way: they may have the app's key already. */ hasKey: z.boolean() }).nullable(), replaces: z.object({ name: z.string(), since: z.number() }).optional() })),
   }).nullable(),
 });
 export type RelayView = z.infer<typeof relayView>;

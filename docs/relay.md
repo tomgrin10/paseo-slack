@@ -157,7 +157,8 @@ What the two computers say to each other goes through the relay as letters, seal
 
 A changed signing secret goes the same way to everybody on that list, and the number on it only goes up. One that
 can't be reached doesn't stop the others. Removing somebody makes a new word, however they came: the old link is dead, and so are the
-requests that Slack said nothing about yet. A "no" to somebody who asks doesn't, and the page offers a new link then.
+requests that Slack said nothing about yet. A "no" to somebody who asks doesn't, and the page offers a new link then. When a yes broke off after
+the key went out, the owner's page says that they may have the key already; a "no" then ends the link too, and says to change the key.
 
 **Nobody can check who runs an app.** The page says that only the link says so. When the owner signed in to the app once, it shows that Slack
 account too, with a link to it, and that names can be chosen freely. It proves no more than that this account signed in: somebody else's

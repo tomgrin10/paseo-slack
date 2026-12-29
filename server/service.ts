@@ -791,7 +791,7 @@ export class SlackService {
       case "share-key": return this.shareKey(a.secret);
       case "share-update": return this.shareUpdate(a.token.trim());
       case "share-stop": return this.shareStop(a.token?.trim() ?? null);
-      case "approve": await this.door.approve(a.device, a.user, a.code ?? null); this.asking = { ...this.asking, at: 0, team: this.asking.team && { ...this.asking.team, asking: this.asking.team.asking.filter(p => p.device !== a.device) } }; return;
+      case "approve": await this.door.approve(a.device, a.user, a.code ?? null).catch((error: unknown) => { this.asking.at = 0; throw error; }); this.asking = { ...this.asking, at: 0, team: this.asking.team && { ...this.asking.team, asking: this.asking.team.asking.filter(p => p.device !== a.device) } }; return;
       case "remove": await this.door.remove(a.device, !this.asking.team?.asking.some(p => p.device === a.device)); this.asking.at = 0; return;
       case "invite-press": await this.joiner.sees(a.link); await this.free(); await this.goToTeam(); return this.joiner.press(a.link);
       case "invite-over": return this.joiner.over();

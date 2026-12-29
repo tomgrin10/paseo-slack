@@ -16,7 +16,7 @@ type State = { state: string; until: number };
 type Asks = { id: string; device: string; keys: PublicKeys; name: string; hash: string; r: string; b: string; at: number; a?: string; states: State[]; /** As Slack signed it. */ user?: string; person?: string; /** Slack's answer, until the computer has it. */ token?: string; /** The relay knows it too, and the person was told in Slack. */ told?: true };
 type In = { device: string; keys: PublicKeys; name: string; user: string; person: string; at: number; /** Of the signing secret it was sent, so another one is noticed. */ has: string };
 type File = { version: 1; word: string; /** Of the letters with the secret: a number is never used twice. */ n: number; /** Of the signing secret the links are for. */ key?: string; /** Slack's signed answer about the owner. */ by?: { token: string; name: string }; me?: State; asks: Asks[]; list: In[]; /** Who asked, and when, for the last day. */ lately: { user: string; at: number }[] };
-export type Asking = { device: string; code: string; person: string; /** How often as this account in the last day, with this one. */ times: number; /** Somebody in with the same name and another account. */ twin: boolean; /** Their computer that goes when this one is let in, from the own list. */ replaces: { name: string; since: number } | null };
+export type Asking = { device: string; code: string; person: string; /** How often as this account in the last day, with this one. */ times: number; /** Somebody in with the same name and another account. */ twin: boolean; /** Their computer that goes when this one is let in, from the own list. */ replaces: { name: string; since: number } | null; /** The owner said yes to it, and that broke off on the way: the key may be there already. */ hasKey: boolean };
 export type DoorOptions = { directory: string; link: RelayLink; client: () => Promise<{ app: string; id: string; secret: string } | null>; /** The computer's name. */ base?: string; now?: () => number; log?: (line: string) => void };
 const GO_MS = 10 * 60_000, KEEP_MS = 24 * 60 * 60_000, FEW_MS = 10 * 60_000, FEW = 100, /** From one place: a whole office may be behind one. */ FEW_HERE = 20, MAX_ASKS = FEW, LETTER = 12_000;
 const LOOK = "Look again: this computer came with a link, and it is let in only with the code you see beside it.";
@@ -123,7 +123,7 @@ export class Door {
     const f = await this.read(); if (!f || !this.o.link.lineOf()) return [];
     const t = this.team();
     const was = (a: Asks) => f.list.find(x => x.user === a.user && x.device !== a.device);
-    return Promise.all(f.asks.filter(a => a.user).map(async a => ({ replaces: was(a) ? { name: was(a)!.name, since: was(a)!.at } : null, device: a.device, person: a.person!, code: await codeOf(t, a.keys, a.a!, a.b), times: f.lately.filter(x => x.user === a.user && this.now() - x.at < KEEP_MS).length, twin: f.list.some(x => x.user !== a.user && x.person.toLowerCase() === a.person!.toLowerCase()) })));
+    return Promise.all(f.asks.filter(a => a.user).map(async a => ({ hasKey: f.list.some(x => x.device === a.device), replaces: was(a) ? { name: was(a)!.name, since: was(a)!.at } : null, device: a.device, person: a.person!, code: await codeOf(t, a.keys, a.a!, a.b), times: f.lately.filter(x => x.user === a.user && this.now() - x.at < KEEP_MS).length, twin: f.list.some(x => x.user !== a.user && x.person.toLowerCase() === a.person!.toLowerCase()) })));
   }
   /** Who the owner let in, by the own list. The relay may leave somebody out, who gets every new key all the same. */
   async list(): Promise<{ device: string; name: string; user: string; person: string }[]> { return (await this.read())?.list.map(({ device, name, user, person }) => ({ device, name, user, person })) ?? []; }
@@ -137,11 +137,12 @@ export class Door {
     if (f && a) {
       if (!a.user || code === null || !sameText(code, await codeOf(this.team(), a.keys, a.a!, a.b))) throw new Error(LOOK);
       if (a.user !== user) throw new Error("That is another account than the one that asked. Look again.");
-      await this.save({ ...f, list: [...f.list.filter(x => x.user !== user && x.device !== device), { device, keys: a.keys, name: a.name, user, person: a.person!, at: this.now(), has: "" }] });
+      await this.save({ ...f, list: [...f.list.filter(x => x.device !== device), { device, keys: a.keys, name: a.name, user, person: a.person!, at: this.now(), has: "" }] });
       await this.deliver(device);
     }
     await this.o.link.approve(device, user);
-    if (a) { const now = (await this.read())!; await this.save({ ...now, asks: now.asks.filter(x => x.device !== device) }); }
+    // Only now the computer they had before goes: if this breaks off, that one is still in and gets every new key.
+    if (a) { const now = (await this.read())!; await this.save({ ...now, asks: now.asks.filter(x => x.device !== device), list: now.list.filter(x => x.device === device || x.user !== user) }); }
   }); }
   /** Not let in, or put out. `out`: they were in, so the links that are out there end too, whichever way they came. */
   async remove(device: string, out = false): Promise<void> {

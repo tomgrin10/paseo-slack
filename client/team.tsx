@@ -177,13 +177,13 @@ function AppKeys({ onDone, ...p }: Page & { onDone: () => void }) {
 
 /** The owner's: the line to send, who asks, and who is in. */
 export function People(p: Page) {
-  const { kit, v, act } = p, { theme, compact, t } = kit, c = theme.colors, toast = useToast(), ask = useRpc(teamLineRpc), team = v.relay!.team, [sure, setSure] = useState<string | null>(null), [byLine, setByLine] = useState(false), [refused, setRefused] = useState<{ device: string; person: string } | null>(null);
+  const { kit, v, act } = p, { theme, compact, t } = kit, c = theme.colors, toast = useToast(), ask = useRpc(teamLineRpc), team = v.relay!.team, [sure, setSure] = useState<string | null>(null), [byLine, setByLine] = useState(false), [refused, setRefused] = useState<{ device: string; person: string; hasKey: boolean } | null>(null);
   const copy = async () => { try { const { line } = await ask({}); if (line) kit.copy(line); else toast.error("There is no line yet."); } catch (error) { toast.error(errorText(error)); } };
   // Every row has the same buttons, so the computer is part of which one it is.
   const on = (device: string, a: ActInput) => { const o = act.on(`${a.do}-${device}`, a); return { ...o, onPress: () => { setSure(null); o.onPress(); } }; };
   // With the link anybody can ask again.
   const again = useSend(p);
-  const refuse = (a: { device: string; link: { person: string } | null }) => { const o = on(a.device, { do: "remove", device: a.device }); return { ...o, onPress: () => { setRefused(a.link && { device: a.device, person: a.link.person }); o.onPress(); } }; };
+  const refuse = (a: { device: string; link: { person: string; hasKey: boolean } | null }) => { const o = on(a.device, { do: "remove", device: a.device }); return { ...o, onPress: () => { setRefused(a.link && { device: a.device, person: a.link.person, hasKey: a.link.hasKey }); o.onPress(); } }; };
   const line = (key: string, name: string, about: ReactNode, buttons: ReactNode, first: boolean) => <View key={key} testID={`slack-person-${key}`} style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: 10, paddingTop: first ? 0 : 12, borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
     <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 2 }}><Text style={t.body} numberOfLines={1}>{name}</Text>{about}</View>{buttons ? <View style={row}>{buttons}</View> : null}</View>;
   return <SettingsSection title="Your team"><View style={{ gap: 12 }}>
@@ -194,11 +194,11 @@ export function People(p: Page) {
         <Button theme={theme} compact={compact} title={a.link ? "No" : "Not now"} {...refuse(a)} testID="slack-refuse" /></>, n === 0))}
     </Card>}
     {refused && v.share.invite && team && !team.asking.some(a => a.device === refused.device) && <Card kit={kit} testID="slack-refused">
-      <Text style={t.body}>{refused.person} isn't in. If that wasn't really them, somebody else has the link and can ask again. A new link ends the one from before.</Text>
-      <View style={row}>
+      <Text style={t.body}>{refused.hasKey ? `${refused.person} isn't in, but may have the app's key already. Change the key below, so it is worth nothing to them. The link from before has ended.` : `${refused.person} isn't in. If that wasn't really them, somebody else has the link and can ask again. A new link ends the one from before.`}</Text>
+      {refused.hasKey ? <View style={row}><Button theme={theme} compact={compact} title="OK" onPress={() => setRefused(null)} testID="slack-refused-ok" /></View> : <View style={row}>
         <Button theme={theme} compact={compact} title="Make a new link" {...again.on("slack-refused-new")} onPress={() => void (async () => { if (await again.send({ do: "invite-new" }, "slack-refused-new")) setRefused(null); })()} />
         <Button theme={theme} compact={compact} kind="ghost" title="Keep the link" onPress={() => setRefused(null)} testID="slack-refused-keep" />
-      </View>
+      </View>}
       {again.wrong && <Warning kit={kit} tone="danger" words={again.wrong} />}
     </Card>}
     <Card kit={kit} testID="slack-invite">
