@@ -124,7 +124,7 @@ export class Door {
     }
     await this.o.link.approve(device, user);
   }); }
-  /** Not let in, or put out: the links that are out there end too. */
+  /** Not let in, or put out. After somebody was put out, the links that are out there end too. */
   async remove(device: string): Promise<void> {
     const f = await this.read(), a = f?.asks.find(x => x.device === device);
     if (a) await this.say(a, { t: "no", id: a.id, why: "refused" }).catch(() => undefined);

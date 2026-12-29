@@ -81,7 +81,7 @@ test("on a shared app each computer writes its own person's Home and nobody else
 test("the public page takes one kind of address, and runs nothing but its own few lines", async () => {
   const page = await readFile("pages/open/index.html", "utf8"), csp = /Content-Security-Policy" content="([^"]+)"/.exec(page)![1]!, mark = (tag: string) => createHash("sha256").update(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(page)![1]!).digest("base64");
   assert.ok(csp.startsWith("default-src 'none'")); for (const tag of ["style", "script"]) assert.ok(csp.includes(`${tag}-src 'sha256-${mark(tag)}'`), `${tag}: its mark in the page is old`);
-  assert.equal(page.match(/https?:\/\/[^"]+/g)!.join(), "https://app.paseo.sh/"); assert.deepEqual(await readdir("pages"), ["open"]);
+  assert.equal(page.match(/https?:\/\/[^"]+/g)!.join(), "https://app.paseo.sh/"); assert.deepEqual((await readdir("pages")).sort(), ["join", "open"]);
   const takes = new RegExp(/if \(\/(.+)\/\.test\(to\)\)/.exec(page)![1]!);
   assert.ok(takes.test(new URL(link("agent-one")).hash.slice(1)));
   for (const bad of ["", "h/a", "h/a/workspace/b", "h/a/agent/b/c", "h/a/agent/b?x", "//evil.example", "h/a/agent/<b>", "javascript:alert(1)", "h/a/agent/b\nx"]) assert.equal(takes.test(bad), false, bad);

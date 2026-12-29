@@ -127,6 +127,41 @@ The owner's computer joins the same way, so Slack's signed message says who the 
 its id from the start: it needs nobody's OK, and it alone brings the key the app posts with. That key comes over this
 connection because the Slack app is made after the relay, whose address it needs.
 
+## A link instead of the line
+
+When the app was made with "Set it up for me", the owner's computer can ask Slack who somebody is. Then the owner sends a link, the
+same one to everybody (`shared/relay/invite.ts`, `server/relay/door.ts` at the owner's, `joiner.ts` at the other one's).
+
+The link holds the relay's address and key, the owner's public keys, the app, the workspace, their names, and a random word. **No key
+that opens anything**: whoever has the link may ask to join, and nothing more. The relay never sees the word. The page it opens
+(`pages/join`) is one static file. It gets nothing sent of what is behind the `#`, shows nothing of it and names nobody, because a
+false link could name anybody. **A pasted link does nothing before the person presses "Join with Slack"**, also when an agent brought it.
+
+What the two computers say to each other goes through the relay as letters, sealed for the one and signed by the other:
+
+1. The new computer asks, with its keys, the hash of a random part, and a proof made with the word. Without a right proof the owner's
+   computer drops it before anybody sees it.
+2. The owner's computer answers once with a random part of its own. Only then the new one shows its part, so neither can choose the code.
+3. The person presses Allow at Slack. Slack's answer carries a number made of the app, the workspace, the relay's key and both
+   computers' keys. Slack's code comes back through the relay (`/back`) to the owner's computer, which trades it, since the client secret
+   never leaves it. It finds the request by that number, never by what the address says.
+4. The new computer gets Slack's signed answer and checks it itself: the signature with keys from slack.com, the app, the workspace, the
+   number, and that it is new.
+5. **Both show the same code of eight characters.** The owner sees who it is by Slack's word, and compares the code in person, by phone or in
+   their own chat with them. Not in the chat with the app: the relay reads that and writes there.
+6. The owner lets them in. Only now the signing secret goes to that one computer, sealed and signed. The owner's computer keeps a list of its
+   own of who is in (`door.json`), so the relay can't add anybody to it.
+
+A changed signing secret goes the same way to everybody on that list, and the number on it only goes up. Removing somebody makes a new
+word, so the old link is dead. "Who runs this app" is said as Slack's word only when Slack signed it for the owner's keys. Otherwise
+the page says that it can't be checked.
+
+The owner's computer has to be on while somebody joins, since Slack's code ends after ten minutes. The page says when it is off. The line and the code
+stay for an app made by hand, for a relay from before, and where an admin has to approve signing in.
+
+**What a false link can do:** lead to somebody else's app, whose owner then writes to the person's agents. The code doesn't help there,
+because the false owner says yes. So the page says who runs the app and what that person can do, before anything happens.
+
 ## Set it up for me
 
 The same relay and the same app without a token to make and without keys to copy, but one (`server/relay/quick.ts`). In this order:
@@ -186,7 +221,8 @@ same. What differs:
 - text on its way out loses the signing secret and any line for a team, as it loses the keys of an own app
 - on the Settings page a computer that isn't the owner's is warned when the chosen agent runs commands without asking first.
   Paseo marks such modes for some agents only, so they are known by name too (`runsFree` in `server/paseo.ts`)
-- an agent can join (the line comes from an attached secret), open a new code while nobody is connected, remove a computer
+- an agent can join (a link as it is, a line from an attached secret; with a link the person presses in Settings first), copy the link
+  for somebody and make a new one (it asks first), open a new code while nobody is connected, remove a computer
   and leave, and change the key (it asks first). No agent tool shows the code, says "that's me" or lets somebody in. That is a
   rule for agents that keep to their tools, not a wall: the page's buttons are ordinary calls to the Paseo on this computer, and
   a program that runs as the same user can make them too, or read `relay.json`. So an agent that runs commands without asking
@@ -257,8 +293,8 @@ script, and a test fails while it is old. `tests/cloudflare.test.ts` runs them i
 - let computers in, put them out, and show the owner any list of who is in
 - show anything on the page after Allow, for example ask for a password
 - use the bot token for everything the app may do in Slack
-- write as anybody, as soon as it also learns the signing secret. Everybody with the line has it, also somebody who was removed,
-  until the key is changed
+- write as anybody, as soon as it also learns the signing secret. Everybody who is in has it, and everybody with the line, also somebody
+  who was removed, until the key is changed
 - write to people **as the app**, also misleading words or pictures right around a real question. If it
   asks a made-up question and the person answers "yes" in words, that "yes" is real
   and signed. So words from Slack never approve a command; that is done in Paseo
@@ -290,6 +326,7 @@ Slack's "Delayed Events" (every hour, for a day; a switch on the app's page, not
   pages; nobody has used the plan up to see it.
 - **"Set it up for me" was only tested with stand-ins** for Slack and Cloudflare. Not known yet: whether Slack says whose key it is,
   and whether `auth.revoke` ends it. Both answers are handled.
+- **Joining with a link was only tested with stand-ins** for Slack. Not known yet: whether a workspace asks an admin before somebody may sign in.
 - **Changing the key was only tested with stand-ins** for Slack and Cloudflare, not yet on a real app.
 
 ## Not in this draft

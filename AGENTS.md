@@ -15,6 +15,8 @@ Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/desi
 - **One app is in use**, and at most one is kept or set up beside it (`server/apps.ts`). A change there runs `tests/apps.test.ts`: stopped at
   every step of the switch, one app is used afterwards. What a service keeps belongs in its own folder, never in `slack/` by name;
   only `key-left.json` is there, since that key is the person's, not the app's.
+- **A link does nothing by itself**: joining waits for the person's press, the signing secret goes only to a computer the owner let in after both
+  showed the same code, and only the owner's own list says who that is, never the relay's (`tests/invite.test.ts`, `tests/invite-service.test.ts`).
 - **Couldn't ask is never "no"**: when another plugin doesn't answer, don't connect, and say why.
 - **An agent's words go to Slack only when it is sure whose they are**: every prompt of the turn came from Slack, from one
   person, and the agent didn't write there itself. Otherwise one of the fixed `LINES`, never silence and never a word of the

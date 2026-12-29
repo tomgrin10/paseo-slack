@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-4asi7rKRrEOZgpYeOgZ2hpeuPfaCaIZt7tH6K0Z/Ww8='; script-src 'sha256-8G+fA62djtjpwAKRYoEsQNBdN7pfVvXMDRvSsbBJaDc='; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>Join your team's Slack app</title>
+<style>:root{color-scheme:light dark;--bg:#fff;--fg:#1b1d1c;--dim:#5c625f;--line:#dfe3e1;--ac:#0f6b46;--on:#fff}@media(prefers-color-scheme:dark){:root{--bg:#101211;--fg:#eef1ef;--dim:#a2aaa6;--line:#2c312f;--ac:#2d9a69;--on:#06150e}}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,sans-serif}main{padding:32px 24px;width:100%;max-width:480px}h1{font-size:24px;line-height:1.25;margin:0 0 20px}ol{margin:0;padding:0 0 0 24px}li{margin:0 0 20px;padding-left:6px}button{display:block;margin:10px 0 0;padding:12px 20px;min-height:48px;border:0;border-radius:12px;background:var(--ac);color:var(--on);font:600 17px/1.4 system-ui,sans-serif;cursor:pointer}code{display:block;margin:8px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font:14px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}small{display:block;margin:6px 0 0;font-size:15px;color:var(--dim)}p{margin:0;color:var(--dim);font-size:15px}[hidden]{display:none}a{color:inherit}a:focus-visible,button:focus-visible{outline:3px solid var(--fg);outline-offset:3px}</style></head>
+<body><main><div id="bad"><h1>This link isn't complete</h1><p>Copy the whole link from the message you got, or ask for a new one.</p></div>
+<div id="good" hidden><h1>Join your team's Slack app</h1><ol>
+<li>Copy the link of this page.<button type="button">Copy the link</button><small role="status"></small></li>
+<li>In Paseo, open Settings, Plugins, Paseo for Slack.<small>Isn't it there? <a href="https://github.com/tomgrin10/paseo-slack#install">Install it</a> on the computer where Paseo runs:</small><code>paseo plugin install npm:paseo-slack</code></li>
+<li>Beside “Does your team already have an app?” press “Join it”, and paste the link there.</li></ol>
+<p>Paseo then shows who runs the app and asks you before you join. Opening this page changes nothing. There is no key in the link, and this page sends it nowhere.</p></div></main><script>
+// What is after # stays in the browser: it is never sent to a server. This page shows nothing of it, and only copies its own address.
+const good = /^#[A-Za-z0-9_-]{200,3000}$/.test(location.hash), said = document.querySelector("[role=status]");
+document.getElementById("good").hidden = !good; document.getElementById("bad").hidden = good;
+document.querySelector("button").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(location.href); said.textContent = "Copied."; } catch { said.textContent = "Your browser didn't let this page copy it. Copy it from the address bar."; }
+});
+addEventListener("hashchange", () => location.reload());
+</script></body></html>

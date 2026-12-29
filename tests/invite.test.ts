@@ -1,6 +1,6 @@
 // Joining with a link instead of the line (docs/relay.md, "A link instead of the line"): the whole way, and what a relay or a stranger can't do.
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -50,6 +50,16 @@ test("the link holds no key, is read back as it was, and nothing else is taken f
   assert.equal(JSON.stringify(i).includes(SECRET) || JSON.stringify(i).includes(CLIENT_SECRET), false);
   for (const s of ["", "hello", JOIN_PAGE, url.replace(JOIN_PAGE, "https://evil.example/#"), `${url}!`, writeInvite({ ...i, url: "https://relay.example/" }), writeInvite({ ...i, word: "short" }), writeInvite({ ...i, owner: { sign: "x", box: "y" } })]) assert.equal(readInvite(s), null, s.slice(0, 60));
   assert.deepEqual([readInvite(writeInvite({ ...i, from: "Dana\u202e <b>\n*x*" }))!.from, await x.invite()], ["Dana b x", url]);
+});
+test("the page a link opens: its own few lines only, nothing from the link in it, and it names nobody", async () => {
+  const page = await readFile("pages/join/index.html", "utf8"), csp = /Content-Security-Policy" content="([^"]+)"/.exec(page)![1]!, part = (tag: string) => new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(page)![1]!, script = part("script");
+  for (const tag of ["style", "script"]) assert.ok(csp.includes(`${tag}-src 'sha256-${createHash("sha256").update(part(tag)).digest("base64")}'`), `${tag}: its mark in the page is old`);
+  assert.equal(csp.replace(/'sha256-[^']+'/g, "own"), "default-src 'none'; style-src own; script-src own; base-uri 'none'; form-action 'none'"); assert.match(page, /name="referrer" content="no-referrer"/);
+  assert.deepEqual(page.match(/https?:\/\/[^"]+/g), ["https://github.com/tomgrin10/paseo-slack#install"]);
+  // The address is looked at and copied, and nothing of it is read or shown.
+  assert.deepEqual(script.match(/location\.\w+/g), ["location.hash", "location.href", "location.reload"]); assert.equal(/innerHTML|atob|fetch|decode|append|storage/i.test(script), false);
+  const takes = new RegExp(/\/(\^#.+\$)\/\.test/.exec(script)![1]!), whole = writeInvite({ url: "wss://relay.acme.example", relayKey: "k".repeat(87), door: "d".repeat(43), owner: { sign: "s".repeat(87), box: "b".repeat(87) }, app: FAKE_APP, team: FAKE_TEAM, name: "Acme Example", from: "Dana", word: "0".repeat(32) });
+  assert.ok(whole.startsWith(JOIN_PAGE)); assert.ok(takes.test(new URL(whole).hash)); for (const bad of ["", "#", "#abc", `${new URL(whole).hash}<b>`]) assert.equal(takes.test(bad), false, bad);
 });
 test("joining with a link: Allow, the same code on both sides, and only then the key and the messages", async t => {
   const x = await rig(t), s = await x.computer(); await s.joiner.begin(await x.invite(), false);
