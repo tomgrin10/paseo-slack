@@ -1,7 +1,7 @@
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
+import { readIfThere, readJson, writeFileAtomic } from "./files-atomic.ts";
 import { redactAll, SlackError, slackApi, SLACK_API, type SlackApi, type SlackAuth } from "./slack-api.ts";
 import { CODE_ALPHABET, CODE_LENGTH, type Known } from "./events.ts";
 import { APP_ID, APP_TOKEN_SHAPE, BOT_SCOPES, BOT_TOKEN_SHAPE, MEMBER_ID, SLACK_APP_TOKEN, SLACK_BOT_TOKEN, TEAM_ID } from "../shared/slack.ts";
@@ -239,8 +239,8 @@ export class Line {
   }
   private async read(): Promise<LineFile> {
     if (this.file) return this.file;
-    const text = await readIfThere(join(this.o.directory, "line.json"));
-    return this.file ??= text === null ? { ...EMPTY } : { ...EMPTY, ...JSON.parse(text) as LineFile };
+    const kept = await readJson<LineFile>(join(this.o.directory, "line.json"));
+    return this.file ??= { ...EMPTY, ...kept };
   }
   private async save(l: LineFile): Promise<void> { await writeFileAtomic(join(this.o.directory, "line.json"), JSON.stringify(l)); this.file = l; }
 }

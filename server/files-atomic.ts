@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { link, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 
 /** A whole file or none: written beside `path`, synced, then renamed over it. 0600 in a 0700 folder. */
 export async function writeFileAtomic(path: string, data: string): Promise<void> {
@@ -42,4 +42,14 @@ export async function readIfThere(path: string): Promise<string | null> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
+}
+
+/**
+ * A kept file's content, or null when there is none. The error of a damaged one names the file and quotes nothing of it:
+ * errors end up in the log, and Node's own shows the characters around the mistake.
+ */
+export async function readJson<T>(path: string): Promise<T | null> {
+  const text = await readIfThere(path);
+  if (text === null) return null;
+  try { return JSON.parse(text) as T; } catch { throw new Error(`${basename(path)} is damaged: it isn't JSON.`); }
 }

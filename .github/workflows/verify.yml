@@ -6,7 +6,7 @@ permissions:
 concurrency:
   group: verify-${{ github.event.pull_request.number }}
   cancel-in-progress: true
-# Kept small while the repo is private: one machine, types and tests. The harness checks run locally.
+# One machine: types, tests and what the package holds. The runs in a real Paseo (scripts/shots.mjs) are local.
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -19,3 +19,4 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run verify
+      - run: npm pack --dry-run

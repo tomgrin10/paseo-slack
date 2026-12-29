@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
+import { readJson, writeFileAtomic } from "./files-atomic.ts";
 import { backoffMs, settled, sleep } from "./backoff.ts";
 import { LineOwner } from "./line-owner/index.ts";
 import { WorkerLock } from "./worker-lock.ts";
@@ -462,8 +462,8 @@ export class SlackService {
 
   private async readOffers(): Promise<Record<string, Offer>> {
     if (this.offers) return this.offers;
-    const text = await readIfThere(join(this.directory, "offers.json"));
-    return this.offers ??= text === null ? {} : JSON.parse(text) as Record<string, Offer>;
+    const kept = await readJson<Record<string, Offer>>(join(this.directory, "offers.json"));
+    return this.offers ??= kept ?? {};
   }
   /** A plugin that started before this one was installed offered its menu to nobody: asked once a minute at most, while Settings is open. */
   private async askOffers(running: ReadonlySet<string> | null): Promise<void> {

@@ -1,6 +1,6 @@
 import { join, sep } from "node:path";
 import { realpath } from "node:fs/promises";
-import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
+import { readJson, writeFileAtomic } from "./files-atomic.ts";
 import { sleep } from "./backoff.ts";
 import { TRIAL_MS, type LineOwner } from "./line-owner/index.ts";
 import { GIVERS, handoverAnswer, PLUGIN_ID, type Handled, type HandoverAnswer, type HandoverInput } from "../shared/contract.ts";
@@ -56,8 +56,7 @@ export class Move {
   private get path() { return join(this.o.directory, "move.json"); }
   private async load(): Promise<MoveFile | null> {
     if (this.file !== undefined) return this.file;
-    const text = await readIfThere(this.path);
-    return this.file = text === null ? null : JSON.parse(text) as MoveFile;
+    return this.file = await readJson<MoveFile>(this.path);
   }
   private async save(f: MoveFile): Promise<void> { await writeFileAtomic(this.path, JSON.stringify(f)); this.file = f; }
   stop(): void { this.stopped = true; }

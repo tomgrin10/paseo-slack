@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
+import { readJson, writeFileAtomic } from "./files-atomic.ts";
 import { sleep } from "./backoff.ts";
 import { redactAll } from "./slack-api.ts";
 import type { ChatDelivery, FileSource, Refusal } from "../shared/contract.ts";
@@ -140,7 +140,7 @@ export class Files {
   async forget(): Promise<void> { await rm(this.directory, { recursive: true, force: true }); await rm(this.index, { force: true }); this.known = null; }
   private async load(): Promise<Record<string, Known>> {
     if (this.known) return this.known;
-    const text = await readIfThere(this.index);
-    return this.known ??= text === null ? {} : JSON.parse(text) as Record<string, Known>;
+    const kept = await readJson<Record<string, Known>>(this.index);
+    return this.known ??= kept ?? {};
   }
 }

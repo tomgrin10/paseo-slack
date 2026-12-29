@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { backoffMs, sleep } from "./backoff.ts";
-import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
+import { readJson, writeFileAtomic } from "./files-atomic.ts";
 import { compareTs, laterTs, msTs, tsMs } from "./ts.ts";
 import { withSlackRetries, type SlackApi, type SlackMessage } from "./slack-api.ts";
 import type { ChatDelivery, Handled } from "../shared/contract.ts";
@@ -348,8 +348,7 @@ export class Inbox {
   }
   private async load(): Promise<State> {
     if (this.state) return this.state;
-    const text = await readIfThere(this.o.file);
-    const s = text === null ? null : JSON.parse(text) as State;
+    const s = await readJson<State>(this.o.file);
     return this.state ??= s?.version === 1 ? s : { version: 1, app: "", people: {}, entries: [], presses: [] };
   }
   private async save(): Promise<void> { await writeFileAtomic(this.o.file, JSON.stringify(this.state)); }

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { readIfThere, writeFileAtomic } from "./files-atomic.ts";
+import { readJson, writeFileAtomic } from "./files-atomic.ts";
 import type { Target } from "./line.ts";
 
 /**
@@ -41,8 +41,8 @@ export class Threads {
   }
   private async load(): Promise<State> {
     if (this.state) return this.state;
-    const text = await readIfThere(this.file);
-    return this.state ??= text === null ? { version: 1, app: "", threads: [] } : JSON.parse(text) as State;
+    const kept = await readJson<State>(this.file);
+    return this.state ??= kept ?? { version: 1, app: "", threads: [] };
   }
 }
 export const threadsFile = (directory: string) => join(directory, "threads.json");
