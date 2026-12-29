@@ -96,11 +96,11 @@ export class Line {
    * The app of a team, as its line names it, and whose this computer is there: null while nobody said so. The same app's
    * choices stay. Returns who isn't here any more.
    */
-  async useTeam(t: { app: string; team: string; name: string; home: string | null; user: string | null }, chat: Target | null): Promise<string[]> {
+  async useTeam(t: { app: string; team: string; name: string; home: string | null; user: string | null }, chat: Target | null, menu: PluginTarget | null = null): Promise<string[]> {
     return this.locked(async l => {
       const known = l.relay && l.app === (t.app || null) && l.team?.id === t.team, before = known ? l.people : {}, id = t.user && personId(t.team, t.user);
       if (known && (!id || Object.hasOwn(before, id))) return [];
-      const people: Record<string, Person> = id ? { [id]: { id, user: t.user!, team: t.team, name: null, owner: false, pairedAt: this.now(), chat, menu: null } } : {};
+      const people: Record<string, Person> = id ? { [id]: { id, user: t.user!, team: t.team, name: null, owner: false, pairedAt: this.now(), chat, menu } } : {};
       await this.save({ ...EMPTY, name: l.name, app: t.app || null, team: { id: t.team, name: t.name }, home: t.home, relay: true, people });
       return Object.keys(before);
     });

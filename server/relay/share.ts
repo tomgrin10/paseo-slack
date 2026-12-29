@@ -15,7 +15,7 @@ import type { Made } from "./make-app.ts";
  */
 /** The app that Slack made with the person's key. `states`: the ways back that are open. `allowed`: Slack took their Allow. */
 export type OwnApp = Made & { states: { state: string; until: number }[]; allowed?: true };
-type File = Placed & { /** Made without a token: Cloudflare deletes it at `until` unless the person keeps it. `keep`: what only they and this computer may see, gone with the hour or their yes. */ temporary?: { until: number; keep: { claim: string; token: string } | null }; app?: OwnApp; /** Kept once the owner has joined, for people who join later. */ client?: { app: string; id: string; secret: string }; /** The person still has to delete their key at Slack. */ keyLeft?: { ended: boolean }; version: 1; door: string; relayKey: string; /** It answered. */ up: boolean; /** Until the owner has joined. */ setup: { address: string; keys: Keys } | null; /** Set up without a token. */ quick?: true; /** The version that was put there, and when. */ code?: string; put?: number; /** Updated, and the relay itself hasn't said the new version yet. */ unsaid?: true; /** The owner was told in Slack that this one is newer. */ told?: string };
+type File = Placed & { /** Made without a token: Cloudflare deletes it at `until` unless the person keeps it. `keep`: what only they and this computer may see, gone with the hour or their yes. */ temporary?: { until: number; keep: { claim: string; token: string } | null }; app?: OwnApp; /** Kept once the owner has joined, for people who join later. */ client?: { app: string; id: string; secret: string }; /** The person still has to delete their key at Slack. */ keyLeft?: { ended: boolean }; version: 1; door: string; relayKey: string; /** It answered. */ up: boolean; /** Until the owner has joined. */ setup: { address: string; keys: Keys } | null; /** Set up without a token. */ quick?: true; /** Nothing came from Slack yet: the owner got in without a code. */ unheard?: true; /** The version that was put there, and when. */ code?: string; put?: number; /** Updated, and the relay itself hasn't said the new version yet. */ unsaid?: true; /** The owner was told in Slack that this one is newer. */ told?: string };
 export type Trouble = { problem: string; fix: string; accounts: Account[] };
 const LOOK_MS = 3_000, HELLO_MS = 8_000;
 /** A new address took one to two minutes at the real Cloudflare. After this it is late, and the reason is asked for this often. */
@@ -42,10 +42,10 @@ export class Share {
     return f && { host: f.host, account: f.account, script: f.script, url: `wss://${f.host}/paseo/${f.door}`, door: f.door, relayKey: f.relayKey, keys: f.setup?.keys ?? null };
   }
   /** `address`: where Slack posts to, while the app still has to be made. */
-  async view(): Promise<{ /** Null: it was put there with a token. */ quick: { claimed: boolean; until: number; claim: boolean } | null; app: OwnApp | null; keyLeft: { ended: boolean } | null; state: "none" | "making" | "starting" | "app" | "done"; host: string | null; address: string | null; trouble: Trouble | null; late: { problem: string; fix: string } | null; /** It answers, and Slack gets a little longer to find it. */ answered: boolean; /** What came from Slack so far. Null: the relay doesn't say. */ heard: Heard | null }> {
+  async view(): Promise<{ /** Null: it was put there with a token. */ quick: { claimed: boolean; until: number; claim: boolean } | null; app: OwnApp | null; keyLeft: { ended: boolean } | null; unheard: boolean; state: "none" | "making" | "starting" | "app" | "done"; host: string | null; address: string | null; trouble: Trouble | null; late: { problem: string; fix: string } | null; /** It answers, and Slack gets a little longer to find it. */ answered: boolean; /** What came from Slack so far. Null: the relay doesn't say. */ heard: Heard | null }> {
     let f = await this.read();
     if (f?.temporary?.keep && f.temporary.until <= this.now()) await this.save(f = { ...f, temporary: { ...f.temporary, keep: null } });
-    if (!f) return { quick: null, app: null, keyLeft: null, state: this.making ? "making" : "none", host: null, address: null, trouble: this.trouble, late: null, answered: false, heard: null };
+    if (!f) return { quick: null, app: null, keyLeft: null, unheard: false, state: this.making ? "making" : "none", host: null, address: null, trouble: this.trouble, late: null, answered: false, heard: null };
     // A new address takes a while until it answers. Looked at only while somebody looks here.
     if (!f.up && Date.now() - this.looked > LOOK_MS) { this.looked = Date.now(); const yes = await this.look(f); this.since = yes ? this.since ?? this.now() : null;
       if (this.since !== null && this.now() - this.since >= (this.o.steadyMs ?? (cloudflareBase(this.o.base) === CLOUDFLARE_API ? STEADY_MS : Number(process.env.PASEO_SLACK_STEADY_MS) || 0))) await this.save(f = { ...f, up: true }); }
@@ -54,7 +54,7 @@ export class Share {
     if (!f.up && this.since === null && this.now() - (f.put ?? 0) > LATE_MS && !(f.temporary && f.temporary.until <= this.now()) && Date.now() - this.asked > WHY_MS) this.ask(f.host);
     // Nobody makes an app for a relay that may be gone in an hour, or that somebody else could take.
     const kept = !f.temporary;
-    return { quick: f.quick ? { claimed: kept, until: f.temporary?.until ?? 0, claim: !!f.temporary?.keep } : null, app: f.setup ? f.app ?? null : null, keyLeft: f.keyLeft ?? null, state: !f.up || !kept ? "starting" : f.setup ? "app" : "done", host: f.host, address: f.up && f.setup && kept ? `https://${f.host}/slack/${f.setup.address}` : null, trouble: this.trouble, late: f.up || this.since !== null ? null : this.late, answered: f.up ? !kept : this.since !== null, heard: f.up && f.setup ? this.heard : null };
+    return { quick: f.quick ? { claimed: kept, until: f.temporary?.until ?? 0, claim: !!f.temporary?.keep } : null, app: f.setup ? f.app ?? null : null, keyLeft: f.keyLeft ?? null, unheard: !!f.unheard, state: !f.up || !kept ? "starting" : f.setup ? "app" : "done", host: f.host, address: f.up && f.setup && kept ? `https://${f.host}/slack/${f.setup.address}` : null, trouble: this.trouble, late: f.up || this.since !== null ? null : this.late, answered: f.up ? !kept : this.since !== null, heard: f.up && f.setup ? this.heard : null };
   }
   /** Nobody waits for it: the next look has it. */
   private ask(host: string): void {
@@ -118,8 +118,10 @@ export class Share {
   /** True once for each version that is newer than the one there. */
   async tell(): Promise<boolean> { const f = await this.read(); if (!f || f.told === CURRENT || await this.newer(null) !== "old") return false; await this.save({ ...f, told: CURRENT }); return true; }
   async idle(): Promise<void> { await this.making; }
-  /** The owner has joined. */
-  async done(): Promise<void> { const f = await this.read(); if (!f?.setup) return; const { app, ...rest } = f; await this.save({ ...rest, up: true, setup: null, ...(app?.allowed ? { client: { app: app.id, id: app.client, secret: app.clientSecret } } : {}) }); }
+  /** Something came from Slack. */
+  async heardOne(): Promise<void> { const f = await this.read(); if (!f?.unheard) return; const { unheard: _was, ...rest } = f; await this.save(rest); }
+  /** The owner has joined. `unheard`: without a code, so nothing from Slack has shown yet that it arrives. */
+  async done(unheard = false): Promise<void> { const f = await this.read(); if (!f?.setup) return; const { app, ...rest } = f; await this.save({ ...rest, up: true, setup: null, ...(unheard ? { unheard: true as const } : {}), ...(app?.allowed ? { client: { app: app.id, id: app.client, secret: app.clientSecret } } : {}) }); }
   /** Null: only forgotten here. */
   async remove(token: string | null): Promise<void> {
     const f = await this.read();

@@ -1,3 +1,4 @@
+import { sleep } from "../backoff.ts";
 import type { SlackAuth } from "../slack-api.ts";
 import { homeOf, SlackError } from "../slack-api.ts";
 import { backState, sameText, type Back } from "../../shared/relay/protocol.ts";
@@ -89,6 +90,13 @@ export class Quick {
   came(state: string, b: Back): Promise<void> {
     if (this.taking) return this.taking;
     return this.taking = this.take(state, b).catch(error => { this.wrong = error instanceof MakeError ? error.message : "That didn't work. Press Allow once more."; this.o.log?.(`Allow wasn't taken: ${error instanceof SlackError ? error.code : (error as Error)?.name}`); }).finally(() => { this.taking = null; });
+  }
+  /** They installed it on Slack's page and pasted its token: nothing else touches the connection meanwhile. */
+  async byHand(run: () => Promise<void>): Promise<void> {
+    if (this.taking) throw new Error("Slack answered already. Look here again in a moment.");
+    this.wrong = null; this.ready = false;
+    const doing = this.taking = (async () => { while (this.preparing) await sleep(20); await run(); })().finally(() => { this.taking = null; });
+    return doing;
   }
   private async take(state: string, b: Back): Promise<void> {
     const { app } = await this.o.share.view(), to = await this.o.share.there();

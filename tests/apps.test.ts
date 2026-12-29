@@ -1,0 +1,141 @@
+// A new Slack app is set up beside the one that runs, and takes over once it works (server/apps.ts). Whatever stops halfway: one app is used afterwards.
+import assert from "node:assert/strict";
+import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { cpSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { Apps } from "../server/apps.ts";
+import { SlackService, type ServiceOptions } from "../server/service.ts";
+import { slackTools } from "../server/tools.ts";
+import { slackSignature, utf8 } from "../shared/relay/protocol.ts";
+import type { ActInput, PageView, SetupView } from "../shared/setup.ts";
+import { FakeAgents } from "./support/fake-agents.ts";
+import { fakeCloudflare } from "./support/fake-cloudflare.ts";
+import { dmEvent, fakeSlack, SIGNING, STRONG } from "./support/fake-slack.ts";
+import { DANA, OWNER } from "./support/team.ts";
+import { until } from "./support/until.ts";
+
+type Cf = Awaited<ReturnType<typeof fakeCloudflare>>;
+/** `old`: the app from before, with a relay of its owner's or an app of one's own. */
+async function rig(t: TestContext, old: "relay" | "own" = "relay") {
+  const before = await fakeCloudflare(), cf = await fakeCloudflare(), slack = await fakeSlack(), agents = new FakeAgents(), logs: string[] = [], ends: (() => Promise<void>)[] = [], home = await mkdtemp(join(tmpdir(), "paseo-slack-apps-"));
+  slack.strong.user = OWNER.user; for (const c of [before, cf]) { c.slack.chats.set(OWNER.user, OWNER.dm); c.slack.chats.set(DANA.user, DANA.dm); }
+  const o = (more: Partial<ServiceOptions> = {}): ServiceOptions => ({
+    paseoHome: home, base: slack.base, cloudflare: cf.base, computer: "dev-box", agents, call: async () => ({ status: "absent", reason: "not-installed" }) as never, backoff: { min: 5, max: 50 }, lock: { pollMs: 5 }, collect: { quiet: 0, most: 0 }, suggestName: async () => "Acme", log: l => logs.push(l),
+    open: u => { const to = before.here(u); return new WebSocket(to.startsWith("ws") ? to : u.includes(".workers.dev/") ? cf.here(u) : u) as never; }, ...more,
+  });
+  const x = {
+    before, cf, slack, agents, logs, home, folder: join(home, "plugin-data", "slack"), a: null as unknown as Apps,
+    o, paseo(more?: Partial<ServiceOptions>) { const a = new Apps(o(more)); ends.push(() => a.stop()); return a; },
+    async restart() { await x.a.stop(); x.a = x.paseo(); await x.a.start(); },
+    async post(c: Cf, words: string, who = OWNER) {
+      const at = String(Math.floor(Date.now() / 1000)), body = JSON.stringify(dmEvent(words, { user: who.user, channel: who.dm, ts: `${at}.${String(Math.floor(Math.random() * 1e6)).padStart(6, "0")}` }));
+      assert.equal((await fetch(c.here(`https://${c.script}.${c.sub}.workers.dev/slack/${c.env.ADDRESS}`), { method: "POST", body, headers: { "x-slack-request-timestamp": at, "x-slack-signature": await slackSignature(SIGNING, at, utf8(body)) } })).status, 200);
+    },
+    got: (words: string) => agents.sent.filter(s => s.text.includes(words)).map(s => s.agent),
+    /** The short way, up to where the person is in. */
+    async setUp(c: Cf, act: (a: ActInput) => Promise<unknown>, view: () => Promise<SetupView | null>) {
+      const is = (step: string) => until(`the step ${step}`, async () => (await view())?.share.quick?.step === step);
+      slack.strong.ended = false;
+      await act({ do: "quick-start" }); await is("claim"); await act({ do: "quick-claimed", yes: true }); await is("key"); await act({ do: "quick-app", key: STRONG });
+      let url = ""; await until("the link to Allow", async () => !!(url = (await view())?.share.quick?.allow ?? ""));
+      const code = `code-${slack.strong.made.length}`; slack.strong.codes.set(code, { user: OWNER.user });
+      assert.equal((await fetch(c.here(`https://${c.script}.${c.sub}.workers.dev/back?${new URLSearchParams({ state: new URL(url).searchParams.get("state")!, code })}`))).status, 200);
+    },
+    next: () => x.setUp(cf, a => x.a.actNext(a), async () => (await x.a.view()).beside.next),
+    /** Everything the app from before keeps that opens or names something. */
+    async kept() { const all: Record<string, string> = {}; for (const f of ["line.json", "relay.json", "relay-place.json", "app-token", "bot-token"]) { const s = await readFile(join(x.folder, f), "utf8").catch(() => null); if (s !== null) all[f] = s; } return all; },
+    switched: () => until("it took over", async () => { const { beside } = await x.a.view(); return !!beside.other && !beside.next && !beside.switching; }),
+  };
+  t.after(async () => { for (const e of ends) await e(); await before.close(); await cf.close(); await slack.close(); await rm(home, { recursive: true, force: true }); });
+  // The app from before, as an older version of this plugin left it.
+  const s = new SlackService(o({ cloudflare: before.base }));
+  if (old === "relay") { await x.setUp(before, a => s.act(a), () => s.setup()); await until("in", async () => (await s.setup()).share.state === "done" && (await s.setup()).person !== null); }
+  else {
+    await s.paste(slack.appToken, "app"); await s.paste(slack.botToken, "bot"); await until("a code", async () => !!(await s.setup()).code?.code); await until("connected", async () => (await s.setup()).state === "connected");
+    slack.say((await s.setup()).code!.code!, { user: OWNER.user }); await until("in", async () => !!(await s.setup()).person);
+  }
+  await s.act({ do: "name", name: "Dana" }); await s.act({ do: "chat", plugin: null, agent: "agent-one" }); await s.stop();
+  x.a = x.paseo(); await x.a.start(); await until("the app from before is connected", async () => (await x.a.view()).state === "connected");
+  return x;
+}
+const host = (v: SetupView) => v.relay?.host ?? null;
+
+test("a new app beside the one that runs: that one goes on until the person is in, then the new one answers with the same agent", async t => {
+  const x = await rig(t); await x.post(x.before, "The first one"); await until("it answers", () => x.got("The first one").length === 1); const kept = await x.kept(), v = await x.a.view(); assert.deepEqual(v.beside, { next: null, other: null, can: true, switching: false });
+  await assert.rejects(x.a.current.act({ do: "quick-start" }), /in a team's app already/, "never in the place of the one that runs"); assert.deepEqual((await readdir(x.folder)).filter(f => f.startsWith("apps")), [], "nothing of it is there yet");
+  await x.a.do("begin"); await x.a.do("begin"); assert.equal((await readdir(join(x.folder, "apps"), {}).catch(() => [])).length <= 1, true);
+  const setting = x.next(); await x.post(x.before, "Written meanwhile"); await until("the one from before still answers", () => x.got("Written meanwhile").length === 1);
+  await setting; await x.switched();
+  const w = await x.a.view(); assert.deepEqual([host(w), w.chat?.agent, w.person?.user, w.state], [`${x.cf.script}.${x.cf.sub}.workers.dev`, "agent-one", OWNER.user, "connected"]);
+  assert.equal(x.slack.strong.made.at(-1)!.display_information.name, "Paseo (Dana)", "called as the one before");
+  const hello = x.cf.slack.posts(); assert.equal(hello.length, 1); assert.match(String(hello[0]!.text), /I'm your new Paseo app, and the one from before is quiet now\. From now on write to me here and Site answers\./);
+  assert.match(String(x.before.slack.posts().at(-1)!.text), /Your new Paseo app answers from now on, in its own chat\. This one is quiet/);
+  await x.post(x.cf, "To the new one"); await until("the new one answers", () => x.got("To the new one").length === 1); assert.deepEqual(x.got("To the new one"), ["agent-one"]);
+  // Nothing of the old one was touched, and it is connected no more.
+  assert.deepEqual(await x.kept(), kept); assert.equal(x.a.other!.link.status().state, "off");
+  assert.deepEqual(w.beside.other, { newer: false, team: "Acme Example", page: "https://api.slack.com/apps/A0ACME0042", relay: { name: x.before.script!, page: "https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/workers-and-pages" } }); assert.equal(w.beside.can, false);
+  await assert.rejects(x.a.do("begin"), /two apps already/);
+  await x.restart(); await until("the new one after a restart", async () => (await x.a.view()).state === "connected"); assert.equal(host(await x.a.view()), host(w)); assert.ok((await x.a.view()).beside.other);
+});
+test("going back, and forward again: each time one answers and the other keeps what it had; then the old one is forgotten", async t => {
+  const x = await rig(t); await x.a.do("begin"); await x.next(); await x.switched(); const theNew = host(await x.a.view());
+  await x.post(x.before, "Written to the quiet one"); await x.a.do("other"); const v = await x.a.view(); assert.equal(v.beside.other!.newer, true); assert.notEqual(host(v), theNew); assert.equal(v.chat?.agent, "agent-one");
+  await until("what waited there arrives", () => x.got("Written to the quiet one").length === 1); assert.match(String(x.cf.slack.posts().at(-1)!.text), /Your other Paseo app answers from now on/);
+  await x.restart(); assert.equal((await x.a.view()).beside.other!.newer, true); await x.a.do("other"); assert.deepEqual([host(await x.a.view()), (await x.a.view()).beside.other!.newer], [theNew, false]);
+  await until("connected", async () => (await x.a.view()).state === "connected"); await x.post(x.cf, "Once more"); await until("the new one answers", () => x.got("Once more").length === 1);
+  await x.a.do("keep"); assert.deepEqual(await x.kept().then(k => Object.keys(k)), ["line.json"], "only the empty line file"); assert.equal(JSON.stringify(await x.kept()).includes(OWNER.user), false);
+  const w = await x.a.view(); assert.deepEqual([w.beside, host(w), w.state], [{ next: null, other: null, can: true, switching: false }, theNew, "connected"]);
+  await x.restart(); await until("still there", async () => (await x.a.view()).state === "connected"); assert.equal(host(await x.a.view()), theNew);
+  // And once more, from here: the first folder isn't special.
+  await x.a.do("begin"); assert.ok((await x.a.view()).beside.next); await x.a.do("drop"); assert.equal((await readdir(join(x.folder, "apps"))).length, 1); assert.equal((await x.a.view()).beside.next, null);
+});
+test("an app of one's own is switched the same way, and has its connection to itself", async t => {
+  const x = await rig(t, "own"); await x.a.do("begin"); assert.equal(x.slack.open(), 1); await x.next(); await x.switched(); await until("the old connection is closed", () => x.slack.open() === 0);
+  assert.equal((await x.a.view()).beside.other!.relay, null); x.slack.say("Into the old chat", { user: OWNER.user }); await x.post(x.cf, "Into the new chat"); await until("the new one answers", () => x.got("Into the new chat").length === 1); assert.equal(x.got("Into the old chat").length, 0);
+  await x.a.do("other"); await until("back", () => x.got("Into the old chat").length === 1); assert.equal(x.slack.open(), 1); assert.equal(x.slack.most(), 1);
+});
+test("by hand beside the one that runs: it takes over once the code came", async t => {
+  const x = await rig(t); await x.a.do("begin"); await x.a.actNext({ do: "quick-start" }); const next = async () => (await x.a.view()).beside.next!;
+  await until("claim", async () => (await next()).share.quick?.step === "claim"); await x.a.actNext({ do: "quick-claimed", yes: true }); await until("the address", async () => !!(await next()).share.createLink);
+  await x.a.actNext({ do: "share-app", secret: SIGNING, bot: x.slack.botToken }); let code = ""; await until("a code", async () => { const r = (await next()).relay; return !!(code = r?.state === "joining" ? r.code ?? "" : ""); });
+  await x.post(x.cf, code); await until("whose it is", async () => (await next()).relay?.state === "is-this-you"); assert.equal((await x.a.view()).beside.other, null); await x.a.actNext({ do: "that-is-me", yes: true }); await x.switched();
+  assert.equal((await x.a.view()).chat?.agent, "agent-one"); await until("hello", () => x.cf.slack.posts().some(p => /I'm your new Paseo app/.test(String(p.text))));
+});
+test("half set up: it is there after a restart, the relay has to go before it can be dropped, and dropping leaves nothing", async t => {
+  const x = await rig(t); await x.a.do("begin"); await x.a.actNext({ do: "quick-start" }); await until("claim", async () => (await x.a.view()).beside.next?.share.quick?.step === "claim");
+  await x.restart(); await until("connected", async () => (await x.a.view()).state === "connected"); assert.equal((await x.a.view()).beside.next!.share.quick!.step, "claim");
+  await assert.rejects(x.a.do("drop"), /delete its relay first/); await x.a.actNext({ do: "quick-claimed", yes: false }); await x.a.do("drop"); assert.deepEqual(await readdir(join(x.folder, "apps")), []); assert.equal(x.cf.script, null);
+  assert.equal((await x.a.view()).beside.can, true); await assert.rejects(x.a.actNext({ do: "quick-start" }), /No new app/);
+});
+test("Paseo is killed at every step of the switch, there and back: one app is used afterwards, and what is written to it arrives once", async t => {
+  const x = await rig(t); await x.a.do("begin");
+  /** The disk as it is at that moment, for a Paseo that starts after it. */
+  const copies = new Map<string, string>(), copy = (name: string) => { const to = `${x.home}-${name}`; cpSync(x.home, to, { recursive: true, filter: f => !f.endsWith(".lock") }); copies.set(name, to); };
+  t.after(async () => { for (const to of copies.values()) await rm(to, { recursive: true, force: true }); });
+  await x.a.stop(); let way = "there"; const at = (step: string) => { if (["said", "stopped", "switched"].includes(step)) copy(`${way}-${step}`); };
+  x.a = x.paseo({ at }); await x.a.start(); await x.next(); await x.switched(); way = "back"; await x.a.do("other"); await x.a.stop();
+  assert.deepEqual([...copies.keys()], ["there-said", "there-stopped", "there-switched", "back-said", "back-stopped", "back-switched"]);
+  for (const [name, home] of copies) {
+    const a = x.paseo({ paseoHome: home }); await a.start(); const isNew = name !== "back-switched", c = isNew ? x.cf : x.before;
+    await until(`${name}: connected`, async () => { const v = await a.view(); return !v.beside.switching && !!v.beside.other && v.state === "connected"; });
+    const v = await a.view(); assert.equal(host(v), `${c.script}.${c.sub}.workers.dev`, name); assert.equal(v.chat?.agent, "agent-one", name); assert.equal(a.other!.link.status().state, "off", name);
+    await x.post(c, `After ${name}.`); await until(`${name}: it arrives`, () => x.got(`After ${name}.`).length === 1); await a.stop();
+  }
+  assert.equal(copies.size, new Set(x.agents.sent.filter(s => /After /.test(s.text)).map(s => s.text.match(/After [\w-]+\./)![0])).size); assert.equal(x.agents.sent.filter(s => /After /.test(s.text)).length, copies.size);
+});
+test("two Paseos of a reload: the second one waits for the first, and then uses the app that one switched to", async t => {
+  const x = await rig(t); await x.a.do("begin"); const second = x.paseo(), started = second.start(); await x.next(); await x.switched(); const now = host(await x.a.view());
+  await x.a.stop(); await started; await until("connected", async () => (await second.view()).state === "connected"); assert.equal(host(await second.view()), now); assert.ok((await second.view()).beside.other);
+});
+test("a list that can't be read, or isn't one: the first app is used", async t => {
+  const x = await rig(t); await x.a.stop(); for (const bad of ["{", "null", '{"version":1,"current":"../../other","next":null,"other":null}']) { const home = await mkdtemp(join(tmpdir(), "paseo-slack-apps-")); await cp(x.home, home, { recursive: true }); const { writeFile } = await import("node:fs/promises"); await writeFile(join(home, "plugin-data", "slack", "apps.json"), bad); const a = x.paseo({ paseoHome: home }); assert.equal((await a.view()).person?.user, OWNER.user); await a.stop(); await rm(home, { recursive: true, force: true }); }
+});
+test("an agent sees both, and switches or forgets only with the user's word; the new app's steps are the person's", async t => {
+  const x = await rig(t), tool = slackTools(x.a)[0]! as any, run = (i: object) => tool.execute(i, { agent: { id: "agent-one" } });
+  assert.match((await run({ do: "app-other" })).text, /no other Slack app/); await x.a.do("begin"); assert.match((await run({ do: "look" })).text, /new Slack app is being set up beside this one/);
+  await x.next(); await x.switched(); const look = await run({ do: "look" }); assert.match(look.text, /Another Slack app of the user's in Acme Example is kept here and quiet, the older one/); assert.match(look.text, new RegExp(x.before.script!)); assert.equal(JSON.stringify(look).includes(SIGNING), false);
+  assert.equal((await run({ do: "app-other" })).structuredContent.needsConfirm, true); assert.equal((await x.a.view()).beside.other!.newer, false); await run({ do: "app-other", confirm: true }); assert.equal((await x.a.view()).beside.other!.newer, true);
+  assert.equal((await run({ do: "app-keep" })).structuredContent.needsConfirm, true); await run({ do: "app-keep", confirm: true }); assert.equal((await x.a.view() as PageView).beside.other, null);
+});

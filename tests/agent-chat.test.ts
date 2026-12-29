@@ -39,7 +39,7 @@ async function chosen(t: TestContext, over: Partial<ServiceOptions> = {}) {
   const ends = (turn: string | null, how: "completed" | "failed" | "canceled" = "completed", agent = ONE) => s.agentChat.turnEnded(agent, turn, how);
   /** Every answer that is on its way has gone out, and nothing else is. */
   const quiet = async () => { await until("nothing left", async () => !JSON.parse(await readFile(join(home, "plugin-data/slack/agent-chat.json"), "utf8")).batches.some((b: any) => b.answer)); };
-  const [send, ask] = agentTools(s) as any[], ctx = (id: string) => ({ agent: { id } });
+  const [send, ask] = agentTools(() => s) as any[], ctx = (id: string) => ({ agent: { id } });
   const kept = async (words: string) => (await readFile(join(home, "plugin-data/slack/agent-chat.json"), "utf8").catch(() => "")).includes(words);
   return { slack, home, agents, rows: () => [...rows.values()], logs, kept, who, posts, sent, ends, quiet, send, ask, ctx, get s() { return s; }, restart: async () => { await s.stop(); s = make(); await s.start(); await until("connected again", async () => (await s.setup()).state === "connected"); } };
 }
