@@ -26,6 +26,11 @@ Whoever is first wins. A process that was frozen and wakes late finds the file a
 was switched off or removed changes nothing: the time runs out and the old one connects again. After a confirmed move
 the old one never takes over by itself, because "off" can just as well be a reload.
 
+An app behind a relay has a record too, though nobody connects to it from here: other plugins learn from it that its messages
+come through this one. It is written when this computer has its person there, again at each start and message if it is missing,
+and never while another plugin has the app or can't be asked. Disconnecting removes it, unless the app was moved here from
+another plugin, which then goes on waiting to get it back.
+
 `server/worker-lock.ts` is about this plugin alone: a reload can start the new worker before the old one has stopped.
 
 ## Nothing lost, nothing twice

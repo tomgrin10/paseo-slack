@@ -91,3 +91,13 @@ test("a worker that is gone, or silent for too long, is taken over and knows it"
   assert.equal(await b.held(), true, "letting go of a lost lock leaves the new holder's alone");
   await b.release();
 });
+test("released: only by the one who has it, never during a trial, and a decision from before goes with it", async t => {
+  const { old, next, clock, directory } = await two(t);
+  await old.give(APP, "slack", 100); await next.release(APP); await old.release(APP);
+  assert.equal((await next.read(APP)).state, "trial");
+  await next.confirm(APP); await old.release(APP);
+  assert.deepEqual(await next.read(APP), { state: "settled", owner: "slack" });
+  await next.release(APP); clock.at = 1e9;
+  assert.deepEqual([(await next.read(APP)).state, await readdir(directory)], ["none", []]);
+  await next.release(APP);
+});

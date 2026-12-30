@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { SlackService, type ServiceOptions } from "../server/service.ts";
+import { LineOwner } from "../server/line-owner/index.ts";
 import { slackTools } from "../server/tools.ts";
 import { readPrompt } from "../shared/message.ts";
 import { writeLine } from "../shared/relay/protocol.ts";
@@ -162,4 +163,34 @@ test("the message menu through a relay: the chosen plugin opens its pop-up, and 
   assert.equal((await x.r.post(x.r.menu("view_submission", { view: { id: "V0ACME0001", ...view } }))).body, '{"response_action":"clear"}');
   assert.match((await x.s.view({ do: "permalink", channel: "C0ACME0001", ts: "1800000000.000100" }) as any).permalink, /^https:\/\/acme-example\.slack\.com\/archives\/C0ACME0001\/p1800000000000100$/);
   await x.r.post(x.r.menu("message_action", {}, SAM)); assert.equal(asked.length, 2);
+});
+test("joining writes down that this plugin has the shared app, before a message goes on; leaving takes it away", async t => {
+  const seen: string[] = []; let x: Awaited<ReturnType<typeof dana>>;
+  x = await dana(t, { call: async (_p, rpc, _i) => { if (rpc !== "helper.take") return { status: "absent", reason: "not-installed" } as never; seen.push((await x.s.owner.read(x.r.line.app)).state); return { status: "ok", value: { saved: true } }; } });
+  const has = () => x.s.owner.read(x.r.line.app);
+  await x.s.take("helper", { label: "Helper", chat: "helper.take", menu: null });
+  assert.deepEqual(await has(), { state: "none" }); assert.equal((await x.s.status()).shared, true);
+  await x.join(); assert.deepEqual(await has(), { state: "settled", owner: "slack" });
+  await x.r.post(x.r.message("Is it there?")); await until("taken", () => seen.length === 1); assert.deepEqual(seen, ["settled"]);
+  await x.s.stop(); x.s = x.make(); await x.s.start(); assert.deepEqual(await has(), { state: "settled", owner: "slack" }, "a restart keeps it");
+  await x.s.act({ do: "disconnect" }); assert.deepEqual(await has(), { state: "none" });
+});
+test("somebody who joined with an older version gets it at the next start", async t => {
+  const x = await dana(t); await x.join(); await x.s.stop();
+  await rm(join(x.home, "plugin-data", "slack-line"), { recursive: true });
+  x.s = x.make(); await x.s.start();
+  assert.deepEqual(await x.s.owner.read(x.r.line.app), { state: "settled", owner: "slack" });
+});
+test("an app that another plugin has, or may have, is never written down as this one's, and leaving takes nobody else's record", async t => {
+  let answer: unknown = { status: "ok", value: { has: true, app: null, team: null, given: null } };
+  const x = await dana(t, { call: async () => answer as never }), app = x.r.line.app, has = () => x.s.owner.read(app);
+  answer = { status: "ok", value: { has: true, app, team: null, given: null } };
+  await x.join(); assert.deepEqual(await has(), { state: "none" }, "Follow-up is connected to it");
+  answer = { status: "unknown", reason: "timeout", message: "no answer" };
+  await x.r.post(x.r.message("One")); assert.deepEqual(await has(), { state: "none" }, "nobody could say");
+  const theirs = new LineOwner({ directory: join(x.home, "plugin-data", "slack-line"), me: "follow-up" });
+  await theirs.claim(app);
+  answer = { status: "absent", reason: "not-installed" };
+  await x.r.post(x.r.message("Two")); assert.deepEqual(await has(), { state: "settled", owner: "follow-up" });
+  await x.s.act({ do: "disconnect" }); assert.deepEqual(await has(), { state: "settled", owner: "follow-up" });
 });

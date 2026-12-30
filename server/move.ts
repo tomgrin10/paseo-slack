@@ -65,6 +65,9 @@ export class Move {
   /** A move was under way, or this app came from another plugin: something to look at when the plugin starts. */
   async underWay(): Promise<boolean> { const f = await this.load(); return f?.phase === "trying" || f?.phase === "returning"; }
 
+  /** This very app came from another plugin, which can have it back. */
+  async brought(app: string): Promise<boolean> { const f = await this.load(); return f?.phase === "moved" && f.app === app; }
+
   /** What Settings shows. Asks the other plugin only while there is something to offer; `fresh` skips the short memory. */
   async view(fresh = false): Promise<MoveView> {
     const f = await this.load();

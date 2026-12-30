@@ -73,6 +73,15 @@ export class LineOwner {
   /** The app is this plugin's, with nothing to try: a first setup, when nobody else has it. */
   async claim(app: string): Promise<void> { await this.write({ version: 1, app: appId(app), owner: this.me, trial: null, at: this.now() }); }
 
+  /** Nobody on this computer has the app any more. Somebody else's record stays, and one that is being tried too. */
+  async release(app: string): Promise<void> {
+    const o = await this.read(app);
+    if (o.state !== "settled" || o.owner !== this.me) return;
+    // The record first: a decision alone says nothing.
+    await rm(this.record(app), { force: true });
+    for (const name of await readdir(this.directory).catch(() => [] as string[])) if (name.startsWith(`${appId(app)}.`) && name.endsWith(".decided")) await rm(join(this.directory, name), { force: true });
+  }
+
   /** Give the app to `to`, to be confirmed within `ms`. The caller has closed its connection before. Returns the trial. */
   async give(app: string, to: string, ms = TRIAL_MS): Promise<Trial> {
     const trial: Trial = { id: randomUUID(), from: this.me, until: this.now() + ms };

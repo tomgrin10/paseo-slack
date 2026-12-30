@@ -32,7 +32,7 @@ import { addressOf, homeOf, SlackError, type SlackAuth } from "./slack-api.ts";
 import type { PluginCallResult } from "./call-plugin/index.ts";
 import type { PostedRow } from "../shared/chat.ts";
 import type { Answers } from "../shared/home.ts";
-import { MENU_TAKERS, menuAnswerSchema, PLUGIN_ID, type ChatDelivery, savedSchema, type MenuCall } from "../shared/contract.ts";
+import { GIVERS, MENU_TAKERS, menuAnswerSchema, PLUGIN_ID, type ChatDelivery, savedSchema, type MenuCall } from "../shared/contract.ts";
 import type { SendInput } from "./out.ts";
 import { relayPeople, type ActInput, type PasteAnswer, type RelayView, type SetupView } from "../shared/setup.ts";
 import { BOT_TOKEN_SHAPE, botDmUrl, createLink, dmUrl, manifestText, MENU_SCOPE, SLACK_BOT_TOKEN } from "../shared/slack.ts";
@@ -254,6 +254,14 @@ export class SlackService {
 
   // A team's app, behind a relay (docs/relay.md).
   private team: Promise<void> = Promise.resolve();
+  /**
+   * A shared app has no move and no socket, so this record says to other plugins here that its messages come through this one.
+   * Never over somebody else's, and not while another plugin is connected to the app or couldn't be asked: the next message tries again.
+   */
+  private async writeDown(app: string): Promise<void> {
+    try { if ((await this.owner.read(app)).state === "none" && !await this.move.holds(app)) await this.owner.claim(app); }
+    catch (error) { this.o.log?.(`who has the app wasn't written down: ${(error as Error)?.name}`); }
+  }
   /** Whose this computer is there, as the rest of the plugin knows its person. */
   private sync(): Promise<void> {
     const run = this.team.then(async () => {
@@ -262,6 +270,7 @@ export class SlackService {
       if (!t || !t.team || this.link.noSecretYet() || (await this.share.view()).app?.allowed === undefined && await this.quickUnderWay()) return;
       for (const id of await this.line.useTeam(t, await this.firstChat(), (await this.o.beside?.carry())?.menu ?? null)) { await this.inbox.forget(id); await this.agentChat.forget(id); await this.threads.forget(id); }
       if (!t.app) return;
+      if (t.user) await this.writeDown(t.app);
       await this.inbox.use(t.app); await this.threads.use(t.app);
       const p = t.user ? await this.line.person() : null;
       if (p && t.dm && await this.inbox.dm(p.id) !== t.dm) await this.inbox.adopt(p.id, t.dm, { mark: null, seen: [], threads: [] });
@@ -636,7 +645,7 @@ export class SlackService {
   private state(): SetupView["state"] { const { state } = this.link.status(); return state === "off" || state === "connected" ? state : this.link.out() ? "unauthorized" : "backoff"; }
   async status() {
     const [i, p, on] = [await this.line.info(), await this.line.person(), await this.line.connected()];
-    return { v: 1 as const, connected: on, state: i.relay ? this.state() : this.socket.status().state, app: on ? i.app : null, team: on ? i.team?.id ?? null : null, scopes: on ? i.scopes : [],
+    return { v: 1 as const, shared: true as const, connected: on, state: i.relay ? this.state() : this.socket.status().state, app: on ? i.app : null, team: on ? i.team?.id ?? null : null, scopes: on ? i.scopes : [],
       person: p && { id: p.id, user: p.user, team: p.team, dm: await this.inbox.dm(p.id) }, chat: p?.chat?.kind === "plugin" ? p.chat.plugin : null, agent: p?.chat?.kind === "agent" ? p.chat.agent : null, menu: p?.menu?.plugin ?? null };
   }
 
@@ -822,6 +831,8 @@ export class SlackService {
   private async clear(): Promise<void> {
     this.quick.forget();
     await this.move.idle();
+    const { app, relay } = await this.line.info();
+    if (relay && app && !await this.move.brought(app)) await this.owner.release(app).catch(error => this.o.log?.(`the record of who has the app stays: ${(error as Error)?.name}`));
     await this.link.forget(); await this.door.forget(); await this.joiner.forget();
     await this.socket.stop();
     await this.line.clear(true);
@@ -837,14 +848,16 @@ export class SlackService {
     const kept = await readJson<Record<string, Offer>>(join(this.root, "offers.json"));
     return this.offers.all ??= kept ?? {};
   }
-  /** A plugin that started before this one was installed offered its menu to nobody: asked once a minute at most, while Settings is open. */
+  /** A plugin that started before this one was installed or updated offered itself to nobody: asked once a minute at most, while Settings is open. */
   private async askOffers(running: ReadonlySet<string> | null): Promise<void> {
     if (!running || Date.now() - this.offersAsked < (this.o.offersMs ?? OFFERS_MS)) return;
-    const known = await this.readOffers(), ask = MENU_TAKERS.filter(t => running.has(t.plugin) && !this.menuless.has(t.plugin) && !known[t.plugin]?.menu);
+    const known = await this.readOffers(), may = (plugin: string) => running.has(plugin) && !this.menuless.has(plugin);
+    // Follow-up takes the messages, and offers itself again when it is asked whether it has an app.
+    const ask = [...MENU_TAKERS.filter(t => may(t.plugin) && !known[t.plugin]?.menu).map(t => ({ ...t, input: { v: 1 } })), ...GIVERS.filter(g => may(g.plugin) && !known[g.plugin]?.chat).map(g => ({ ...g, input: { v: 1, ask: "look" } }))];
     if (!ask.length) return;
     this.offersAsked = Date.now();
     // Paseo writes a call that isn't there into its log as an error: once is enough.
-    await Promise.all(ask.map(async t => { const r = await this.o.call(t.plugin, t.rpc, { v: 1 }, OFFER_MS); if (r.status === "absent" && r.reason === "no-method") this.menuless.add(t.plugin); }));
+    await Promise.all(ask.map(async t => { const r = await this.o.call(t.plugin, t.rpc, t.input, OFFER_MS); if (r.status === "absent" && r.reason === "no-method") this.menuless.add(t.plugin); }));
   }
   private async offer(plugin: string, f: Partial<Offer> & { label: string }): Promise<void> {
     const all = await this.readOffers(), next = { label: f.label, chat: f.chat ?? null, menu: f.menu ?? null };

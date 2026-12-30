@@ -327,3 +327,12 @@ test("a plugin that has no message menu is asked for one only once: Paseo writes
   await connect(); const before = asked; await s.setup(); await s.setup(); assert.ok(asked >= before + 2, "one that is being updated is asked again");
   away = false; await s.setup(); const once = asked; await s.setup(); await s.setup(); assert.equal(asked, once);
 });
+test("Follow-up that started before this version is asked again while Settings is open, and can then be chosen", async t => {
+  const { s, connect, rpcs, calls } = await computer(t, { running: async () => new Set(["follow-up"]), offersMs: 0 });
+  let offers = false; const NOTHING = { has: false, app: null, team: null, given: null };
+  rpcs["follow.slack-handover"] = async () => { if (offers) await s.take("follow-up", { label: "Follow-up's Assistant", chat: "follow.slack-in", menu: null }); return NOTHING; };
+  await connect(); assert.deepEqual((await s.setup()).offers, [], "an older one offers nothing");
+  offers = true; await s.setup();
+  assert.deepEqual((await s.setup()).offers, [{ plugin: "follow-up", label: "Follow-up's Assistant", chat: true, menu: false }]);
+  const asked = calls.length; await s.setup(); assert.equal(calls.length, asked, "and isn't asked any more");
+});

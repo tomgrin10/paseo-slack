@@ -43,7 +43,8 @@ export const refusalSchema = z.object({ code: z.string(), words: z.string(), ret
 export type Refusal = z.infer<typeof refusalSchema>;
 
 export const statusRpc = defineRpc({ name: "slack.status", input: z.object({ v: V }), output: z.object({
-  v: V, connected: z.boolean(), state: z.string(), app: z.string().nullable(), team: z.string().nullable(),
+  v: V, /** The record of who has an app is written for a shared one too (docs/contract.md). Missing in 0.1.0-beta.4 and before. */ shared: z.literal(true),
+  connected: z.boolean(), state: z.string(), app: z.string().nullable(), team: z.string().nullable(),
   person: z.object({ id: z.string(), user: z.string(), team: z.string(), dm: z.string().nullable() }).nullable(),
   /** The bot token's permissions, once Slack said them. */
   scopes: z.array(z.string()), /** The plugin that gets the messages, or the agent. */

@@ -35,5 +35,10 @@ submitted pop-up as done, save it.
 Paseo doesn't tell a called plugin who called it. So `slack.take` can't prove who asks, and what counts is the choice in
 Settings. Plugins on one computer run as the same user anyway.
 
+**An app that several people share** is held here for the person of this computer. Joining writes the record of who has the app
+(`plugin-data/slack-line/<app>.json`) as for an app of one's own, and leaving removes it. `slack.status` says `shared: true` from
+the version on that does this. A plugin that goes by the record should offer itself only then: before, it would find no record
+and refuse the messages it was chosen for.
+
 `follow.slack-handover` (asked by this plugin) is how a plugin that already has an app gives it away and takes it back:
 see `handoverInput`, and "The move" in [design.md](design.md).
