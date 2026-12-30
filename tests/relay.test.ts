@@ -82,6 +82,12 @@ test("a Stop that Slack didn't sign, an old one, one brought twice and another a
   await t.post(once); await until("the real one", () => dana.length === 1); await t.post(once); await settled(); assert.deepEqual([dana.length, thrown()], [1, 3]);
   await t.end();
 });
+test("a Stop that Slack sends again later, newly signed, does nothing; nor one from before the person was in, or without a time", async () => {
+  const { t, l, dana, settled, thrown } = await stops(), ago = (ms: number) => `${Math.floor((t.clock.now - ms) / 1000)}.000100`;
+  for (const [n, event_ts] of [ago(60 * 60_000), ago(6 * 60_000), undefined, "soon", ago(2 * 60_000)].entries()) { await t.post(stopped(t, DANA, { event_ts })); await until("thrown away", () => thrown() === n + 1); assert.equal(l.status().lastWhy, "old"); }
+  t.clock.now += 10 * 60_000; await t.post(stopped(t, DANA, { event_ts: ago(4 * 60_000) })); await until("a late one still counts", () => dana.length === 1); await settled(); assert.equal(dana.length, 1);
+  await t.end();
+});
 test("Slack is told that the app works only in the person's own chat", async () => {
   const { t, l } = await stops(), ts = t.ts();
   for (const status of ["processing", "suspended", "active"] as const) await l.working(ts, status);

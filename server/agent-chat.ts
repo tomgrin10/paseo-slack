@@ -82,7 +82,7 @@ type Batch = {
   parts: ChatMessage[]; /** For a pressed button: what was asked and chosen. */ chose?: { question: string; label: string; ts: string; link: string | null };
   first: number; last: number; now?: true;
   /** The newest message in it, as Slack numbers them. */ upto?: string;
-  /** The person pressed Stop in Slack. */ halt?: true;
+  /** When the person pressed Stop in Slack. */ halt?: string;
   /** From here on nothing is added to it. */
   closed?: true; text?: string; sent?: number; tries: number; next?: number;
   /** `line`: one of ours, not the agent's. */
@@ -131,7 +131,7 @@ const START = 160;
 const startOf = (text: string): string => { const t = text.replace(/\s+/g, " ").trim(); return t.length > START ? `${t.slice(0, START - 1).trimEnd()}\u2026` : t; };
 const LOST_MS = 30_000, SURE_MS = 2_000, UNREADABLE = 5, SPOKE = 20;
 /** Slack stops showing it by itself after an hour. After a no it isn't asked again for as long: the app may be no agent, or its relay an older one. */
-const WORKS_MS = 60 * 60_000, RENEW_MS = 45 * 60_000, HALT_MS = 2_000;
+const WORKS_MS = 60 * 60_000, RENEW_MS = 45 * 60_000, HALT_MS = 2_000, AGAIN_MS = 10_000;
 /** Tries before what was written later goes on without this one. */
 const HOLDS = 5;
 /** Slack's limit for one markdown block. */
@@ -160,6 +160,8 @@ export class AgentChat {
   private readonly once = new Set<string>();
   /** Permissions an agent waits for: since when, and whether it was said. */
   private readonly asked = new Map<string, { agent: string; at: number }>();
+  /** The turn of each agent that was stopped last, and when. */
+  private readonly stopped = new Map<string, { turn: string; at: number }>();
   /** Open sessions that still have to be opened again for their tools. */
   private readonly toolless = new Set<string>();
   constructor(o: AgentChatOptions) {
@@ -229,7 +231,7 @@ export class AgentChat {
   async halt({ person, thread, at }: { person: string; thread: string; at: string }): Promise<void> {
     const agents = await this.locked(async s => {
       const mine = s.batches.filter(b => b.person === person && b.thread === thread && !b.answer && !b.halt && !(b.upto && compareTs(b.upto, at) > 0));
-      for (const b of mine) b.halt = true;
+      for (const b of mine) b.halt = at;
       // Slack goes on showing that it works until it is told, also when there is nothing here any more.
       const key = `${person} ${thread}`; s.showing[key] ??= { person, thread, status: "processing", at: this.now() };
       // No agent has these yet.
@@ -246,8 +248,21 @@ export class AgentChat {
     const all = (await this.load()).batches.filter(b => b.agent === agent && b.halt && b.sent && !b.answer);
     if (!all.length) return null;
     if (!works) return this.now() + HALT_MS;
-    const runs = turns.at(-1)?.prompts ?? [];
-    if (all.some(b => runs.includes(b.id))) await this.o.agents.cancel(agent);
+    const turn = turns.at(-1), runs = turn?.prompts ?? [], stops = all.filter(b => runs.includes(b.id));
+    if (turn && stops.length) {
+      // The person has written on, and that is in this turn too: they want it after all.
+      const on = await this.locked(async s => {
+        const asked = s.batches.filter(b => b.agent === agent && !b.halt && runs.includes(b.id)), after = (b: Batch, at: string) => b.upto ? compareTs(b.upto, at) > 0 : b.first > Number(at) * 1000;
+        const kept = s.batches.filter(b => stops.some(x => x.id === b.id) && asked.some(x => x.person === b.person && after(x, b.halt!)));
+        if (!kept.length) return false;
+        for (const b of kept) delete b.halt;
+        await this.save();
+        return true;
+      });
+      const last = this.stopped.get(agent);
+      // It may take a while to end. Asked again too soon, a stop can hit the next turn.
+      if (!on && !(last?.turn === turn.id && this.now() - last.at < AGAIN_MS)) { this.stopped.set(agent, { turn: turn.id, at: this.now() }); await this.o.agents.cancel(agent); }
+    }
     // Not at once: its turn may only just begin. And said once, as the same key is posted once.
     else for (const b of all.filter(b => this.now() - b.sent! >= (this.o.lostMs ?? LOST_MS) / 5)) void this.o.send({ key: `busy:${b.id}`, person: b.person, thread: b.thread, text: LINES.busy }).catch(() => undefined);
     return this.now() + HALT_MS;

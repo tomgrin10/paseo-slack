@@ -206,6 +206,7 @@ for it; it is answered and dropped.
   it is quiet for an hour. An answer never waits for any of this.
 - **Stop in Slack** stops the turn that a message of this thread is in (`halt`), all of it, and the thread says so. What the agent doesn't have yet it
   never gets. If the agent is on something else, that goes on: the thread says so, and the message is stopped as soon as its turn runs. What was written after the press goes on.
+  If that has joined the same turn, the turn goes on too.
 
 Known limits: all of it was tried only with the stand-in for Slack. Paseo stops whatever runs, without a way to name the turn: one that ends between
 the look and the stop can cost the next one. When a plugin answers instead of an agent, Slack doesn't show that it works, and Stop does nothing. A team's

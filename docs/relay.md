@@ -71,7 +71,7 @@ comes a second time after leaving and joining again.
 
 Slack's Stop button (`agent_session_stopped`) comes in the same way, signed and sealed, but it is for now: the relay keeps nothing of it and
 passes it on only if the person's own computer is connected and the press was in their own chat with the app. Slack gets the same answer either way.
-The computer checks it like a message, refuses one that is older than five minutes or came before, and takes nothing else that way. A relay that was
+The computer checks it like a message, refuses one that was pressed more than five minutes ago or came before, and takes nothing else that way. A relay that was
 taken over can hold a Stop back. It can't make one up, and one it brings late stops nothing that was written after the press.
 
 ## From a Paseo to Slack

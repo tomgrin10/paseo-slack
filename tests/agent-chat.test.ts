@@ -333,7 +333,7 @@ test("a voice clip through Dictation: whole sound, in order; without it, or when
   await writeFile(clip, pcm); await writeFile(ffmpeg, `#!/bin/sh\nwhile [ "$1" != "-i" ]; do shift; done\ncat "$2"\n`); await chmod(ffmpeg, 0o700);
   assert.equal(await hear(clip, { paseoHome: home, ffmpeg }), null, "no engine");
   await mkdir(join(home, "dictation")); const parts: Buffer[] = [], ops: string[] = []; let state = "transcribing", polls = 0;
-  const engine = createServer(socket => { socket.on("error", () => undefined); createInterface({ input: socket }).on("line", line => {
+  const engine = createServer(socket => { socket.on("error", () => undefined); createInterface({ input: socket }).on("error", () => undefined).on("line", line => {
     const m = JSON.parse(line); ops.push(m.op); if (m.op === "chunk") parts[m.seq] = Buffer.from(m.pcm, "base64");
     if (m.op === "get" && ++polls > 1 && state !== "stuck") state = "done";
     socket.write(JSON.stringify({ id: m.id, ok: true, result: m.op === "hello" ? { version: 1 } : m.op === "start" ? { id: "r1" } : m.op === "get" ? { state: state === "stuck" ? "transcribing" : state, text: " hello " } : {} }) + "\n");
@@ -597,4 +597,15 @@ test("what is written after Stop goes on, also in the same thread", async t => {
   c.slack.say("no, this", { thread_ts: root }); await c.sent(2); c.press(root); await until("stopped", () => c.agents.canceled.length > 0); await c.ends(turn, "canceled"); await until("said", () => c.posts().length === 1);
   const n = c.agents.canceled.length, next = c.agents.turn(ONE, [c.agents.sent[1]!.id], "This one."); await new Promise(r => setTimeout(r, 200)); assert.equal(c.agents.canceled.length, n);
   c.runs(false); await c.ends(next); await until("answered", () => c.posts().length === 2); assert.deepEqual(c.posts().map(p => p.text), [LINES.canceled, "This one."]);
+});
+test("what is written after Stop and joined the running turn: the turn goes on, and its answer comes", async t => {
+  const c = await working(t, { lostMs: 80 }); c.runs(true); const root = c.slack.say("one"); await c.sent(1); await new Promise(r => setTimeout(r, 5));
+  c.slack.say("go on, only smaller", { thread_ts: root }); await c.sent(2); const turn = c.agents.turn(ONE, c.agents.sent.map(x => x.id), "Smaller."); c.press(root);
+  await until("Slack shows it again", () => c.told().at(-1)?.[1] === "processing"); await until("no stop left", async () => !await c.kept('"halt"')); await new Promise(r => setTimeout(r, 300)); assert.deepEqual([c.agents.canceled, c.posts()], [[], []]);
+  c.runs(false); await c.ends(turn); await until("answered", () => c.posts().length === 1); await c.quiet(); assert.deepEqual(c.posts().map(p => p.text), ["Smaller."]);
+});
+test("a turn that takes its time to end is stopped once, and again only after ten seconds", async t => {
+  let later = 0; const c = await working(t, { lostMs: 80, now: () => Date.now() + later }); c.runs(true); const root = c.slack.say("one"); await c.sent(1); c.agents.turn(ONE, [c.agents.sent[0]!.id], "half"); c.press(root);
+  await until("stopped", () => c.agents.canceled.length === 1); const asked = c.agents.asked; await until("looked at again", () => c.agents.asked > asked + 1); assert.equal(c.agents.canceled.length, 1);
+  later = 11_000; await c.s.agentChat.changed(ONE); await until("stopped again", () => c.agents.canceled.length === 2);
 });

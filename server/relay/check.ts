@@ -137,13 +137,15 @@ export async function check(r: Request, who: Whose, seen: Seen, now: number, liv
   const p = envelope.payload!, e: Raw = p.event ?? {}, press = envelope.type === "interactive";
   if (typeof p.api_app_id !== "string" || who.app !== null && p.api_app_id !== who.app || (press ? p.user.team_id ?? p.team?.id : p.team_id) !== who.team) return no("app");
   if (typeof (press ? p.user.id : e.user) !== "string" || who.user !== null && (press ? p.user.id : e.user) !== who.user) return no("person");
-  const happened = live ? signed : press ? tsMs(String(p.actions?.[0]?.action_ts ?? "0")) : tsMs(String(e.ts ?? "0"));
-  if (!(now - happened <= HAPPENED_MS)) return no("old");
-  if (who.since && (live ? signed + 1000 <= tsMs(who.since) : compareTs(String(press ? p.actions[0].action_ts : e.ts), who.since) <= 0)) return no("old");
+  // Slack signs anew when it sends something again, up to a day later. So a stop counts from the press.
+  const stop = live === "stop", at = String((press ? p.actions?.[0]?.action_ts : stop ? e.event_ts : e.ts) ?? "0");
+  const happened = live === "menu" ? signed : tsMs(at);
+  if (!(now - happened <= (stop ? LIVE_MS : HAPPENED_MS))) return no("old");
+  if (who.since && (live === "menu" ? signed + 1000 <= tsMs(who.since) : compareTs(at, who.since) <= 0)) return no("old");
   const number = press ? `b:${await sha256(body)}` : `e:${p.event_id}`;
   if (await seen.has(number)) return { ok: "again" };
+  if (stop) return { ok: true, envelope, number, happened };
   // A pop-up this computer didn't send: the relay can show one as the app, with other words over the same button.
-  if (live === "stop") return { ok: true, envelope, number, happened };
   if (live) { if (p.type !== "message_action" && !await seen.askedView(p.view)) return no("question"); }
   else if (press) {
     const m: Raw = p.message ?? {};
