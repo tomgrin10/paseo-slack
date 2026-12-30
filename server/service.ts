@@ -256,13 +256,14 @@ export class SlackService {
   private team: Promise<void> = Promise.resolve();
   /**
    * A shared app has no move and no socket, so this record says to other plugins here that its messages come through this one.
-   * Never over somebody else's, and not while another plugin is connected to the app or couldn't be asked: the next message tries again.
+   * Never over somebody else's, unless they say themselves that they have no such app any more, and not while another plugin is connected to the app or couldn't be asked: the next message tries again.
    */
   private async writeDown(app: string): Promise<void> {
     try {
       // The question to another plugin can take seconds, and this computer may have left meanwhile.
-      if ((await this.owner.read(app)).state !== "none" || await this.move.holds(app) || this.link.info()?.app !== app) return;
-      await (this.writing = this.owner.claimFree(app));
+      const was = await this.owner.read(app), left = was.state === "settled" && was.owner !== PLUGIN_ID && await this.move.without(was.owner, app) ? was.owner : null;
+      if (was.state !== "none" && !left || await this.move.holds(app) || this.link.info()?.app !== app) return;
+      await (this.writing = left ? this.owner.claimFrom(app, left) : this.owner.claimFree(app));
     } catch (error) { this.o.log?.(`who has the app wasn't written down: ${(error as Error)?.name}`); }
   }
   private writing: Promise<unknown> = Promise.resolve();

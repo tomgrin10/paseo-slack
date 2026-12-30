@@ -153,7 +153,7 @@ try {
   const check = (what, ok) => { results.push({ check: what, ok: !!ok }); console.log(ok ? "ok  " : "FAIL", what); };
 
   states: {
-  if (shared) { await sharedShots({ out, slack, cf, call, act, setup, until, sleep, check, shot, keys, client, root, home, pages, port, results }); break states; }
+  if (shared) { await sharedShots({ out, slack, cf, cli, call, act, setup, until, sleep, check, shot, keys, client, root, home, pages, port, results }); break states; }
   if (chat) { await chatShots({ slack, call, act, setup, until, sleep, check, results, pages, client, cli, root, home, port, out, exec }); break states; }
   if (quick) { await quickShots({ out, slack, cf, act, setup, until, check, shot, keys, call, home, pages, cli, root, exec }); break states; }
   if (invite) { await inviteShots({ out, slack, cf, act, setup, until, check, shot, keys, call, home, pages, cli, root }); break states; }

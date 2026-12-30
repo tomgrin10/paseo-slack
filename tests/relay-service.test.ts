@@ -194,6 +194,16 @@ test("an app that another plugin has, or may have, is never written down as this
   await x.r.post(x.r.message("Two")); assert.deepEqual(await has(), { state: "settled", owner: "follow-up" });
   await x.s.act({ do: "disconnect" }); assert.deepEqual(await has(), { state: "settled", owner: "follow-up" });
 });
+test("an app that Follow-up had and disconnected since is written down here once Follow-up says so itself, never before", async t => {
+  let answer: unknown = { status: "absent", reason: "not-installed" };
+  const x = await dana(t, { call: async () => answer as never }), app = x.r.line.app, has = () => x.s.owner.read(app), theirs = { state: "settled", owner: "follow-up" };
+  await new LineOwner({ directory: join(x.home, "plugin-data", "slack-line"), me: "follow-up" }).claim(app);
+  await x.join(); assert.deepEqual(await has(), theirs, "Follow-up isn't running yet");
+  answer = { status: "unknown", reason: "timeout", message: "no answer" }; await x.r.post(x.r.message("One")); assert.deepEqual(await has(), theirs, "no answer is no word");
+  answer = { status: "ok", value: { has: true, app, team: null, given: null } }; await x.r.post(x.r.message("Two")); assert.deepEqual(await has(), theirs, "it has it");
+  answer = { status: "ok", value: { has: false, app: null, team: null, given: null } }; await x.r.post(x.r.message("Three")); await until("written", async () => (await has() as { owner?: string }).owner === "slack");
+  await x.s.act({ do: "disconnect" }); assert.deepEqual(await has(), { state: "none" });
+});
 const absent = { status: "absent", reason: "not-installed" };
 /** Dana is in, there is no record, and the question to Follow-up hangs until `go`. */
 async function hanging(t: TestContext) {

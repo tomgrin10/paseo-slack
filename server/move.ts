@@ -112,6 +112,12 @@ export class Move {
     return null;
   }
 
+  /** `owner` answered, and has no such app: disconnected there since. Not there, or no answer, is no such word. */
+  async without(owner: string, app: string): Promise<boolean> {
+    const g = GIVERS.find(g => g.plugin === owner), r = g && await this.ask(g.plugin, g.rpc, { v: 1, ask: "look" }, 4_000);
+    return r?.status === "ok" && !(r.value.has && r.value.app === app);
+  }
+
   private async ask(plugin: string, rpc: string, input: HandoverInput, timeoutMs: number): Promise<PluginCallResult<HandoverAnswer>> {
     const r = await this.o.call(plugin, rpc, input, timeoutMs);
     if (r.status !== "ok") return r;

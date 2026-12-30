@@ -10,7 +10,7 @@ import { TOKEN } from "../tests/support/fake-cloudflare.ts";
 import { dmEvent, FAKE_APP, pressPayload } from "../tests/support/fake-slack.ts";
 import { DANA, OWNER, SECRET } from "../tests/support/team.ts";
 
-export async function sharedShots({ out, slack, cf, act, setup, until, sleep, check, shot, keys, client, root, home, pages, port, call }) {
+export async function sharedShots({ out, slack, cf, act, setup, until, sleep, check, shot, keys, client, cli, root, home, pages, port, call }) {
   const follow = (m, i = {}) => client.invokePluginRpc("follow-up", m, i), here = () => setup(), record = async app => JSON.parse(await fs.readFile(join(home, "plugin-data", "slack-line", `${app}.json`), "utf8").catch(() => "null"));
   let owner = null, address = "", n = 0;
   const send = async body => { const at = String(Math.floor(Date.now() / 1000)), r = await fetch(cf.here(address), { method: "POST", body, headers: { "x-slack-request-timestamp": at, "x-slack-signature": await slackSignature(SECRET, at, utf8(body)) } }); if (r.status !== 200) throw new Error(`the relay said ${r.status}`); };
@@ -45,10 +45,14 @@ export async function sharedShots({ out, slack, cf, act, setup, until, sleep, ch
     }
     await follow("follow.slack-act", { action: "disconnect" }); await until("Follow-up has no app", () => slack.open() === 0);
 
+    // An agent with a workspace of its own asks; the Assistant passes it on.
+    const dir = join(root, "shop"); await fs.mkdir(dir, { recursive: true });
+    const run = JSON.parse(await cli("run", "--provider", "echo", "--title", "Price page", "--cwd", dir, "hello")), asker = run.agentId ?? run.id, shop = (await client.fetchAgent(asker)).agent.workspaceId;
+    await until("the workspace is followed", async () => { await follow("follow.activate", { workspaceId: shop }); return true; }); await follow("follow.enroll", { workspaceId: shop, agentId: asker, goal: "Ship the price page" });
     /** A decision, its message in Slack, and what is recorded once `answer` was given there. */
     let asked = 0;
     const decide = async (who, title, answer) => {
-      const { workspaceId, question } = await follow("follow.ask-question", { agentId: assistant, title, question: `${title} The colours are ready.`, options: [{ letter: "A", label: "Ship it" }, { letter: "B", label: "Changes first" }], recommend: "A" });
+      const { workspaceId, question } = await follow("follow.ask-question", { agentId: asker, title, question: `${title} The colours are ready.`, options: [{ letter: "A", label: "Ship it" }, { letter: "B", label: "Changes first" }], recommend: "A" });
       const before = cf.slack.said.length, words = `${title} All colours are ready.\nA. Ship it\nB. Changes first`;
       await follow("follow.slack-send", { key: `ask-${++asked}`, decisions: [{ workspaceId, questionId: question.id, text: words }], text: words });
       const m = await until("the decision in Slack", () => cf.slack.said.slice(before).find(x => x.path === "/api/chat.postMessage" && x.body.channel === who.dm && JSON.stringify(x.body.blocks ?? "").includes('"button"')));
@@ -59,7 +63,7 @@ export async function sharedShots({ out, slack, cf, act, setup, until, sleep, ch
     };
     /** Before the person says that their answers count: a decision to read, with a link, and nothing said in Slack answers it. */
     const notYet = async (who, name) => {
-      const title = `Ship the footer for ${name}?`, { workspaceId, question } = await follow("follow.ask-question", { agentId: assistant, title, question: `${title} The colours are ready.`, options: [{ letter: "A", label: "Ship it" }, { letter: "B", label: "Changes first" }], recommend: "A" });
+      const title = `Ship the footer for ${name}?`, { workspaceId, question } = await follow("follow.ask-question", { agentId: asker, title, question: `${title} The colours are ready.`, options: [{ letter: "A", label: "Ship it" }, { letter: "B", label: "Changes first" }], recommend: "A" });
       const before = cf.slack.said.length, words = `${title} All colours are ready.\nA. Ship it\nB. Changes first`, since = () => cf.slack.said.slice(before).filter(x => x.path === "/api/chat.postMessage" && x.body.channel === who.dm);
       await follow("follow.slack-send", { key: `ask-${++asked}`, decisions: [{ workspaceId, questionId: question.id, text: words }], text: words });
       const m = await until("the decision in Slack", () => since().find(x => JSON.stringify(x.body).includes(title))), body = JSON.stringify(m.body), kept = async () => { const t = JSON.stringify(await follow("follow.activity", { workspaceId, tab: "questions" })), at = t.indexOf(title); return at >= 0 && !/"choice":"(A|B)"/.test(t.slice(at)); };
@@ -75,13 +79,14 @@ export async function sharedShots({ out, slack, cf, act, setup, until, sleep, ch
       return { title, workspaceId, question, m, kept };
     };
     /** Who Follow-up says wrote the Assistant's message with these words. */
-    const wroteBy = async words => { const row = (await rows()).find(i => i.type === "user_message" && i.text.includes(words)), { ledger = [] } = JSON.parse(await fs.readFile(join(home, "plugin-data", "follow-up", "state.json"), "utf8")); return ledger.find(x => x.messageId === row?.messageId)?.by ?? "no line"; };
+    const wroteBy = async words => { const row = (await rows()).find(i => i.type === "user_message" && i.text.includes(words)), { ledger = [] } = JSON.parse(await fs.readFile(join(home, "plugin-data", "follow-up", "state.json"), "utf8")); await fs.writeFile(join(out, "ledger.json"), JSON.stringify({ row, ledger: ledger.slice(-6) }, null, 1)); return ledger.find(x => x.messageId === row?.messageId)?.by ?? `no line (${row?.messageId})`; };
     const talk = async (who, name) => {
       const v = await setup(); check(`${name}: Follow-up is there to choose`, v.offers.some(o => o.plugin === "follow-up" && o.chat)); console.log(`${name}: chosen by itself: ${v.chat?.plugin ?? "nobody"}`);
       if (v.chat?.plugin !== "follow-up") await act({ do: "chat", plugin: "follow-up", agent: null });
       const r = await record(FAKE_APP); check(`${name}: the record says that this plugin has the app`, r?.owner === "slack" && r.trial === null);
       const words = name === "the owner" ? "What needs me today?" : "Is it still you?", answer = name === "the owner" ? "Two things" : "Yes, still here.", ts = await post(words, who);
       await answers(words, answer);
+      await follow("follow.slack-send", { key: `answer-${name}`, text: answer }); // what the Assistant's own tool calls
       const m = await until("the answer in Slack", () => said(answer).find(x => x.body.channel === who.dm), 60_000).catch(() => null); check(`${name}: the answer is in the thread of the message, once`, !!m && m.body.thread_ts === ts && said(answer).length === 1);
       if (name === "the teammate") {
         check("the teammate: their answers don't count at first, and Settings shows the switch", (await setup()).answersCount === false && (await call("slack.status", { v: 1 })).counts === false);

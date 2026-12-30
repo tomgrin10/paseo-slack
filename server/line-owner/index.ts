@@ -76,6 +76,14 @@ export class LineOwner {
   /** The same, only while there is no record: whoever wrote one meanwhile keeps it. */
   async claimFree(app: string): Promise<boolean> { return createFileOnce(this.record(app), JSON.stringify({ version: 1, app: appId(app), owner: this.me, trial: null, at: this.now() } satisfies RecordFile)); }
 
+  /** The same over the record of `owner`, who said that they don't have the app any more; not when it changed meanwhile. */
+  async claimFrom(app: string, owner: string): Promise<boolean> {
+    const o = await this.read(app);
+    if (o.state !== "settled" || o.owner !== owner) return false;
+    await this.claim(app);
+    return true;
+  }
+
   /** Nobody on this computer has the app any more. Somebody else's record stays, and one that is being tried too. */
   async release(app: string): Promise<void> {
     const o = await this.read(app);
