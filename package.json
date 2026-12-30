@@ -18,6 +18,9 @@
     "test": "node --test --test-concurrency=4 --experimental-strip-types tests/*.test.ts",
     "verify": "npm run typecheck && npm test"
   },
+  "allowScripts": {
+    "workerd": false
+  },
   "devDependencies": {
     "@getpaseo/plugin": "0.21.3",
     "@tanstack/react-query": "^5.90.11",
