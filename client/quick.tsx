@@ -36,7 +36,7 @@ export function GoBack({ kit, apps, onPress }: Pick<P, "kit" | "apps"> & { onPre
 /** What Go back leaves there, and why it didn't work. */
 export function GoBackWords({ kit, v, apps }: Pick<P, "kit" | "v" | "apps">) {
   const wrong = apps.wrong?.id === "slack-quick-back" ? apps.wrong.words : null;
-  return <>{v.share.state === "starting" && v.share.quick?.step !== "claim" && <Text style={kit.t.meta} testID="slack-quick-back-words">If you go back now, this relay stays in your Cloudflare account until you delete it. "Still to do" on this page then shows you where.</Text>}
+  return <>{v.share.state === "starting" && v.share.quick?.step !== "claim" && <Text style={kit.t.meta} testID="slack-quick-back-words">If you go back now, this relay stays in your Cloudflare account until you delete it. "Still to do" on this page then shows you where.{v.share.late?.missing ? " If you then make it again, it gets a new name. That may help sooner, but not for sure." : ""}</Text>}
     {wrong && <Warning kit={kit} tone="danger" testID="slack-quick-back-wrong" words={wrong} />}</>;
 }
 

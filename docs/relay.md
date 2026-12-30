@@ -200,7 +200,9 @@ The same relay and the same app without a token to make and without keys to copy
 1. **Set it up.** The press accepts Cloudflare's terms, which the page links. Cloudflare makes an account that nobody has to sign in for,
    after this computer has solved its puzzle (`temporary.ts`; `puzzle.ts` counts in a thread of its own). The relay is put there.
 2. **Keep it at Cloudflare.** Cloudflare deletes the account after an hour unless the person claims it. Whoever opens the claim link
-   gets the relay, so it goes only to this page (`slack.claim-link`), never into a view, a log or an agent's answer, and is
+   gets the relay, so it goes only to this page (`slack.claim-link`), never into a view, a log or an agent's answer, and is only
+   given to a person who may manage this Paseo: an agent, a schedule, another plugin or a service account is refused, as with the line for the team
+   (a Paseo before 0.23 doesn't say who calls, so there it can't be told). It is
    deleted here with the hour. After a yes only the link stays, without the token of that account, for somebody who said yes too early:
    "Still to do" offers it until the hour is over or they say that it is in their account. A no throws nothing away yet: the page says to
    press Claim once more, and offers an account they have, which needs no claim. Cloudflare doesn't tell Paseo whether it was claimed, so the page asks. **Before that yes
@@ -273,6 +275,25 @@ A Worker at the door and one Durable Object behind it (`relay/cloudflare.ts`). T
 `/slack/<address>`, `/paseo/<door>` and `/back` with a proof (above); everything else is the same empty 404 and wakes nothing. The object sleeps after a few
 quiet seconds while every computer stays connected, and an alarm wakes it when something is due, so an idle relay costs
 nothing. Whose a connection is stays with the connection; everything else is in the object's storage.
+
+**A new address isn't asked for before its name is there.** workers.dev says that a missing name may be remembered for 30 minutes, and the
+computer, the router or the provider do that. Somebody who asks a second too early then can't reach an address that works for everybody
+else. So the plugin first asks the servers of workers.dev themselves (`server/relay/names.ts`): by UDP, with "don't look it up for me" on the
+question, and only an answer that they mark as their own counts. It is there once every one that answers says so, twice in a row. Where
+nobody outside can be asked, it asks cloudflare-dns.com by HTTPS, but only after a minute, because that one remembers a no as well.
+After three minutes it is tried all the same. A no that is marked as theirs is believed longer, but not for good, because something in the
+network can say it in their name: after 4 minutes HTTPS is asked too, and after 30 it is tried. Why an address doesn't answer is looked
+for only after the name is there.
+
+If this computer still can't find it, the page says so at once, with the 30 minutes. A relay under a new name may help sooner, but not for
+sure: some servers ask for the account's part of the name first and remember that. The waiting goes on while nobody looks at the page and
+after a restart: every 3 seconds for 40 minutes, then every minute, and after 6 hours every 10 minutes. Without a relay, or once it answered,
+there is no timer. Slack asks its own servers, so the address still has to answer for a minute before the app is made.
+
+A sign-in page or a 401 or 403 in front of the relay has its own words: an account can protect all Workers, new ones too, and WebSockets
+don't get through that (Cloudflare's docs, Workers, "Cloudflare Access"). A 401 or 403 counts as Cloudflare's only with its `cf-ray` header;
+else something in the network blocks the address, and nothing is to be loosened at Cloudflare. That this 403 has the header is from the
+docs, not tried. That workers.dev is on for the relay is read back after it was switched on.
 
 **Putting it there with a token** (`server/relay/share.ts`, `cloudflare-api.ts`). The person opens Cloudflare's page for a new token with two
 permissions filled in (Workers Scripts, and reading the account's name), and pastes the token once. The plugin uploads the

@@ -7,6 +7,18 @@ import { pictureRpc, POSTED_KIND } from "./shared/chat.ts";
 import { RULES } from "./shared/message.ts";
 import { actNextRpc, actRpc, agentsRpc, appsRpc, claimLinkRpc, inviteLinkRpc, pasteRpc, sayWhoRpc, setupRpc, teamLineRpc } from "./shared/setup.ts";
 
+/** Who calls, as Paseo says it. One from before 0.23 says nothing, and the types this is built against don't have it yet. */
+type Caller = { origin?: { agentId?: string; scheduleId?: string; transport?: string }; account?: { service: boolean; permissions?: readonly string[] } };
+/**
+ * Whoever has these can take the relay or pose as the team's app, so only the person's own page gets them: no agent, no schedule, no
+ * other plugin, and nobody who may only read this Paseo. Where Paseo doesn't say who calls, it is as it was.
+ */
+function person(context: PluginHandlerContext): void {
+  const { origin, account } = context as Caller;
+  if (origin?.agentId || origin?.scheduleId || origin?.transport === "plugin" || account?.service) throw new Error("Only a person can do this, in Paseo, Settings, Paseo for Slack.");
+  if (account && !account.permissions?.includes("daemon.manage")) throw new Error("Only somebody who may manage this Paseo can do this.");
+}
+
 export default function contribute(server: PluginServerContext) {
   const log = (line: string) => console.error(`[slack] ${line}`);
   const paseo = new PaseoLink();
@@ -31,8 +43,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(actNextRpc, async input => { await apps.actNext(input); return apps.view(); });
   server.handle(appsRpc, async input => { await apps.do(input.do, input); return apps.view(); });
 
-  server.handle(claimLinkRpc, async ({ next }) => ({ url: await (next ? apps.next : apps.current)?.share.claimLink() ?? null }));
-  server.handle(teamLineRpc, () => ({ line: apps.current.link.lineForTeam() }));
+  server.handle(claimLinkRpc, async ({ next }, context) => { person(context); return { url: await (next ? apps.next : apps.current)?.share.claimLink() ?? null }; });
+  server.handle(teamLineRpc, (_, context) => { person(context); return { line: apps.current.link.lineForTeam() }; });
   server.handle(inviteLinkRpc, async () => ({ link: await apps.current.inviteLink() }));
   server.handle(sayWhoRpc, async () => ({ url: await apps.current.door.sayWho() }));
 

@@ -105,8 +105,16 @@ export async function place(o: { token: string; account: string | null; own?: bo
   try {
     must(await call("PUT", `${at}/scripts/${script}`, body));
     // No preview addresses: each would be one more door.
-    const on = await call("POST", `${at}/scripts/${script}/subdomain`, { enabled: true, previews_enabled: false });
-    if (!on.ok) throw new CloudflareError(`Cloudflare gave the relay no address: ${on.words}`, o.own ? "Try again." : "Try again. If it is a company's account, it may not allow workers.dev addresses. Then use a new free account.");
+    const door = `${at}/scripts/${script}/subdomain`, no = (words: string) => new CloudflareError(`Cloudflare gave the relay no address: ${words}`, o.own ? "Try again." : "Try again. If it is a company's account, it may not allow workers.dev addresses. Then use a new free account.");
+    for (let n = 0; ; n++) {
+      const on = await call("POST", door, { enabled: true, previews_enabled: false });
+      if (!on.ok) throw no(on.words);
+      // Taken isn't switched on. Only a clear "off" counts: the page waits for the address anyway.
+      const is = await call("GET", door).catch(() => null);
+      if (!is?.ok || is.result?.enabled !== false) break;
+      if (n === 2) throw no("workers.dev stays off for it.");
+      await new Promise(r => setTimeout(r, 1_000));
+    }
   } catch (error) {
     // It may be there all the same. Half a relay helps nobody.
     await call("DELETE", `${at}/scripts/${script}?force=true`).catch(() => undefined);

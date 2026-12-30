@@ -195,6 +195,7 @@ export class SlackService {
   private reading: { known: import("./events.ts").Known; users: Map<string, string> } | null = null;
 
   async start(): Promise<void> {
+    this.share.start();
     if (!await this.isSetUp() && !await this.move.underWay()) return;
     if (!await this.takeLock() || this.stopped) return;
     await this.agentChat.start();

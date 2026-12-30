@@ -13,7 +13,8 @@ export async function fakeCloudflare() {
     slack, calls: [] as string[], accounts: [{ id: ACCOUNT, name: "Acme Example" }], sub: null as string | null, on: false, /** The next call with this method is refused. */ fail: null as [string, number] | null,
     /** The same, once the account is there. */ failAfter: null as [string, number] | null,
     /** Uploads wait for it. */ hold: null as Promise<void> | null, /** The new address doesn't answer yet. */ quiet: false, /** What is uploaded says that it is this version: a relay from an older plugin. */ version: null as string | null, /** An upload is taken, and the one before goes on. */ slow: false, env: {} as Record<string, string>,
-    /** What a refusal quotes. */ quote: "",
+    /** What stands in front of the relay's own page answers with this status. */ front: 0,
+    /** What a refusal quotes. */ quote: "", /** Takes the call that switches the address on, and leaves it off this many times. */ off: 0,
     script: null as string | null, metadata: null as any, relay: null as Awaited<ReturnType<typeof workerd>> | null,
     /** The puzzle, how long the account stays, and whether it can still be used. */ puzzle: { k: 4, g: 25 }, stays: 60 * 60_000, temporary: false, /** What the solution has to be. */ seed: "",
     base: "", /** Every relay that is there: the fields above are the newest one's. */ all: new Map<string, { relay: Awaited<ReturnType<typeof workerd>>; env: Record<string, string> }>(),
@@ -26,6 +27,7 @@ export async function fakeCloudflare() {
     const [path = "", query] = String(r.url).split("?"), body = Buffer.concat(all);
     const say = (status: number, result: unknown, message = "", code = 1) => { s.writeHead(status, { "content-type": "application/json" }); s.end(JSON.stringify({ success: status < 400, result, errors: message ? [{ code, message }] : [] })); };
     x.calls.push(`${r.method} ${path.replace(/^\/accounts\/[^/]+/, "")}`);
+    if (path === "/" && x.front) { s.writeHead(x.front); return void s.end("no"); }
     if (path.startsWith("/provisioning/previews")) {
       if (x.fail?.[0] === r.method) { const [, status] = x.fail; x.fail = null; return say(status, null, "no"); }
       if (r.headers.authorization) return say(400, null, "nobody is signed in here");
@@ -44,7 +46,8 @@ export async function fakeCloudflare() {
     const m = /^\/accounts\/([^/]+)\/workers\/scripts\/([^/]+)(\/subdomain|\/settings)?$/.exec(path);
     if (!m || m[1] !== ACCOUNT) return say(404, null, "not found");
     if (m[3] === "/settings") return m[2] === x.script ? say(200, { bindings: x.metadata.bindings.map((b: any) => ({ type: b.type === "inherit" ? "secret_text" : b.type, name: b.name })) }) : say(404, null, "not found");
-    if (m[3]) { if (JSON.parse(String(body)).previews_enabled !== false) return say(400, null, "previews are one more door"); x.on = JSON.parse(String(body)).enabled; return say(200, { enabled: x.on }); }
+    if (m[3] && r.method === "GET") return say(200, { enabled: x.on, previews_enabled: false });
+    if (m[3]) { if (JSON.parse(String(body)).previews_enabled !== false) return say(400, null, "previews are one more door"); x.on = JSON.parse(String(body)).enabled && !(x.off > 0 && x.off--); return say(200, { enabled: x.on }); }
     if (r.method === "DELETE") { const it = x.all.get(m[2]!); if (!it) return say(404, null, "not found"); await it.relay.end(); x.all.delete(m[2]!); if (m[2] === x.script) { x.relay = null; x.script = null; } return say(200, null); }
     await x.hold;
     const form = await new Response(body, { headers: { "content-type": r.headers["content-type"]! } }).formData(), modules: { name: string; text: string }[] = [];

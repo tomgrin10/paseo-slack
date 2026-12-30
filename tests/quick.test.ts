@@ -40,7 +40,7 @@ test("from one press to a teammate's line: relay, kept at Cloudflare, the app, A
   const x = await rig(t);
   assert.deepEqual([(await x.view()).share.quick, await readdir(x.home)], [null, []]);
   await x.s.act({ do: "quick-start" }); await x.is("claim");
-  assert.deepEqual(x.cf.calls.map(c => c.replace(/slack-relay-\w+/, "R")), ["POST /provisioning/previews/challenge", "POST /provisioning/previews", "GET /workers/subdomain", "PUT /workers/subdomain", "PUT /workers/scripts/R", "POST /workers/scripts/R/subdomain"], "nobody is asked for a list of accounts");
+  assert.deepEqual(x.cf.calls.map(c => c.replace(/slack-relay-\w+/, "R")), ["POST /provisioning/previews/challenge", "POST /provisioning/previews", "GET /workers/subdomain", "PUT /workers/subdomain", "PUT /workers/scripts/R", "POST /workers/scripts/R/subdomain", "GET /workers/scripts/R/subdomain"], "nobody is asked for a list of accounts");
   // Not kept yet: nothing that an app could be made with, by hand neither.
   const v = await x.view(); assert.deepEqual([v.share.createLink, v.share.manifest, v.share.quick!.claim], [null, null, true]); assert.ok(v.share.quick!.until! > Date.now());
   await assert.rejects(x.s.act({ do: "quick-app", key: STRONG }), /relay has to be there first/); assert.equal(x.slack.calls.length, 0, "the key went nowhere");

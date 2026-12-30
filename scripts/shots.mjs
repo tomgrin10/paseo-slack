@@ -24,7 +24,7 @@ import { delimiter, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { chatShots } from "./shots-chat.mjs";
 import { teamShots } from "./shots-team.mjs";
-import { quickShots } from "./shots-quick.mjs";
+import { quickShots, told } from "./shots-quick.mjs";
 import { whereShots } from "./shots-where.mjs";
 import { inviteShots } from "./shots-invite.mjs";
 import { sharedShots } from "./shots-shared.mjs";
@@ -134,6 +134,7 @@ try {
     // Never a page outside this computer.
     await context.route(u => !["127.0.0.1", "localhost"].includes(u.hostname), r => r.abort());
     await context.addInitScript(theme => { try { localStorage.setItem("@paseo:onboarding", JSON.stringify({ completedAt: "2026-03-04T09:00:00.000Z" })); localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); localStorage.setItem("@paseo:app-settings", JSON.stringify({ theme })); } catch { /* none */ } }, colorScheme);
+    if (quick) await context.routeWebSocket(/\/ws/, ws => { const there = ws.connectToServer(); ws.onMessage(m => there.send(m)); there.onMessage(m => ws.send(told.words && typeof m === "string" ? m.replaceAll(told.words[0], told.words[1]) : m)); });
     if (twoHosts) await context.addInitScript(all => { try { localStorage.setItem("@paseo:daemon-registry", all); } catch { /* none */ } }, JSON.stringify([["srv_slackshots", "dev-box", `127.0.0.1:${port}`], ["srv_madeup", "studio", "127.0.0.1:9"]].map(([serverId, label, endpoint]) => ({ serverId, label, connections: [{ id: `direct:${endpoint}`, type: "directTcp", endpoint }], preferredConnectionId: `direct:${endpoint}`, createdAt: "2026-03-04T09:00:00.000Z", updatedAt: "2026-03-04T09:00:00.000Z" }))));
     pages.push({ name, page: await context.newPage(), scale });
   }

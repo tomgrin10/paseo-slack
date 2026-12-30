@@ -3,10 +3,13 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
 import { CLAIM, TEMPORARY, TOKEN } from "../tests/support/fake-cloudflare.ts";
+import { whyNot } from "../server/relay/reach.ts";
 import { slackSignature, utf8 } from "../shared/relay/protocol.ts";
 import { CLIENT_SECRET, dmEvent, SIGNING, STRONG } from "../tests/support/fake-slack.ts";
 import { DANA, OWNER } from "../tests/support/team.ts";
 
+/** What the plugin says, and what the page is told instead: this computer's resolver can't be made to remember a name as missing. */
+export const told = { words: null };
 const REFRESH = `xoxe-1-${"r".repeat(60)}`;
 /** What Paseo itself keeps of a call from the page: every file it has here, its log, and what the browser keeps. Searched for as it is, in base64, and in packed files. */
 async function kept(dirs, log, pages, words) {
@@ -44,7 +47,11 @@ export async function quickShots({ at: press, slack, cf, act, setup, until, chec
   const goBack = async (words, left = 0) => { await box(first, "slack-quick-back").click(); await box(first, "slack-where-own").waitFor(); const v = await setup(); check(`Go back ${words}: both accounts are to choose from`, v.share.state === "none" && await box(first, "slack-quick-start").isVisible() && v.left.length === left && cf.all.size === left); };
   await step("claim"); await goBack("at the claim"); holds(); await box(first, "slack-quick-start").click(); await step("making"); await box(first, "slack-quick-back").click(); go(); await box(first, "slack-where-own").waitFor(); check("Go back while the relay is made: nothing is left", (await setup()).share.state === "none" && cf.all.size === 0);
   holds(); await box(first, "slack-where-own").click(); await box(first, "slack-cf-token").fill(TOKEN); await box(first, "slack-cf-go").click(); await step("making"); await shot("quick-own-making", "slack-quick-1", ["slack-quick-1"]); await box(first, "slack-quick-back").click(); go(); await box(first, "slack-where-own").waitFor(); check("Go back while it is made in their own account: the choice, not the box for the token", await first.getByTestId("slack-cf-token").filter({ visible: true }).count() === 0 && cf.all.size === 0);
-  cf.quiet = true; await box(first, "slack-where-own").click(); await box(first, "slack-cf-token").fill(TOKEN); await box(first, "slack-cf-go").click(); await step("starting"); await shot("quick-own-starting", "slack-quick-1", ["slack-quick-1", "slack-quick-back-words"], undefined, true); await goBack("in their own account", 1); await shot("quick-back-left", "slack-ways", ["slack-setup", "slack-once"], async (page, id) => { await open(page, id); const [{ id: was }] = (await setup()).left; await id(`slack-once-${was}-show`).click(); }, true);
+  cf.quiet = true; await box(first, "slack-where-own").click(); await box(first, "slack-cf-token").fill(TOKEN); await box(first, "slack-cf-go").click(); await step("starting"); await shot("quick-own-starting", "slack-quick-1", ["slack-quick-1", "slack-quick-back-words"], undefined, true);
+  cf.front = 403; const blocked = await until("something in the network blocks it", async () => { const { late } = (await setup()).share; return late?.problem.includes("your network") && late; }, 90_000); await shot("quick-own-blocked", "slack-quick-late", ["slack-quick-1", "slack-quick-late"], undefined, true); cf.front = 0;
+  { const w = await whyNot("https://x.example/", async () => { throw Object.assign(new Error("x"), { cause: { code: "ENOTFOUND" } }); }), json = o => JSON.stringify(o).slice(1, -1); told.words = [json({ problem: blocked.problem, fix: blocked.fix }), json({ problem: w.problem, fix: w.fix, missing: true })]; }
+  await shot("quick-own-missing", "slack-quick-late", ["slack-quick-1", "slack-quick-late", "slack-quick-back-words"], undefined, true); told.words = null;
+  await goBack("in their own account", 1); await shot("quick-back-left", "slack-ways", ["slack-setup", "slack-once"], async (page, id) => { await open(page, id); const [{ id: was }] = (await setup()).left; await id(`slack-once-${was}-show`).click(); }, true);
   await call("slack.apps", { do: "left-gone", id: (await setup()).left[0].id }); cf.quiet = false; cf.all.clear(); await until("no line", async () => !(await setup()).left.length); await first.goto(first.url()); await box(first, "slack-share-open").click(); await box(first, "slack-quick-start").click();
   await step("claim"); await shot("quick-keep", "slack-quick-keep", ["slack-quick-1"], undefined, true);
   await shot("quick-no", null, ["slack-quick-no"], async (_page, id) => { await id("slack-quick-no-open").click(); await id("slack-quick-no").waitFor(); });

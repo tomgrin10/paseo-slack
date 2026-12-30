@@ -7,7 +7,10 @@ import { test, type TestContext } from "node:test";
 import { CODE, relayCode } from "../scripts/relay-modules.mjs";
 import { runsFree } from "../server/paseo.ts";
 import { cloudflareBase, CURRENT, isOlder, relayOpener, TOKEN_LINK } from "../server/relay/cloudflare-api.ts";
+import { atTheirs, type Ask } from "../server/relay/names.ts";
+import { whyNot } from "../server/relay/reach.ts";
 import { Share } from "../server/relay/share.ts";
+import { nameServer } from "./support/name-server.ts";
 import { SlackService } from "../server/service.ts";
 import { slackTools } from "../server/tools.ts";
 import { readLine, slackSignature, utf8 } from "../shared/relay/protocol.ts";
@@ -55,7 +58,7 @@ test("from a token to a teammate's first message: the relay is put there, the ap
   const x = await owner(t);
   assert.deepEqual([(await x.share()).state, await readdir(x.s.home)], ["none", []]);
   await x.made();
-  assert.deepEqual(x.cf.calls.map(c => c.replace(/slack-relay-\w+/, "R")), ["GET /accounts", "GET /workers/subdomain", "PUT /workers/scripts/R", "POST /workers/scripts/R/subdomain"]);
+  assert.deepEqual(x.cf.calls.map(c => c.replace(/slack-relay-\w+/, "R")), ["GET /accounts", "GET /workers/subdomain", "PUT /workers/scripts/R", "POST /workers/scripts/R/subdomain", "GET /workers/scripts/R/subdomain"]);
   assert.deepEqual(x.cf.metadata.bindings.map((b: any) => `${b.type} ${b.name}`), ["durable_object_namespace RELAY", "plain_text VERSION", "secret_text ADDRESS", "secret_text DOOR", "secret_text KEY", "secret_text OWNER"]);
   const v = await x.share(), m = JSON.parse(v.manifest!).settings, whole = JSON.parse(v.manifest!);
   assert.deepEqual([whole.features.shortcuts.length, whole.oauth_config.scopes.bot.includes("commands")], [1, true], "the menu from the start: adding it later means a new install for the whole team");
@@ -115,11 +118,51 @@ test("while the address doesn't answer: nothing is wrong at first, later the pag
   const x = await owner(t), asked: string[] = []; let ahead = 0, up = false;
   const s = new Share({ directory: x.s.folder, base: x.cf.base, now: () => Date.now() + ahead, open: u => new WebSocket(up ? x.cf.here(u) : "http://127.0.0.1:9/") as never, why: async u => { asked.push(u); return { problem: "Not found yet.", fix: "Wait." }; } });
   await s.make(TOKEN, null); await s.idle();
-  assert.deepEqual([(await s.view()).state, (await s.view()).late, asked], ["starting", null, []]);
-  ahead = 3 * 60_000; assert.equal((await s.view()).late, null); assert.equal(asked.length, 0, "not late yet");
+  assert.deepEqual([(await s.view()).state, (await s.view()).late, asked], ["starting", null, [`${x.cf.base}/`]]);
+  await until("it is asked why", () => asked.length === 1); ahead = 3 * 60_000; assert.equal((await s.view()).late, null, "not late yet, and it isn't sure");
   ahead = 5 * 60_000; await s.view(); await until("a reason", async () => (await s.view()).late?.problem === "Not found yet.");
   assert.deepEqual(asked, [`${x.cf.base}/`], "asked once, not at every look");
   up = true; await until("it answers", async () => (await s.view()).state === "app", 15_000); assert.equal((await s.view()).late, null);
+});
+/** A relay in an account of theirs, with the servers of workers.dev and this computer's resolver beside it. The resolver remembers every no, as real ones do for up to 30 minutes. */
+async function fresh(t: TestContext, how: { https?: Ask["https"]; steadyMs?: number } = {}) {
+  const cf = await fakeCloudflare(), directory = await mkdtemp(join(tmpdir(), "slack-names-")), names = new Set<string>(), one = await nameServer(names), two = await nameServer(names), missing = new Set<string>(), s = { now: Date.now(), silent: false, why: 0 };
+  cf.sub = "acme-example"; const resolve = (host: string) => { if (missing.has(host) || !names.has(host)) { missing.add(host); return false; } return true; };
+  const by: Ask = { theirs: host => s.silent ? Promise.resolve("unknown") : atTheirs(host, async () => [one, two], 500), https: how.https ?? (async () => "unknown") };
+  const share = new Share({ directory, base: cf.base, now: () => s.now, names: by, lookMs: 20, steadyMs: how.steadyMs ?? 0, open: u => new WebSocket(resolve(new URL(u).host) ? cf.here(u) : "http://127.0.0.1:9/") as never,
+    why: async url => { s.why++; return whyNot(url, async () => { if (!resolve(share["file"]!.host)) throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } }); return { status: 404, headers: { get: () => null }, text: async () => "" }; }); } });
+  t.after(async () => { await share.stop(); await cf.close(); await one.end(); await two.end(); await rm(directory, { recursive: true, force: true }); });
+  await share.make(TOKEN, null); await share.idle(); const host = `${cf.script}.acme-example.workers.dev`, up = () => until("up with nobody looking", () => !!share["file"]?.up); return { share, cf, s, one, names, missing, host, directory, up };
+}
+test("a brand-new name is never asked for before the servers of workers.dev have it, and it goes on with nobody looking", async t => {
+  const { share, s, one, names, missing, host, up } = await fresh(t); await until("they were asked some times", () => one.asked.length > 5);
+  assert.equal(missing.size, 0, "this computer never asked, so nothing remembers it as missing"); assert.equal((await share.view()).state, "starting"); assert.equal(s.why, 0, "asking why would ask for the name too");
+  names.add(host); await up(); assert.equal(missing.size, 0); assert.equal((await share.view()).state, "app");
+  const n = one.asked.length; await new Promise(r => setTimeout(r, 100)); assert.equal(one.asked.length, n, "and then nobody is asked any more");
+});
+test("it goes on after Paseo was started again, too", async t => {
+  const { share, cf, names, host, directory } = await fresh(t); await share.stop(); names.add(host);
+  const later = new Share({ directory, base: cf.base, lookMs: 20, steadyMs: 0, open: u => new WebSocket(cf.here(u)) as never }); t.after(() => later.stop()); later.start(); await until("up", () => !!later["file"]?.up);
+});
+test("this computer remembers it as missing all the same: that is said at once, with how long, and it ends by itself", async t => {
+  const { share, names, missing, host, up } = await fresh(t); missing.add(host); names.add(host); await until("it says why", async () => (await share.view()).late);
+  const { late, state } = await share.view(); assert.equal(state, "starting"); assert.equal(late!.missing, true); assert.match(`${late!.problem} ${late!.fix}`, /can't find it yet.*up to 30 minutes.*by itself/); missing.clear(); await up(); assert.equal((await share.view()).late, null);
+});
+test("Cloudflare takes long to name it: only after some minutes the page says so", async t => {
+  const { share, s, one } = await fresh(t); await until("asked", () => one.asked.length > 3); assert.equal((await share.view()).late, null); s.now += 5 * 60_000; assert.match((await share.view()).late!.problem, /hasn't given the address its name/);
+});
+test("a network where nobody can ask outside: not before a minute, then by HTTPS, and after three it is tried all the same", async t => {
+  let https = 0; const x = await fresh(t, { https: async () => { https++; return "no"; } }); x.names.add(x.host); x.s.silent = true; await new Promise(r => setTimeout(r, 150)); assert.equal(https, 0); assert.equal(x.share["file"]!.up, false);
+  x.s.now += 61_000; await until("by HTTPS", () => https > 1); assert.equal(x.share["file"]!.up, false); x.s.now += 2 * 60_000; await x.up();
+  // Nobody said that it is there, so the page doesn't either.
+  const y = await fresh(t); y.s.silent = true; y.s.now += 4 * 60_000; await until("it says why", async () => (await y.share.view()).late?.missing); const { late } = await y.share.view(); assert.doesNotMatch(late!.problem, /is there/); assert.match(late!.fix, /may still be setting it up.*30 minutes.*by itself/);
+});
+test("gone back or stopped while it waits: nobody asks any more", async t => {
+  for (const end of ["drop", "stop"] as const) { const { share, one } = await fresh(t); await until("asked", () => one.asked.length > 1); await share[end](); await new Promise(r => setTimeout(r, 50)); const n = one.asked.length; await new Promise(r => setTimeout(r, 100)); assert.equal(one.asked.length, n, end); }
+});
+test("workers.dev is read back: switched off once is switched on again, and off for good is said and leaves nothing there", async t => {
+  const { share, cf } = await fresh(t); await share.drop(); cf.off = 1; await share.make(TOKEN, null); await share.idle(); assert.equal(cf.on, true); assert.equal((await share.view()).state, "starting"); await share.remove(null);
+  cf.off = 9; await share.make(TOKEN, null); await share.idle(); const v = await share.view(); assert.equal(v.state, "none"); assert.match(`${v.trouble!.problem} ${v.trouble!.fix}`, /workers\.dev.*company/); assert.equal(cf.script, null);
 });
 test("Slack is sent there only once the address has answered for a while, and a miss starts that anew", async t => {
   const x = await owner(t); let ahead = 0, up = true;
