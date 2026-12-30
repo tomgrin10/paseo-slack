@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
-import { SettingsCard, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
+import { SettingsCard, useToast } from "@getpaseo/plugin/client/ui";
 import { pasteRpc, type SetupView } from "../shared/setup.ts";
 import { Create } from "./create";
 import { AppTokenDrawing, InstallDrawing } from "./drawings";
@@ -9,7 +9,7 @@ import { Button, errorText } from "./kit";
 import { Keys } from "./keys";
 import { Hello, Once } from "./main";
 import { Busy, Card, Lines, Link, open, row, Warning } from "./parts";
-import { goOn, Go, Stage, type P } from "./places";
+import { goOn, Go, groups, Section, Stage, type P } from "./places";
 import { Back } from "./send";
 import { inUse, type Page } from "./settings";
 import { Join, Share } from "./team";
@@ -31,7 +31,7 @@ export function SetUp({ again, ...p }: P & { again: () => Promise<void> }) {
   // The row or the Back they pressed is gone: the keyboard goes on in what opened, or on the row it came from.
   const at = useRef<View | null>(null), was = useRef(way);
   useEffect(() => { const from = was.current; if (from === way) return; was.current = way; goOn(at, way ? ['[tabindex="-1"]', '[role="button"]'] : [`[data-testid="${ROW[from!]}"]`]); }, [way]);
-  return <View ref={at}>
+  return <View ref={at} style={groups}>
     {way === "join" ? <Join {...p} onBack={onBack} /> : way === "share" ? <Share {...p} section={title} back={back} /> : way === "me" ? <Guide {...p} back={begun(v) ? null : back} /> : way === "move" ? <Move {...p} again={again} back={back} /> : <Ways {...p} onPick={setPicked} />}
     <Once {...p} />
     <Meanwhile {...p} stops={begun(v) && way !== "join" || !!p.next} used={!!p.next && inUse(page)} />
@@ -40,28 +40,28 @@ export function SetUp({ again, ...p }: P & { again: () => Promise<void> }) {
 
 function Ways({ kit, v, onPick }: Page & { onPick: (way: Way) => void }) {
   const m = v.move;
-  return <SettingsSection title="Set up Slack: who is it for?"><SettingsCard testID="slack-ways">
+  return <Section kit={kit} title="Set up Slack: who is it for?"><SettingsCard testID="slack-ways">
     {m.state !== "none" && <Go kit={kit} first label={`Use the Slack app that ${m.name} has`} hint={m.team ? `It is connected to ${m.team}. Your chat in Slack stays.` : undefined} onPress={() => onPick("move")} testID="slack-move-open" />}
     <Go kit={kit} first={m.state === "none"} label="Just for me" hint="You make your own Slack app. It answers only you." onPress={() => onPick("me")} testID="slack-me-open" />
     <Go kit={kit} label="For my team" hint="Everybody writes to one app, and each message goes to the Paseo of whoever wrote it." onPress={() => onPick("share")} testID="slack-share-open" />
     <Go kit={kit} label="My team has an app already" hint="Paste the link you got from the admin of that app." onPress={() => onPick("join")} testID="slack-join-open" />
-  </SettingsCard></SettingsSection>;
+  </SettingsCard></Section>;
 }
 
 /** What is there besides the step. */
 function Meanwhile({ kit, page, go, stops, used }: P & { /** There is something to stop. */ stops: boolean; /** Another app is in use. */ used: boolean }) {
   if (!stops && !used) return null;
-  return <SettingsSection title={used ? "Meanwhile" : "Changed your mind?"}><SettingsCard testID="slack-meanwhile">
+  return <Section kit={kit} title={used ? "Meanwhile" : "Changed your mind?"}><SettingsCard testID="slack-meanwhile">
     {used && <Go kit={kit} first label="The app you use now" hint={page.chat?.there ? `It goes on as it is. ${page.chat.label} answers.` : "It goes on as it is."} onPress={() => go("now")} testID="slack-go-now" />}
     {stops && <Go kit={kit} first={!used} label="Stop this setup" hint={used ? "The app you use now stays as it is." : "Then you can start over."} onPress={() => go("drop", "new")} testID="slack-go-drop" />}
-  </SettingsCard></SettingsSection>;
+  </SettingsCard></Section>;
 }
 
 /** Another plugin has an app: it can come here. */
 function Move({ again, back, ...p }: Page & { again: () => Promise<void>; back: ReactNode }) {
   const { kit, v, act } = p, { t, theme, compact } = kit, m = v.move, [looking, setLooking] = useState(false);
   const look = <Button theme={theme} compact={compact} title="Look again" loading={looking} onPress={() => { setLooking(true); void again().finally(() => setLooking(false)); }} testID="slack-look-again" />;
-  return <SettingsSection title={m.state === "unasked" ? m.name! : `Your Slack app is in ${m.name}`}><Card kit={kit} testID="slack-move">
+  return <Section kit={kit} title={m.state === "unasked" ? m.name! : `Your Slack app is in ${m.name}`}><Card kit={kit} testID="slack-move">
     {m.state === "old" ? <><Text style={t.body}>Update {m.name} first. Then its Slack app can move here with one press.</Text><View style={row}>{look}</View></>
       : m.state === "unasked" ? <><Text style={t.body}>{m.name} didn't answer, so I can't tell whether it has a Slack app.</Text><View style={row}>{look}</View></>
         : <>
@@ -71,7 +71,7 @@ function Move({ again, back, ...p }: Page & { again: () => Promise<void>; back: 
           <View style={row}><Button theme={theme} compact={compact} kind="primary" title={m.state === "failed" ? "Try again" : "Move Slack here"} {...act.on("slack-move-here", { do: "move" })} testID="slack-move-here" /></View>
         </>}
     <View style={{ ...row, marginLeft: -8 }}>{back}</View>
-  </Card></SettingsSection>;
+  </Card></Section>;
 }
 
 /** Whether they went to Slack to make the app: nothing here can know whether they did it. Kept while Paseo is open. */

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
+import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actNextRpc, actRpc, appsRpc, setupRpc, type ActInput, type AppsDo, type PageView, type SetupView } from "../shared/setup.ts";
 import { Drop } from "./drop";
@@ -9,7 +9,7 @@ import { Help } from "./help";
 import { Button, errorText } from "./kit";
 import { Look, Main } from "./main";
 import { Busy, Card, useKit, Warning, type Kit } from "./parts";
-import { Shell, type P, type Place } from "./places";
+import { groups, Section, Shell, type P, type Place } from "./places";
 import { pressed } from "./press";
 import { begun, SetUp } from "./setup";
 import { joining, People } from "./team";
@@ -58,16 +58,16 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const again = async () => { try { onView(await read({ fresh: true })); } catch (error) { toast.error(errorText(error)); } };
   const root = v.move.state === "moving" || v.move.state === "returning" ? <Moving {...p} /> : v.beside.switching ? <Switching kit={kit} />
     : v.beside.next ? <SetUp key="next" {...p} v={v.beside.next} next act={acts(true)} again={again} /> : inUse(v) ? <Main {...p} /> : <SetUp key="first" {...p} again={again} />;
-  return <Shell kit={kit} trail={trail.map(x => x.to)} onBack={() => { clear(); setTrail(all => all.slice(0, -1)); }}><View key={trail.map(x => x.to).join("/")}>
+  return <Shell kit={kit} trail={trail.map(x => x.to)} onBack={() => { clear(); setTrail(all => all.slice(0, -1)); }}><View key={trail.map(x => x.to).join("/")} style={groups}>
     {!here ? root : here.to === "now" ? <Main {...p} /> : here.to === "who" ? <Who {...p} /> : here.to === "team" ? <People {...p} /> : here.to === "look" ? <Look {...p} /> : here.to === "help" ? <Help {...p} /> : <Drop {...p} />}
   </View></Shell>;
 }
 
 function Moving({ kit, v }: Page) {
   const back = v.move.state === "returning";
-  return <SettingsSection title={back ? `Going back to ${v.move.name}` : "Moving here"}><Card kit={kit} testID="slack-moving">
+  return <Section kit={kit} title={back ? `Going back to ${v.move.name}` : "Moving here"}><Card kit={kit} testID="slack-moving">
     <Busy kit={kit} words={back ? `${v.move.name} is taking the Slack app back.` : `Taking over the Slack app from ${v.move.name}.`} />
     <Text style={kit.t.meta}>{back ? "If that doesn't work, it stays here." : `If that doesn't work, it goes back to ${v.move.name} by itself within two minutes.`} What you write in Slack meanwhile isn't lost.</Text>
-  </Card></SettingsSection>;
+  </Card></Section>;
 }
-const Switching = ({ kit }: { kit: Kit }) => <SettingsSection title="Your new Slack app"><Card kit={kit} testID="slack-beside-switching"><Busy kit={kit} words="It works. Switching to it" /><Text style={kit.t.meta}>That takes a few seconds.</Text></Card></SettingsSection>;
+const Switching = ({ kit }: { kit: Kit }) => <Section kit={kit} title="Your new Slack app"><Card kit={kit} testID="slack-beside-switching"><Busy kit={kit} words="It works. Switching to it" /><Text style={kit.t.meta}>That takes a few seconds.</Text></Card></Section>;

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
-import { SettingsCard, SettingsSection } from "@getpaseo/plugin/client/ui";
+import { SettingsCard } from "@getpaseo/plugin/client/ui";
 import type { LeftView, SetupView } from "../shared/setup.ts";
 import { adminWords } from "../shared/home.ts";
 import { InviteAgain } from "./invite";
@@ -8,7 +8,7 @@ import { Keys } from "./keys";
 import { Button } from "./kit";
 import { Busy, Code, Link, open, row, Warning } from "./parts";
 import { Picture } from "./picture";
-import { Go, Head, Pad, type P, type Tone } from "./places";
+import { Go, Head, Pad, Section, type P, type Tone } from "./places";
 import { DeleteKey } from "./quick";
 import { refusedBox, type Page } from "./settings";
 import { NewLine, outWords, thrownWords } from "./team";
@@ -20,17 +20,17 @@ export const ago = (at: number) => { const m = Math.max(1, Math.round((Date.now(
 
 export function Main(p: P) {
   const { kit, v, go } = p, n = mates(v), r = v.relay, own = !r || r.owner;
-  return <View>
-    <SettingsSection title="Slack"><SettingsCard testID="slack-status"><Pad kit={kit}><Works {...p} /></Pad></SettingsCard></SettingsSection>
+  return <>
+    <SettingsCard testID="slack-status"><Pad kit={kit}><Works {...p} /></Pad></SettingsCard>
     <Once {...p} />
-    <SettingsSection title="Settings"><SettingsCard testID="slack-rows">
+    <Section kit={kit} title="Settings"><SettingsCard testID="slack-rows">
       {v.person && <Go kit={kit} first label="Who answers" value={v.chat?.label ?? "Nobody"} onPress={() => go("who")} testID="slack-go-who" />}
       {r?.owner && <Go kit={kit} label="Your team" value={r.team ? n ? `You and ${n} ${n === 1 ? "other" : "others"}` : "Only you" : undefined} onPress={() => go("team")} testID="slack-go-team" />}
       {v.person && own && <Go kit={kit} label="How it looks in Slack" value={v.homeOff ? "The Home tab is off" : undefined} onPress={() => go("look")} testID="slack-go-look" />}
       <Go kit={kit} first={!v.person} label="Something doesn't work" onPress={() => go("help")} testID="slack-go-help" />
       <Go kit={kit} label={own ? "Remove or start over" : "Leave this app"} onPress={() => go("drop")} testID="slack-go-drop" />
-    </SettingsCard></SettingsSection>
-  </View>;
+    </SettingsCard></Section>
+  </>;
 }
 
 /** How it is now: it works, or the one thing that is wrong and what to press. */
@@ -124,16 +124,16 @@ export function Once(p: P) {
     ...(page.share.update === "old" ? [line("update", "There is a newer version of your team's relay", () => go("help"))] : []),
   ];
   if (!all.length) return null;
-  return <SettingsSection title="Still to do"><SettingsCard testID="slack-once">{all.map((x, n) => <View key={x.id} testID={`slack-once-${x.id}`} style={{ paddingHorizontal: 16, paddingVertical: 10, gap: 10, borderTopWidth: n ? 1 : 0, borderTopColor: c.border }}>
+  return <Section kit={kit} title="Still to do"><SettingsCard testID="slack-once">{all.map((x, n) => <View key={x.id} testID={`slack-once-${x.id}`} style={{ paddingHorizontal: 16, paddingVertical: 10, gap: 10, borderTopWidth: n ? 1 : 0, borderTopColor: c.border }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}><Text style={{ ...t.body, flex: 1, minWidth: 0 }}>{x.words}</Text><Button theme={theme} compact={compact} small title={x.body && shown === x.id ? "Close" : "Show"} accessibilityLabel={x.body && shown === x.id ? `Close: ${x.words}` : `Show: ${x.words}`} onPress={x.press} testID={`slack-once-${x.id}-show`} /></View>
-    {shown === x.id && x.body}</View>)}</SettingsCard></SettingsSection>;
+    {shown === x.id && x.body}</View>)}</SettingsCard></Section>;
 }
 const leftWords = (l: LeftView) => l.app && l.relay ? "The app you removed is still at Slack, and its relay at Cloudflare" : l.app ? "The app you removed is still at Slack" : "The relay of the app you removed is still at Cloudflare";
 
 export function Look({ kit, v }: P) {
-  return <><SettingsSection title="Picture"><Picture kit={kit} v={v} /></SettingsSection>
-    {v.homeOff && <SettingsSection title="Home tab in Slack"><SettingsCard testID="slack-home-off"><Pad kit={kit}>
+  return <><Section kit={kit} title="Picture"><Picture kit={kit} v={v} /></Section>
+    {v.homeOff && <Section kit={kit} title="Home tab in Slack"><SettingsCard testID="slack-home-off"><Pad kit={kit}>
       <Text style={kit.t.body}>Your app can show who answers, with a way to open it in Paseo. Switch on Home Tab on the app's page.</Text>
       <View style={row}><Link kit={kit} title="Open the app's page" url={v.pages.appHome} testID="slack-home-link" /></View>
-    </Pad></SettingsCard></SettingsSection>}</>;
+    </Pad></SettingsCard></Section>}</>;
 }

@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
-import { SettingsCard, SettingsSection } from "@getpaseo/plugin/client/ui";
+import { SettingsCard } from "@getpaseo/plugin/client/ui";
 import { Button } from "./kit";
 import { TWO_CHATS } from "./help";
 import { APPS, mates, WORKERS } from "./main";
 import { open, row, Warning } from "./parts";
-import { Stay, useStay, type P } from "./places";
+import { Section, Stay, useStay, type P } from "./places";
 import { inUse } from "./settings";
 import { begun } from "./setup";
 import { outWords } from "./team";
@@ -77,6 +77,6 @@ export function Drop(p: P) {
   if (used && v.person && !r) all.push(item("person", "Let someone else use it", "The app answers one person. With a new code, whoever sends it takes your place.", null, null, <Button theme={theme} compact={compact} title="Get a new code" {...act.on("slack-other-person", { do: "code" })} onPress={() => { act.run({ do: "code" }, "slack-other-person"); p.home(); }} testID="slack-other-person" />));
   if (used && m.state === "moved") all.push(item("back", `Back to ${m.name}`, `${m.why ? `${m.why} ` : ""}This app came from ${m.name}. It can have it again. Your chat in Slack stays.`, null, null, <Button theme={theme} compact={compact} title={`Use Slack in ${m.name} again`} {...act.on("slack-move-back", { do: "move-back" })} testID="slack-move-back" />));
   if (v.beside.can) all.push(item("begin", "Set up a new app", "The one you have goes on until the new one works.", null, null, <Button theme={theme} compact={compact} title="Set it up" {...apps.on("slack-beside-begin", "begin")} testID="slack-beside-begin" />, wrongOf("slack-beside-begin") && <Warning kit={kit} tone="danger" words={wrongOf("slack-beside-begin")!} />));
-  return <SettingsSection title={member && used ? "Leave this app" : "Remove or start over"}><SettingsCard testID="slack-drop">{all.map((x, i) => <View key={i} style={{ borderTopWidth: i ? 1 : 0, borderTopColor: c.border }}>{x}</View>)}</SettingsCard></SettingsSection>;
+  return <Section kit={kit} title={member && used ? "Leave this app" : "Remove or start over"}><SettingsCard testID="slack-drop">{all.map((x, i) => <View key={i} style={{ borderTopWidth: i ? 1 : 0, borderTopColor: c.border }}>{x}</View>)}</SettingsCard></Section>;
 }
 const dropped = (n: number) => n ? `${n === 1 ? "1 message still waits, and it is" : `${n} messages still wait, and they are`} dropped. ` : "";

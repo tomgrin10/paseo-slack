@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { Text, View } from "react-native";
-import { Icon, SettingsCard, SettingsSection } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsCard } from "@getpaseo/plugin/client/ui";
 import type { AppsDo, PageView } from "../shared/setup.ts";
 import { Button } from "./kit";
 import { PressScale } from "./motion";
@@ -16,6 +16,10 @@ export type Apps = { on: (id: string, what: AppsDo, how?: { anyway?: boolean; id
 /** `v` is the app in use, or on the setup page the one that is being set up. `page`: everything. `at`: what is open there from the start. */
 export type P = Page & { page: PageView; apps: Apps; at: string | null; go: (to: Place, open?: string) => void; home: () => void };
 
+/** What stands under each other on the page. None of it brings a margin, so the first one has nothing above it. */
+export const groups = { gap: 24 } as const;
+/** Paseo's own section has other margins in the card it makes for each host, where the groups run into each other. This one is the same everywhere. */
+export const Section = ({ kit, title, children }: { kit: Kit; title: string; children: ReactNode }) => <View style={{ gap: 8 }}><Text style={{ color: kit.theme.colors.foregroundMuted, fontSize: kit.theme.fontSize?.sm ?? 12 }}>{title}</Text>{children}</View>;
 /** Free content in one of Paseo's own cards. */
 export const Pad = ({ kit, children, first = true, testID }: { kit: Kit; children: ReactNode; first?: boolean; testID?: string }) => <View testID={testID} style={{ padding: 16, gap: 12, borderTopWidth: first ? 0 : 1, borderTopColor: kit.theme.colors.border }}>{children}</View>;
 /** A row that opens something. */
@@ -73,7 +77,7 @@ export const Stay = ({ at, children }: { at?: RefObject<View | null>; children: 
 /** The one step of a setup that they are at. `waits`: there is nothing to do, and the next one opens by itself. `foot`: ways back, and other ways. */
 export function Stage({ kit, section, n, of, title, hint, waits = false, foot, children, testID }: { kit: Kit; section: string; n: number; of: number; title: string; hint?: string; waits?: boolean; foot?: ReactNode; children: ReactNode; testID: string }) {
   const { theme: { colors: c }, t } = kit, at = useStay(`${n} ${title}`);
-  return <SettingsSection title={section}><SettingsCard testID="slack-setup">
+  return <Section kit={kit} title={section}><SettingsCard testID="slack-setup">
     <Pad kit={kit} testID={testID}>
       <View style={{ gap: 6 }}>
         <View style={{ flexDirection: "row", gap: 4 }}>{Array.from({ length: of }, (_, i) => <View key={i} style={{ height: 3, width: 28, borderRadius: 2, backgroundColor: i < n ? c.foreground : withAlpha(c.foregroundMuted, 0.4) }} />)}</View>
@@ -83,7 +87,7 @@ export function Stage({ kit, section, n, of, title, hint, waits = false, foot, c
       {children}
     </Pad>
     {foot ? <View style={{ borderTopWidth: 1, borderTopColor: c.border, paddingHorizontal: 8, paddingVertical: 6, flexDirection: "row", flexWrap: "wrap", gap: 4 }}>{foot}</View> : null}
-  </SettingsCard></SettingsSection>;
+  </SettingsCard></Section>;
 }
 /** A place opens at its top, with the way back under the keyboard. Back again, the keyboard is on the row it came from. */
 export function Shell({ kit, trail, onBack, children }: { kit: Kit; trail: Place[]; onBack: () => void; children: ReactNode }) {
