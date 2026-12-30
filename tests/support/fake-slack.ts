@@ -209,6 +209,7 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
       const from = Number(body.cursor ?? 0), page = all.slice(from, from + page_), more = from + page_ < all.length;
       return reply(res, 200, { ok: true, messages: page, has_more: more, response_metadata: { next_cursor: more ? String(from + page_) : "" } });
     }
+    if (method === "agents.sessions.setStatus") return reply(res, 200, scopes.includes("assistant:write") ? { ok: true, status: body.status, agent_status: body.status } : { ok: false, error: "access_denied" });
     if (method === "views.publish") return reply(res, 200, { ok: true, view: { id: "V0ACMEHOME" } });
     if (method === "views.open" || method === "views.update") return reply(res, 200, { ok: true, view: { id: "V0ACME0001" } });
     if (method === "chat.getPermalink") return reply(res, 200, { ok: true, permalink: `https://acme-example.slack.invalid/archives/${body.channel}/p${String(body.message_ts).replace(".", "")}` });

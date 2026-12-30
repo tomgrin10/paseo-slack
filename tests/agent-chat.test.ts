@@ -522,3 +522,79 @@ test("a plugin that is gone for good loses all its waiting threads at once, not 
   for (let n = 0; n < 6; n++) { const had = tries; await until("tried", () => tries >= had + 2); assert.equal(c.agents.sent.length, 0); slept += 110_000; }
   await c.sent(3); assert.equal((await c.s.setup()).waiting.count, 0);
 });
+
+// Slack shows that the agent works, and its Stop button.
+/** As `chosen`, with an app that is an agent. `told`: what Slack was told, thread and status. */
+async function working(t: TestContext, over: Partial<ServiceOptions> = {}, agent = true) {
+  const c = await chosen(t, over); if (agent) c.slack.scopes.push("assistant:write"); await c.s.act({ do: "check" });
+  const calls = () => c.slack.calls.filter(x => x.method === "agents.sessions.setStatus").map(x => x.body as { channel_id: string; thread_ts: string; status: string }), told = () => calls().map(x => [x.thread_ts, x.status]);
+  const showing = async () => Object.keys(JSON.parse(await readFile(join(c.home, "plugin-data/slack/agent-chat.json"), "utf8")).showing).length;
+  /** Just after the message `ts`, or at the time given. */
+  const press = (thread: string, at = thread.replace(/\d+$/, d => String(Number(d) + 1).padStart(6, "0")), more = {}) => { c.slack.push("events_api", { type: "event_callback", team_id: FAKE_TEAM.id, event: { type: "agent_session_stopped", user: FAKE_DEVELOPER, channel: FAKE_DM, thread_ts: thread, event_ts: at, streaming_message_ts: [], ...more } }); };
+  return Object.assign(c, { calls, told, showing, press, runs: (on: boolean, agent = ONE) => { c.agents.all.get(agent)!.status = on ? "running" : "idle"; } });
+}
+test("Slack shows that the agent works from when it has the message until the answer is there", async t => {
+  const c = await working(t), root = c.slack.say("one"); await c.sent(1); await until("shown", () => c.told().length === 1);
+  assert.deepEqual(c.calls()[0], { channel_id: FAKE_DM, thread_ts: root, status: "processing" });
+  const release = c.slack.hold("chat.postMessage"); await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], "Done."));
+  await until("being posted", () => c.posts().length === 1); assert.equal(c.told().length, 1, "until the answer is there"); release();
+  await until("over", () => c.told().length === 2); await until("nothing noted", async () => await c.showing() === 0);
+  assert.deepEqual(c.told(), [[root, "processing"], [root, "active"]]);
+});
+test("two threads are shown each for itself, and a thread with two messages until both are done", async t => {
+  const c = await working(t), a = c.slack.say("one"); await c.sent(1); c.slack.say("more", { thread_ts: a }); await c.sent(2); const b = c.slack.say("two"); await c.sent(3); await until("both shown", () => c.told().length === 2);
+  await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], "first")); await until("answered", () => c.posts().length === 1); await c.quiet(); assert.deepEqual(c.told(), [[a, "processing"], [b, "processing"]]);
+  await c.ends(c.agents.turn(ONE, [c.agents.sent[1]!.id], "second")); await until("one is over", () => c.told().length === 3); assert.deepEqual(c.told()[2], [a, "active"]);
+  await c.ends(c.agents.turn(ONE, [c.agents.sent[2]!.id], "third")); await until("both are", () => c.told().length === 4); assert.deepEqual(c.told()[3], [b, "active"]);
+});
+test("while the agent waits for an OK in Paseo Slack doesn't show that it works", async t => {
+  const c = await working(t, { lostMs: 50 }), one = c.agents.all.get(ONE)!; c.runs(true); const root = c.slack.say("one"); await c.sent(1); await until("shown", () => c.told().length === 1);
+  one.asks = ["perm-1"]; await c.s.agentChat.changed(ONE); await until("waits", () => c.told().length === 2);
+  one.asks = []; await c.s.agentChat.changed(ONE); await until("goes on", () => c.told().length === 3);
+  assert.deepEqual(c.told(), [[root, "processing"], [root, "suspended"], [root, "processing"]]);
+});
+test("Slack stops showing it also when the agent wrote the answer itself, and after a restart in the middle", async t => {
+  const c = await working(t), root = c.slack.say("one"); await c.sent(1); await until("shown", () => c.told().length === 1);
+  const turn = c.agents.turn(ONE, [c.agents.sent[0]!.id], "sent", { began: Date.now() - 1_000 }); await c.send.execute({ text: "Here" }, c.ctx(ONE)); await c.ends(turn); await until("over", () => c.told().length === 2);
+  const two = c.slack.say("two"); await c.sent(2); await until("shown again", () => c.told().length === 3);
+  await c.s.stop(); const file = join(c.home, "plugin-data/slack/agent-chat.json"), kept = JSON.parse(await readFile(file, "utf8")); assert.equal(Object.keys(kept.showing).length, 1); await writeFile(file, JSON.stringify({ ...kept, batches: [] }));
+  await c.restart(); await until("over too", () => c.told().length === 4); assert.deepEqual(c.told(), [[root, "processing"], [root, "active"], [two, "processing"], [two, "active"]]);
+});
+test("Slack forgets it after an hour, so it is told again before that", async t => {
+  let later = 0; const c = await working(t, { now: () => Date.now() + later }); c.runs(true); const root = c.slack.say("one"); await c.sent(1); await until("shown", () => c.told().length === 1);
+  later = 40 * 60_000; await c.s.agentChat.opened(TWO, true); await c.s.agentChat.opened(TWO, false); await new Promise(r => setTimeout(r, 150)); assert.equal(c.told().length, 1);
+  later = 50 * 60_000; await c.s.agentChat.opened(TWO, true); await until("told again", () => c.told().length === 2); assert.deepEqual(c.told()[1], [root, "processing"]);
+});
+test("an app that is no agent in Slack asks for nothing, and one Slack refuses isn't tried at every message; the answers come all the same", async t => {
+  const c = await working(t, {}, false); c.slack.say("one"); await c.sent(1); await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], "1")); await until("answered", () => c.posts().length === 1); assert.equal(c.told().length, 0);
+  c.slack.scopes.push("assistant:write"); await c.s.act({ do: "check" }); c.slack.fail("agents.sessions.setStatus", { error: "access_denied" }, 5);
+  for (const n of [2, 3]) { c.slack.say(`${n}`); await c.sent(n); await c.ends(c.agents.turn(ONE, [c.agents.sent[n - 1]!.id], `${n}`)); await until("answered", () => c.posts().length === n); }
+  await c.quiet(); assert.equal(c.told().length, 1); assert.deepEqual(c.posts().map(p => p.text), ["1", "2", "3"]);
+});
+test("Slack that is busy is told a little later", async t => {
+  const c = await working(t); c.slack.fail("agents.sessions.setStatus", { status: 500 }, 2); const root = c.slack.say("one"); await c.sent(1); await until("told", () => c.told().length >= 3); await until("noted", async () => await c.showing() === 1);
+  await c.ends(c.agents.turn(ONE, [c.agents.sent[0]!.id], "1")); await until("over", () => c.told().at(-1)![1] === "active"); assert.ok(c.told().slice(0, -1).every(x => x[0] === root && x[1] === "processing"));
+});
+test("Stop in Slack stops the turn the message is in, and the thread says so once", async t => {
+  const c = await working(t, { lostMs: 80 }); c.runs(true); const root = c.slack.say("one"); await c.sent(1); await until("shown", () => c.told().length === 1); const turn = c.agents.turn(ONE, [c.agents.sent[0]!.id], "half");
+  // Somebody else's, in another chat, for another thread: nothing.
+  c.press(root, undefined, { user: "U0NOBODY01" }); c.press(root, undefined, { channel: "D0OTHER001" }); c.press("1700000000.000001"); await new Promise(r => setTimeout(r, 150)); assert.deepEqual(c.agents.canceled, []);
+  c.press(root); await until("stopped", () => c.agents.canceled.length > 0); c.runs(false); await c.ends(turn, "canceled"); await until("said", () => c.posts().length === 1); c.press(root); await c.quiet();
+  assert.deepEqual([c.agents.canceled[0], c.posts().map(p => [p.text, p.thread_ts])], [ONE, [[LINES.canceled, root]]]); await until("over", () => c.told().at(-1)![1] === "active" && c.told().filter(x => x[0] === root).length >= 2);
+});
+test("Stop before the agent has it: it never gets it", async t => {
+  const c = await working(t, { collect: { quiet: 1_500, most: 5_000 } }), root = c.slack.say("one"); await until("collected", () => c.kept('"one"')); c.press(root);
+  await until("said", () => c.posts().length === 1); assert.deepEqual(c.posts().map(p => [p.text, p.thread_ts]), [[LINES.canceled, root]]); await new Promise(r => setTimeout(r, 1_700)); assert.equal(c.agents.sent.length, 0);
+});
+test("Stop while the agent is on something else: that goes on, the thread says so once, and this is stopped as soon as it runs", async t => {
+  const c = await working(t, { lostMs: 500 }); c.runs(true); c.agents.turn(ONE, ["typed-in-paseo"], "other work"); const root = c.slack.say("one"); await c.sent(1); await until("noted", () => c.kept('"sent"')); c.press(root);
+  await until("said", () => c.posts().length === 1); assert.deepEqual([c.posts()[0]!.text, c.agents.canceled], [LINES.busy, []]);
+  const turn = c.agents.turn(ONE, [c.agents.sent[0]!.id], null); await until("stopped", () => c.agents.canceled.length > 0); c.runs(false); await c.ends(turn, "canceled"); await until("said too", () => c.posts().length === 2); await c.quiet();
+  assert.deepEqual(c.posts().map(p => p.text), [LINES.busy, LINES.canceled]);
+});
+test("what is written after Stop goes on, also in the same thread", async t => {
+  const c = await working(t, { lostMs: 80 }); c.runs(true); const root = c.slack.say("one"); await c.sent(1); const turn = c.agents.turn(ONE, [c.agents.sent[0]!.id], "half"); await new Promise(r => setTimeout(r, 5));
+  c.slack.say("no, this", { thread_ts: root }); await c.sent(2); c.press(root); await until("stopped", () => c.agents.canceled.length > 0); await c.ends(turn, "canceled"); await until("said", () => c.posts().length === 1);
+  const n = c.agents.canceled.length, next = c.agents.turn(ONE, [c.agents.sent[1]!.id], "This one."); await new Promise(r => setTimeout(r, 200)); assert.equal(c.agents.canceled.length, n);
+  c.runs(false); await c.ends(next); await until("answered", () => c.posts().length === 2); assert.deepEqual(c.posts().map(p => p.text), [LINES.canceled, "This one."]);
+});

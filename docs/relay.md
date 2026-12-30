@@ -69,10 +69,15 @@ A press from more than ten minutes ago isn't passed on either: "Yes" may not be 
 buttons are still there. **A message from before the code** that made this computer theirs never counts, so nothing
 comes a second time after leaving and joining again.
 
+Slack's Stop button (`agent_session_stopped`) comes in the same way, signed and sealed, but it is for now: the relay keeps nothing of it and
+passes it on only if the person's own computer is connected and the press was in their own chat with the app. Slack gets the same answer either way.
+The computer checks it like a message, refuses one that is older than five minutes or came before, and takes nothing else that way. A relay that was
+taken over can hold a Stop back. It can't make one up, and one it brings late stops nothing that was written after the press.
+
 ## From a Paseo to Slack
 
 A joined computer can ask for its messages, a file of one of its messages, post, change what it posted, open and change a
-pop-up, "I have it", and "I leave". For a file the relay first asks Slack (`files.info`) what it has on it. It serves the file only
+pop-up, say whether its agent works on something in a thread of the person's own chat (`status`), "I have it", and "I leave". For a file the relay first asks Slack (`files.info`) what it has on it. It serves the file only
 when **Slack's own record** says that this person sent it, or that it is in this person's chat with the app, and loads it from the
 address in that record. What the message says about a file doesn't count. Everything else is refused, also when Slack can't be
 asked. So a forwarded picture that somebody else sent may not arrive: then the agent is told "A picture that somebody else sent
@@ -213,6 +218,7 @@ The same relay and the same app without a token to make and without keys to copy
      the plugin stops. It is said to be ended only when Slack refuses it afterwards
    - the page asks the person to delete it at Slack until they say they did, because the refresh key goes on working there. That it has
      to ask is kept in `key-left.json`, without the key. If Slack may have made an app that isn't used here, it asks to delete that too
+   - Slack may refuse the part that makes the app an agent. Then it is asked once more without it, and the page says so
 4. **Allow.** Slack sends the browser back to the relay, `/back`, with a code. The code is worth nothing without the client secret, so
    the relay hands it to the owner's computer, which trades it with Slack itself.
    - The address the browser comes back with ends in a random word and an HMAC of it made with the door. Anything else gets the same

@@ -104,6 +104,8 @@ export type Ask =
   | { do: "open"; trigger: string; view: Record<string, unknown> } | { do: "view"; id: string; view: Record<string, unknown>; hash?: string }
   /** The app's Home tab, of this computer's person: the relay knows who that is. */
   | { do: "home"; view: Record<string, unknown> }
+  /** Whether the app works on something in a thread of this person's own chat. Slack shows it. */
+  | { do: "status"; thread: string; status: Working }
   /** While joining: the account that sent the code, after the person said it is theirs. */
   | { do: "claim"; user: string }
   /** While joining with a link: a letter for the owner's computer. It is sealed, and refused while that one isn't there. */
@@ -123,6 +125,8 @@ export type Ask =
   /** The key was changed: only a line with this door joins from now on. */
   | { do: "door"; door: string }
   | { do: "people" } | { do: "approve"; device: string; user: string } | { do: "remove"; device: string };
+export const WORKING = ["processing", "suspended", "active"] as const;
+export type Working = typeof WORKING[number];
 export type Refused = { code: string; status: number; retryAfterS: number | null };
 export type FromPaseo =
   /** Said at once, before anything is proved: a computer that is already in keeps its place while many others knock. */
@@ -147,6 +151,8 @@ export type FromRelay =
   | { t: "joined" }
   /** The message menu and its pop-ups: Slack waits for the answer, so it is asked once and kept nowhere. */
   | { t: "live"; id: string; sealed: Sealed }
+  /** Slack's Stop button. Only for now, so it is kept nowhere and nobody waits for an answer. A Paseo from before that doesn't know it. */
+  | { t: "stop"; id: string; sealed: Sealed }
   | { t: "part"; id: number; data: string }
   | ({ t: "back"; state: string } & Back)
   /** Letters between the owner's computer and one that joins with a link: the relay can read none. */

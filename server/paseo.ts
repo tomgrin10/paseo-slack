@@ -22,6 +22,7 @@ type Client = {
   sendAgentMessage(id: string, text: string, o: { messageId: string; activeTurnBehavior: "queue" }): Promise<unknown>;
   fetchAgentTimeline(id: string, o: TimelineAsk): Promise<TimelinePage>;
   refreshAgent(id: string): Promise<unknown>;
+  cancelAgent(id: string): Promise<unknown>;
 };
 type Project = { projectName?: string } | null;
 type Snapshot = { id: string; title: string | null; status: string; archivedAt?: string | null; nextTurnPending?: boolean; pendingPermissions?: { id: string }[]; labels?: Record<string, string>; currentModeId?: string | null; availableModes?: { id: string; isUnattended?: boolean }[] };
@@ -67,6 +68,7 @@ export class PaseoLink {
     list: async () => (await (await this.get()).fetchAgents({ sort: [{ key: "updated_at", direction: "desc" }], filter: { excludeSubagents: true }, page: { limit: 200 } })).entries.filter(e => !e.agent.archivedAt && !e.agent.labels?.["paseo.parent-agent-id"]).map(e => infoOf(e.agent, e.project)),
     send: async (id, text, messageId) => { await (await this.get()).sendAgentMessage(id, text, { messageId, activeTurnBehavior: "queue" }); },
     turns: async id => { const client = await this.get(); return turnsOf(await wholeTurnRows(ask => client.fetchAgentTimeline(id, ask))); },
+    cancel: async id => { await (await this.get()).cancelAgent(id); },
     refresh: async id => { await (await this.get()).refreshAgent(id); },
   };
   keepWarm = (on: boolean): void => { this.warm = on; if (on) void this.get().catch(() => undefined); else this.rest(); };

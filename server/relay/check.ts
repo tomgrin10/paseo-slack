@@ -13,6 +13,8 @@ export const SIGNED_MS = 24 * 60 * 60_000, AHEAD_MS = 5 * 60_000, HAPPENED_MS = 
 /** The menu and its pop-ups are for now: whoever brings a press later brings something the person has given up on. */
 export const LIVE_MS = 5 * 60_000;
 const LIVE = new Set(["message_action", "view_submission", "view_closed", "block_suggestion"]);
+/** What only comes as something for now: the menu and its pop-ups, or Slack's Stop button. */
+export type Live = "menu" | "stop";
 /** Why it was thrown away. Never with a word of it. */
 export type Why = "damaged" | "signature" | "time" | "kind" | "app" | "person" | "old" | "question";
 export type Checked = { ok: true; envelope: Envelope; number: string; happened: number } | { ok: false; why: Why; /** A press that Slack signed for this person, under a question that isn't this computer's. */ press?: Envelope } | { ok: "again" };
@@ -24,14 +26,14 @@ const object = (v: unknown): v is Raw => !!v && typeof v === "object" && !Array.
  * What Slack's bytes are, from the bytes alone. The signature is the same for every kind, so a message with
  * `&payload={…}` in its words would be a press for whoever reads it as a form. An event is JSON and begins with `{`; a
  * press is one field and nothing else, and what is in it was written by Slack. `live`: the message menu and its pop-ups,
- * which only come as a question that Slack waits for, and nothing else comes that way.
+ * which only come as a question that Slack waits for, or the Stop button. Nothing else comes that way, and neither comes as a message.
  */
-export function kindOf(body: string, live = false): Envelope | null {
+export function kindOf(body: string, live: Live | null = null): Envelope | null {
   if (body.startsWith("{")) {
     const p = JSON.parse(body) as unknown;
-    return !live && object(p) && p.type === "event_callback" && object(p.event) && typeof p.event_id === "string" ? { type: "events_api", payload: p } : null;
+    return live !== "menu" && object(p) && p.type === "event_callback" && object(p.event) && (p.event.type === "agent_session_stopped") === (live === "stop") && typeof p.event_id === "string" ? { type: "events_api", payload: p } : null;
   }
-  if (!body.startsWith("payload=") || body.includes("&")) return null;
+  if (live === "stop" || !body.startsWith("payload=") || body.includes("&")) return null;
   const p = JSON.parse(new URLSearchParams(body).get("payload")!) as unknown;
   return object(p) && object(p.user) && (live ? LIVE.has(p.type) || p.type === "block_actions" && p.container?.type === "view" : p.type === "block_actions") ? { type: "interactive", payload: p } : null;
 }
@@ -121,7 +123,7 @@ export class Seen {
   async asked(ts: string, blocks: unknown): Promise<boolean> { const q = (await this.read()).asked[ts]; return !!q && sameText(q.hash, await sha256(shown(blocks))); }
 }
 
-export async function check(r: Request, who: Whose, seen: Seen, now: number, live = false): Promise<Checked> {
+export async function check(r: Request, who: Whose, seen: Seen, now: number, live: Live | null = null): Promise<Checked> {
   const no = (why: Why): Checked => ({ ok: false, why });
   let body: ReturnType<typeof fromBase64>;
   try { body = fromBase64(r.body); } catch { return no("damaged"); }
@@ -141,6 +143,7 @@ export async function check(r: Request, who: Whose, seen: Seen, now: number, liv
   const number = press ? `b:${await sha256(body)}` : `e:${p.event_id}`;
   if (await seen.has(number)) return { ok: "again" };
   // A pop-up this computer didn't send: the relay can show one as the app, with other words over the same button.
+  if (live === "stop") return { ok: true, envelope, number, happened };
   if (live) { if (p.type !== "message_action" && !await seen.askedView(p.view)) return no("question"); }
   else if (press) {
     const m: Raw = p.message ?? {};

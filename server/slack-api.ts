@@ -7,6 +7,7 @@
  * real Slack.
  */
 import { backoffMs } from "./backoff.ts";
+import type { Working } from "../shared/relay/protocol.ts";
 
 export const SLACK_API = "https://slack.com/api";
 
@@ -89,6 +90,8 @@ export type SlackApi = {
   updateView(args: { view_id: string; view: Record<string, unknown>; hash?: string }, signal?: AbortSignal): Promise<void>;
   /** The app's Home tab, as this one person sees it. Needs no permission. */
   publishHome(args: { user_id: string; view: Record<string, unknown> }, signal?: AbortSignal): Promise<void>;
+  /** Whether the app works on something in this thread: Slack shows it, with a Stop button. Only for an app that is an agent. It ends by itself after an hour. */
+  working(args: { channel_id: string; thread_ts: string; status: Working }, signal?: AbortSignal): Promise<void>;
   permalink(args: { channel: string; message_ts: string }, signal?: AbortSignal): Promise<string | null>;
 };
 const PAGES = 50;
@@ -142,6 +145,7 @@ export function slackApi({ token, base = SLACK_API, fetch = globalThis.fetch, ti
     openView: async (args, signal) => { await call("views.open", args, signal); },
     updateView: async (args, signal) => { await call("views.update", args, signal); },
     publishHome: async (args, signal) => { await call("views.publish", args, signal); },
+    working: async (args, signal) => { await call("agents.sessions.setStatus", args, signal); },
     permalink: async (args, signal) => (await call<{ permalink?: string }>("chat.getPermalink", args, signal, undefined, true)).permalink ?? null,
     authTest: async signal => {
       let scopes: string[] | null = null;

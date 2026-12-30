@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { backoffMs } from "./backoff.ts";
 import { readJson, writeFileAtomic } from "./files-atomic.ts";
 import { compareTs } from "./ts.ts";
+import type { Working } from "../shared/relay/protocol.ts";
 import type { SlackBlock } from "./slack-api.ts";
 import type { SendInput } from "./out.ts";
 import { parts, promptOf } from "../shared/message.ts";
@@ -22,6 +23,8 @@ import type { ChatDelivery, ChatMessage, ChatPress, FileSource, Refusal } from "
  * - **Said in the chat.** Under the turn a row says what was posted, with its link, or why nothing was (`show`).
  * - **Never silence.** Whatever ends with nothing posted in the thread it was asked in gets one of the `LINES` there. They
  *   are fixed: no word of the agent's is in them. So does an agent that waits for a permission for a minute.
+ * - **Slack shows that it works** (`working`), as long as something of a thread is with the agent, and its Stop button stops
+ *   the turn that message is in (`halt`), never one that has nothing of it.
  */
 export type AgentInfo = { id: string; title: string; status: string; archived: boolean; project: string | null; /** Another turn is about to start. */ next: boolean; /** The permissions it waits for, by id. */ asks: string[]; /** Its mode runs commands without asking first. */ free?: boolean };
 /** `prompts`: the message id of everything that was asked in it, null for what has none (another agent, a schedule, Paseo itself). */
@@ -34,6 +37,8 @@ export type Agents = {
   send(id: string, text: string, messageId: string): Promise<void>;
   /** The newest turns, oldest first. */
   turns(id: string): Promise<Turn[]>;
+  /** Stops the turn that runs. */
+  cancel(id: string): Promise<void>;
   /** Opens its session again, so it gets its tools. Ends a running turn. */
   refresh(id: string): Promise<void>;
 };
@@ -54,6 +59,10 @@ export type AgentChatOptions = {
   /** The agent began a thread of its own: this message. */
   began?: (agent: string, person: string, ts: string) => Promise<void>;
   edit: (i: { person: string; ts: string; text: string; blocks: SlackBlock[] }) => Promise<unknown>;
+  /** Whether the app is an agent in Slack, as far as this computer knows. */
+  shows?: () => Promise<boolean>;
+  /** Tells Slack whether the app works on something in this thread. `later`: it may take it soon. `no`: it won't. Without this nothing is said. */
+  working?: (i: { person: string; thread: string; status: Working }) => Promise<"done" | "later" | "no">;
   /** The agent is gone: these go back to wait for whoever is chosen next. */
   back: (deliveries: ChatDelivery[]) => Promise<void>;
   now?: () => number;
@@ -72,14 +81,16 @@ type Batch = {
   thread: string; top: boolean;
   parts: ChatMessage[]; /** For a pressed button: what was asked and chosen. */ chose?: { question: string; label: string; ts: string; link: string | null };
   first: number; last: number; now?: true;
+  /** The newest message in it, as Slack numbers them. */ upto?: string;
+  /** The person pressed Stop in Slack. */ halt?: true;
   /** From here on nothing is added to it. */
   closed?: true; text?: string; sent?: number; tries: number; next?: number;
   /** `line`: one of ours, not the agent's. */
   answer?: { texts: string[]; done: number; line?: Line; /** The agent wrote more after it. */ more?: true; /** Where its first piece is. */ link?: string | null; /** Slack's code for why it refused it. */ why?: string };
 };
 type Ask = { id: string; agent: string; person: string; question: string; options: string[]; ts: string | null; thread: string | null; chosen?: number; at: number };
-type State = { version: 1; batches: Batch[]; asks: Ask[]; /** When and in which threads each agent wrote to Slack with a tool, the newest last. */ spoke: Record<string, { at: number; thread: string | null }[]>; /** The thread each agent got something from last. */ where: Record<string, { person: string; thread: string }>; /** Agents whose session has the rules in its instructions. */ told: string[]; seen: string[] };
-const empty = (): State => ({ version: 1, batches: [], asks: [], spoke: {}, where: {}, told: [], seen: [] });
+type State = { version: 1; batches: Batch[]; asks: Ask[]; /** When and in which threads each agent wrote to Slack with a tool, the newest last. */ spoke: Record<string, { at: number; thread: string | null }[]>; /** The thread each agent got something from last. */ where: Record<string, { person: string; thread: string }>; /** Agents whose session has the rules in its instructions. */ told: string[]; seen: string[]; /** What Slack was told last about the threads something is done in. Written down first, so nothing goes on looking busy after a restart. */ showing: Record<string, { person: string; thread: string; status: Working; at: number }> };
+const empty = (): State => ({ version: 1, batches: [], asks: [], spoke: {}, where: {}, told: [], seen: [], showing: {} });
 
 const COLLECT = { quiet: 3_000, most: 30_000 }, TELL_MS = 60_000, KEEP_MS = 7 * 24 * 60 * 60_000, SEEN = 1000, ASKS = 200;
 /** What is said when there is no answer to post. Never a word of the agent's. */
@@ -92,6 +103,7 @@ export const LINES = {
   lost: "This is over, but I can't tell how it ended. Open Paseo to see it.",
   gone: "The agent that had this isn't there any more. Paseo shows how far it got.",
   refused: "This is done, but Slack didn't take the answer. It is in Paseo.",
+  busy: "The agent is on something else right now. I'll stop this as soon as it gets to it.",
   cut: "Slack didn't take the rest of this answer. All of it is in Paseo.",
   asks: "I need your OK in Paseo before I can go on.",
 } as const;
@@ -101,7 +113,7 @@ const WHY: Record<Line, string | null> = {
   mixed: "Something other than Slack wrote to the agent in the same turn. Slack only says it is done",
   silent: "The turn ended without an answer in words. Slack says so",
   failed: "The turn failed. Slack says so", canceled: "The turn was stopped. Slack says so", lost: "How the turn ended isn't known. Slack says so",
-  refused: "", cut: "The rest is missing there. ", elsewhere: null, gone: null, asks: null,
+  refused: "", cut: "The rest is missing there. ", elsewhere: null, gone: null, asks: null, busy: null,
 };
 /** Slack's reasons in plain words, for the chat in Paseo. A code never stands there: the log has it. */
 const REASONS: [RegExp, string][] = [
@@ -118,6 +130,8 @@ const smaller = (r: Sent, text: string): string[] | null => TOO_LONG.test(r.refu
 const START = 160;
 const startOf = (text: string): string => { const t = text.replace(/\s+/g, " ").trim(); return t.length > START ? `${t.slice(0, START - 1).trimEnd()}\u2026` : t; };
 const LOST_MS = 30_000, SURE_MS = 2_000, UNREADABLE = 5, SPOKE = 20;
+/** Slack stops showing it by itself after an hour. After a no it isn't asked again for as long: the app may be no agent, or its relay an older one. */
+const WORKS_MS = 60 * 60_000, RENEW_MS = 45 * 60_000, HALT_MS = 2_000;
 /** Tries before what was written later goes on without this one. */
 const HOLDS = 5;
 /** Slack's limit for one markdown block. */
@@ -135,6 +149,9 @@ export class AgentChat {
   private readonly sending: Loop;
   private readonly answering: Loop;
   private readonly watching: Loop;
+  private readonly showing: Loop;
+  /** Slack took none of it: not before this. */
+  private hush = 0; private missed = 0;
   /** Agents to look at, and when. */
   private readonly watched = new Map<string, { at: number; tries: number }>();
   /** How often in a row the turns of an idle agent couldn't be read. Not being able to ask Paseo at all doesn't count. */
@@ -147,14 +164,14 @@ export class AgentChat {
   private readonly toolless = new Set<string>();
   constructor(o: AgentChatOptions) {
     this.o = o; this.now = o.now ?? Date.now; this.collect = o.collect ?? COLLECT;
-    this.sending = new Loop(() => this.sendDue(), o.log); this.answering = new Loop(() => this.answerDue(), o.log); this.watching = new Loop(() => this.watchDue(), o.log);
+    this.sending = new Loop(() => this.sendDue(), o.log); this.answering = new Loop(() => this.answerDue(), o.log); this.watching = new Loop(() => this.watchDue(), o.log); this.showing = new Loop(() => this.showDue(), o.log);
   }
 
   /** Until this is called nothing is read, and `turnEnded` does nothing. */
   async start(): Promise<void> {
     if (this.on) return;
     this.on = true;
-    this.sending.start(); this.answering.start(); this.watching.start();
+    this.sending.start(); this.answering.start(); this.watching.start(); this.showing.start();
     await this.locked(async s => {
       const old = this.now() - KEEP_MS, kept = s.batches.filter(b => !b.sent || b.last > old);
       if (kept.length !== s.batches.length) { s.batches = kept; await this.save(); }
@@ -162,11 +179,11 @@ export class AgentChat {
     // Turns that ended, and permissions asked for, while this plugin wasn't there.
     for (const agent of new Set((await this.load()).batches.filter(open).map(b => b.agent))) this.watch(agent);
   }
-  async stop(): Promise<void> { this.on = false; await Promise.all([this.sending.stop(), this.answering.stop(), this.watching.stop()]); await this.lock.catch(() => undefined); }
+  async stop(): Promise<void> { this.on = false; await Promise.all([this.sending.stop(), this.answering.stop(), this.watching.stop(), this.showing.stop()]); await this.lock.catch(() => undefined); }
   async forget(person?: string): Promise<void> {
     await this.locked(async () => {
-      const s = await this.load();
-      this.state = person ? { ...s, batches: s.batches.filter(b => b.person !== person), asks: s.asks.filter(a => a.person !== person) } : empty();
+      const s = await this.load(); this.hush = 0;
+      this.state = person ? { ...s, showing: Object.fromEntries(Object.entries(s.showing).filter(([, x]) => x.person !== person)), batches: s.batches.filter(b => b.person !== person), asks: s.asks.filter(a => a.person !== person) } : empty();
       await this.save();
     });
   }
@@ -179,7 +196,7 @@ export class AgentChat {
       let b = s.batches.find(b => !b.closed && !b.chose && b.agent === agent && b.person === d.person.id && (top ? b.top : b.thread === d.thread && !b.top) && now < b.first + this.collect.most);
       if (!b) s.batches.push(b = { id: `slack-${randomUUID()}`, agent, person: d.person.id, app: d.app, thread: d.thread ?? d.ts, top, parts: [], first: now, last: now, tries: 0 });
       b.parts = [...b.parts, d].sort((x, y) => compareTs(x.ts, y.ts)); b.last = now;
-      if (top) b.thread = b.parts.at(-1)!.ts;
+      b.upto = b.parts.at(-1)!.ts; if (top) b.thread = b.upto;
       s.seen = [...s.seen, d.id].slice(-SEEN);
       await this.save();
     });
@@ -206,6 +223,61 @@ export class AgentChat {
     const label = ask.options[ask.chosen!]!;
     await Promise.resolve(this.o.edit({ person: ask.person, ts: ask.ts ?? d.ts, text: `${ask.question}\nYou chose: ${label}`, blocks: [words(ask.question), { type: "context", elements: [{ type: "plain_text", text: `You chose: ${label}`.slice(0, 2_000) }] }] })).catch(error => this.log("showing the choice", error));
     return true;
+  }
+
+  /** Slack's Stop button in this thread, pressed at `at`. What was written after that goes on. */
+  async halt({ person, thread, at }: { person: string; thread: string; at: string }): Promise<void> {
+    const agents = await this.locked(async s => {
+      const mine = s.batches.filter(b => b.person === person && b.thread === thread && !b.answer && !b.halt && !(b.upto && compareTs(b.upto, at) > 0));
+      for (const b of mine) b.halt = true;
+      // Slack goes on showing that it works until it is told, also when there is nothing here any more.
+      const key = `${person} ${thread}`; s.showing[key] ??= { person, thread, status: "processing", at: this.now() };
+      // No agent has these yet.
+      const early = mine.filter(b => b.text === undefined && !this.busy.has(b.id));
+      this.end(s, early, () => "canceled");
+      await this.save();
+      return new Set(mine.filter(b => !early.includes(b)).map(b => b.agent));
+    });
+    this.answering.kick();
+    for (const a of agents) this.watch(a);
+  }
+  /** Stops the turn that runs, if a stopped message is in it. One that waits behind another turn is stopped once it runs. Returns when to look again. */
+  private async halts(agent: string, works: boolean, turns: Turn[]): Promise<number | null> {
+    const all = (await this.load()).batches.filter(b => b.agent === agent && b.halt && b.sent && !b.answer);
+    if (!all.length) return null;
+    if (!works) return this.now() + HALT_MS;
+    const runs = turns.at(-1)?.prompts ?? [];
+    if (all.some(b => runs.includes(b.id))) await this.o.agents.cancel(agent);
+    // Not at once: its turn may only just begin. And said once, as the same key is posted once.
+    else for (const b of all.filter(b => this.now() - b.sent! >= (this.o.lostMs ?? LOST_MS) / 5)) void this.o.send({ key: `busy:${b.id}`, person: b.person, thread: b.thread, text: LINES.busy }).catch(() => undefined);
+    return this.now() + HALT_MS;
+  }
+
+  // What Slack shows meanwhile. Never in the way of an answer.
+  private async showDue(): Promise<number | null> {
+    const { working } = this.o;
+    if (!working || this.hush > this.now()) return null;
+    const s = await this.load(), want = new Map<string, { person: string; thread: string; status: Working }>(), waits = new Set([...this.asked.values()].map(x => x.agent));
+    for (const b of s.batches) if (!b.halt) { const key = `${b.person} ${b.thread}`; if (!(b.answer ? key in s.showing : b.sent)) continue; if (want.get(key)?.status !== "processing") want.set(key, { person: b.person, thread: b.thread, status: !b.answer && waits.has(b.agent) ? "suspended" : "processing" }); }
+    const now = this.now(), told = Object.entries(s.showing);
+    const due = [...[...want].filter(([k, w]) => { const was = s.showing[k]; return !was || was.status !== w.status || now - was.at >= RENEW_MS; }), ...told.filter(([k]) => !want.has(k)).map(([k, w]) => [k, { ...w, status: "active" as const }] as const)];
+    if (due.length && !await this.o.shows?.()) { if (told.length) await this.locked(async s => { s.showing = {}; await this.save(); }); return null; }
+    for (const [key, w] of due) {
+      if (!this.on) return null;
+      const over = w.status === "active", since = s.showing[key]?.at;
+      if (!over) await this.locked(async s => { s.showing[key] = { ...w, at: this.now() }; await this.save(); });
+      const r = over && now - since! >= WORKS_MS ? "done" : await working({ person: w.person, thread: w.thread, status: w.status }).catch(() => "later" as const);
+      if (r === "later") {
+        // Not told yet: it is due again.
+        if (!over) await this.locked(async s => { const x = s.showing[key]; if (x) { x.at = 0; await this.save(); } });
+        return backoffMs(++this.missed, this.o.backoff);
+      }
+      this.missed = 0;
+      if (r === "no") { this.hush = this.now() + WORKS_MS; await this.locked(async s => { s.showing = {}; await this.save(); }); return null; }
+      if (over) await this.locked(async s => { delete s.showing[key]; await this.save(); });
+    }
+    const at = Object.values((await this.load()).showing).map(x => x.at);
+    return at.length ? Math.max(0, Math.min(...at) + RENEW_MS - this.now()) : null;
   }
 
   /** Somebody else is chosen: what no agent has yet is handed back, and goes to whoever it is for now. */
@@ -308,7 +380,7 @@ export class AgentChat {
       if (!mine.length) return;
       const last = mine.at(-1)!, words = outcome === "completed" ? turn.answer?.trim() : "", spoke = (s.spoke[agent] ?? []).filter(x => x.at >= turn.began);
       const alone = mine.length === ours.length && mine.every(b => b.person === last.person), posts = alone && !spoke.length && !!words;
-      const line = (b: Batch): Line | null => outcome !== "completed" ? outcome : spoke.some(x => x.thread === b.thread) ? null : posts || spoke.length ? "elsewhere" : words ? "mixed" : "silent";
+      const line = (b: Batch): Line | null => outcome !== "completed" ? b.halt && outcome === "lost" ? "canceled" : outcome : spoke.some(x => x.thread === b.thread) ? null : posts || spoke.length ? "elsewhere" : words ? "mixed" : "silent";
       this.end(s, mine, b => posts && b === last ? { texts: split(words!), done: 0, ...turn.more ? { more: true as const } : {} } : line(b));
       await this.save();
     });
@@ -354,6 +426,7 @@ export class AgentChat {
     if (!a || a.archived) { await this.over(agent, b => !!b.sent, "gone"); return null; }
     const works = a.status === "running" || a.status === "initializing";
     let next = await this.asks(a);
+    this.showing.kick();
     let turns: Turn[] = [];
     try { turns = await this.read(agent); } catch (error) {
       const failed = works ? 0 : (this.unread.get(agent) ?? 0) + 1;
@@ -363,6 +436,8 @@ export class AgentChat {
       await this.over(agent, b => !!b.sent, "lost");
       return next;
     }
+    const again = await this.halts(agent, works, turns);
+    if (again !== null) next = Math.min(next ?? Infinity, again);
     // How these ended isn't written down, only whether words are the last thing in them. The word of one that ended just now is still on its way: so not at first sight.
     for (const t of works ? turns.slice(0, -1) : turns) {
       if (!await this.holds(agent, t)) continue;
@@ -377,11 +452,11 @@ export class AgentChat {
     if (rest.length) next = Math.min(next ?? Infinity, Math.max(this.now() + 100, Math.min(...rest.map(b => b.sent!)) + (this.o.lostMs ?? LOST_MS)));
     return next;
   }
-  private async over(agent: string, which: (b: Batch) => boolean, line: Line): Promise<void> {
+  private async over(agent: string, which: (b: Batch) => boolean, line: Line, /** No agent has it yet. */ early = false): Promise<void> {
     await this.locked(async s => {
-      const all = s.batches.filter(b => b.agent === agent && open(b) && which(b));
+      const all = s.batches.filter(b => b.agent === agent && (open(b) || early) && which(b));
       if (!all.length) return;
-      this.end(s, all, () => line);
+      this.end(s, all, b => b.halt && line === "lost" ? "canceled" : line);
       await this.save();
     });
     this.answering.kick();
@@ -432,12 +507,13 @@ export class AgentChat {
     const b = await this.locked(async s => { const b = s.batches.find(b => b.id === id); if (b && !b.closed) { b.closed = true; await this.save(); } return b && { ...b }; });
     if (!b) return;
     const text = b.text ?? await this.compose(b);
+    if ((await this.load()).batches.find(x => x.id === id)?.halt && b.text === undefined) return this.over(b.agent, x => x.id === id, "canceled", true);
     if (b.text === undefined) await this.locked(async s => { const x = s.batches.find(x => x.id === id); if (x) { x.text = text; s.where = { ...s.where, [b.agent]: { person: b.person, thread: b.thread } }; await this.save(); } });
     await this.o.agents.send(b.agent, text, b.id);
     // Its turn may be over already, and this gone with it.
     await this.locked(async s => { const x = s.batches.find(x => x.id === id); if (x) { x.sent = this.now(); x.parts = []; x.tries = 0; delete x.next; await this.save(); } });
-    // It may be waiting for a permission already.
-    this.watch(b.agent, this.now() + (this.o.lostMs ?? LOST_MS));
+    // It may be waiting for a permission already, or stopped meanwhile.
+    this.watch(b.agent, this.now() + ((await this.load()).batches.find(x => x.id === id)?.halt ? 0 : this.o.lostMs ?? LOST_MS));
   }
   /** The agent isn't there any more. Its messages wait for whoever is chosen next. */
   private async gone(id: string): Promise<void> {
@@ -544,7 +620,7 @@ export class AgentChat {
     const kept = await readJson<State>(this.o.file);
     return this.state ??= { ...empty(), ...kept };
   }
-  private async save(): Promise<void> { await writeFileAtomic(this.o.file, JSON.stringify(this.state)); }
+  private async save(): Promise<void> { await writeFileAtomic(this.o.file, JSON.stringify(this.state)); this.showing.kick(); }
 }
 export const agentChatFile = (directory: string) => join(directory, "agent-chat.json");
 

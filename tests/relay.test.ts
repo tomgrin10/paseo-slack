@@ -39,11 +39,57 @@ test("a person's words reach their computer only, and the answer their chat only
 test("what Slack tells an agent's app besides messages is answered, kept nowhere and wakes nobody", async () => {
   const { t, l, got, thrown } = await dana();
   const event = (e: Record<string, unknown>) => { const whole = JSON.parse(t.message("x")); return JSON.stringify({ ...whole, event_id: `Ev${String(e.type).toUpperCase()}`, event: { user: DANA.user, channel: DANA.dm, event_ts: t.ts(), ...e } }); };
-  for (const body of [event({ type: "app_home_opened", tab: "messages" }), event({ type: "app_home_opened", tab: "home" }), event({ type: "agent_session_stopped", thread_ts: t.ts() })]) {
+  for (const body of [event({ type: "app_home_opened", tab: "messages" }), event({ type: "app_home_opened", tab: "home" }), event({ type: "app_context_changed" })]) {
     assert.equal((await t.post(body)).status, 200); assert.equal((await t.store.list("item:")).size, 0);
   }
   await t.post(t.message("after them")); await until("the message", () => got.length === 1);
   assert.deepEqual([got, thrown(), l.status().state], [["after them"], 0, "connected"]);
+  await t.end();
+});
+
+/** Slack's Stop button, pressed in this person's chat. */
+const stopped = (t: Awaited<ReturnType<typeof team>>, who = DANA, more: Record<string, unknown> = {}) => { const whole = JSON.parse(t.message("x")), ts = t.ts(); return JSON.stringify({ ...whole, event: { type: "agent_session_stopped", user: who.user, channel: who.dm, thread_ts: ts, event_ts: ts, streaming_message_ts: [], ...more } }); };
+async function stops() {
+  const t = await team(), dana: Envelope[] = [], sam: Envelope[] = [], items: string[] = [];
+  const l = await t.join(DANA, async e => { items.push(words(e)); }), other = await t.join(SAM);
+  Object.assign((l as any).o, { onStop: async (e: Envelope) => { dana.push(e); } }); Object.assign((other as any).o, { onStop: async (e: Envelope) => { sam.push(e); } });
+  /** Everything before it has been through the computer's hands once this message is there. */
+  const settled = async () => { const n = items.length; await t.post(t.message(`after ${n}`)); await until("what came after it", () => items.length === n + 1); };
+  return { t, l, dana, sam, items, settled, thrown: () => l.status().thrownAway };
+}
+test("Slack's Stop button reaches the person's own computer only, and is kept nowhere", async () => {
+  const { t, dana, sam, items, settled, thrown } = await stops(), body = stopped(t), before = t.wakes.length;
+  assert.deepEqual(await t.post(body), { status: 200, body: "" }); assert.equal((await t.store.list("item:")).size, 0); assert.doesNotMatch(t.store.dump(), /agent_session_stopped/); assert.equal(t.wakes.length, before);
+  await until("stopped", () => dana.length === 1); assert.deepEqual(dana[0]!.payload, JSON.parse(body)); assert.deepEqual([sam.length, items.length], [0, 0]);
+  const frame = t.got.find(m => m.t === "stop")!; assert.doesNotMatch(JSON.stringify(frame), /agent_session|U0DANA/, "sealed");
+  // In another chat, of somebody who isn't in, or of nobody: answered, and passed on to no one.
+  const n = t.got.filter(m => m.t === "stop").length;
+  for (const b of [stopped(t, { ...DANA, dm: SAM.dm }), stopped(t, { ...DANA, dm: "C0ACME0001" }), stopped(t, { user: "U0NOBODY01", dm: "D0NOBODY01" }), stopped(t, DANA, { user: undefined }), stopped(t, DANA, { channel: 7 })]) assert.deepEqual(await t.post(b), { status: 200, body: "" });
+  await settled(); assert.deepEqual([t.got.filter(m => m.t === "stop").length, dana.length, sam.length, thrown()], [n, 1, 0, 0]);
+  await t.end();
+});
+test("Stop while the computer isn't there: answered, and it doesn't come later", async () => {
+  const { t, l, dana, items } = await stops(); await l.stop();
+  assert.deepEqual(await t.post(stopped(t)), { status: 200, body: "" }); assert.equal((await t.store.list("item:")).size, 0);
+  await t.post(t.message("kept")); await l.start(); await until("back", () => items.includes("kept")); assert.equal(dana.length, 0);
+  await t.end();
+});
+test("a Stop that Slack didn't sign, an old one, one brought twice and another app's do nothing", async () => {
+  const { t, l, dana, settled, thrown } = await stops(), once = stopped(t);
+  await t.post(stopped(t), { secret: "f".repeat(32) }); await until("thrown away", () => thrown() === 1); assert.equal(l.status().lastWhy, "signature");
+  await t.post(stopped(t), { at: t.clock.now - 6 * 60_000 }); await until("thrown away too", () => thrown() === 2); assert.equal(l.status().lastWhy, "time");
+  await t.post(JSON.stringify({ ...JSON.parse(stopped(t)), api_app_id: "A0OTHER001" })); await until("and this", () => thrown() === 3); assert.equal(l.status().lastWhy, "app");
+  await t.post(once); await until("the real one", () => dana.length === 1); await t.post(once); await settled(); assert.deepEqual([dana.length, thrown()], [1, 3]);
+  await t.end();
+});
+test("Slack is told that the app works only in the person's own chat", async () => {
+  const { t, l } = await stops(), ts = t.ts();
+  for (const status of ["processing", "suspended", "active"] as const) await l.working(ts, status);
+  assert.deepEqual(t.slack.statuses, ["processing", "suspended", "active"].map(status => ({ channel_id: DANA.dm, thread_ts: ts, status })));
+  for (const a of [{ thread: "1", status: "processing" }, { thread: ts, status: "done" }, { thread: undefined, status: "active" }, { thread: ts, status: ["active"] }]) await assert.rejects(l.working(a.thread as string, a.status as "active"), /invalid_arguments/);
+  await (l as any).ask({ do: "status", thread: ts, status: "active", channel: SAM.dm, channel_id: SAM.dm }); assert.equal(t.slack.statuses.at(-1)!.channel_id, DANA.dm);
+  const n = t.slack.statuses.length, out = await t.computer("Not in"); await out.join(writeLine(t.line)); await until("a code", () => out.status().state === "joining");
+  await assert.rejects(out.working(ts, "processing")); assert.equal(t.slack.statuses.length, n);
   await t.end();
 });
 

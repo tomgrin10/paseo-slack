@@ -3,7 +3,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir, hostname } from "node:os";
 import { readIfThere, readJson, writeFileAtomic } from "./files-atomic.ts";
-import { readLine, type Back, type Heard, type Keys } from "../shared/relay/protocol.ts";
+import { readLine, type Back, type Heard, type Keys, type Working } from "../shared/relay/protocol.ts";
 import { readInvite } from "../shared/relay/invite.ts";
 import { backoffMs, settled, sleep } from "./backoff.ts";
 import { LineOwner } from "./line-owner/index.ts";
@@ -128,7 +128,7 @@ export class SlackService {
     this.line = new Line({ directory: this.directory, secrets: join(home, "secrets"), base: o.base, now: o.now, allowed: app => this.move.holds(app), relayed: () => relayApi(this.link) });
     this.link = new RelayLink({
       directory: this.directory, name: o.computer ?? hostname().split(".")[0]!, open: o.open, now: o.now, backoff: o.backoff, log: o.log,
-      onEnvelope: (e, about) => this.fromRelay(e, about), onThrown: (why, press) => this.sayThrown(why, press), onBack: (state, back) => { void this.during(this.back(state, back)).catch(error => o.log?.(`who came back from Slack: ${(error as Error)?.name}`)); },
+      onEnvelope: (e, about) => this.fromRelay(e, about), onStop: e => this.stopFromRelay(e), onThrown: (why, press) => this.sayThrown(why, press), onBack: (state, back) => { void this.during(this.back(state, back)).catch(error => o.log?.(`who came back from Slack: ${(error as Error)?.name}`)); },
       onTold: (device, letter, from) => this.door.told(device, letter, from), onNote: letter => this.joiner.got(letter), onOpen: () => { void this.during(this.joiner.next()).catch(error => o.log?.(`joining: ${(error as Error)?.name}`)); },
       onJoined: greeted => { void this.during(this.joined(greeted)).catch(error => o.log?.(`after joining: ${String((error as Error)?.message ?? error).slice(0, 200)}`)); },
       onLive: e => this.menuFromRelay(e),
@@ -163,11 +163,11 @@ export class SlackService {
       read: (m, person, dm) => this.reading ? readHistory(m, dm, { id: person, user: this.reading.users.get(person) ?? "" }, this.reading.known) : null,
       deliver: entry => this.deliver(entry), lane: async entry => laneOf((await this.whose(entry)).who), waiting: entry => this.sayWaiting(entry), refused: entry => this.sayRefused(entry), asideMs: o.asideMs,
     });
-    this.agents = o.agents ?? { get: NO_AGENTS, list: NO_AGENTS, send: NO_AGENTS, turns: NO_AGENTS, refresh: NO_AGENTS };
+    this.agents = o.agents ?? { get: NO_AGENTS, list: NO_AGENTS, send: NO_AGENTS, turns: NO_AGENTS, cancel: NO_AGENTS, refresh: NO_AGENTS };
     this.agentChat = new AgentChat({
       file: agentChatFile(this.directory), agents: this.agents, now: o.now, collect: o.collect, backoff: o.backoff, tellMs: o.tellMs, lostMs: o.lostMs, log: o.log,
       path: (s, name, type) => this.files.named(s.at, FILE_MAX, name, type), hear: o.hear ?? (path => hear(path, { paseoHome: home, log: o.log })),
-      send: i => this.out.send(i), edit: i => this.out.edit(i), link: (dm, ts) => this.addressIn(dm, ts), show: o.show,
+      send: i => this.out.send(i), working: i => this.working(i), shows: () => this.shows(), edit: i => this.out.edit(i), link: (dm, ts) => this.addressIn(dm, ts), show: o.show,
       began: async (agent, person, ts) => { await this.threads.set(person, ts, { kind: "agent", agent, label: (await this.agents.get(agent).catch(() => null))?.title ?? "The agent" }); }, back: d => this.inbox.back(d),
     });
     this.socket = new SlackSocket({
@@ -312,6 +312,21 @@ export class SlackService {
     // "Yes" to a question of yesterday may be the wrong answer today. The buttons are still there.
     if (d.kind === "press" && (this.o.now ?? Date.now)() - happened > PRESS_MS) return this.sayAbout(d.thread ?? d.ts, "This press only reached me now, so I didn't pass it on. If it is still your answer, press again.");
     await this.inbox.take(throughRelay(d, late));
+  }
+  private async stopFromRelay(e: Envelope): Promise<void> {
+    const known = await this.lock.held() ? await this.line.known() : null, read = known && readEnvelope(e, known, true);
+    if (read?.is === "stop") await this.stopThread(read);
+  }
+  /** Slack's Stop button. Only in this person's own chat with the app. */
+  private async stopThread(s: { person: string; dm: string; thread: string; at: string }): Promise<void> { if (await this.inbox.dm(s.person) === s.dm) await this.agentChat.halt(s); }
+  /** Of a team's app only the owner's computer knows whether it is an agent. The others ask, and a no is one. */
+  private async shows(): Promise<boolean> { const i = await this.line.info(); return i.relay ? (await this.share.view()).agent !== false : i.scopes.includes(AGENT_SCOPE); }
+  /** Whether the app works on something, for Slack to show. */
+  private async working({ person, thread, status }: { person: string; thread: string; status: Working }): Promise<"done" | "later" | "no"> {
+    const dm = await this.inbox.dm(person);
+    if (!dm) return "no";
+    try { return await this.line.withApi(async api => { await api.working({ channel_id: dm, thread_ts: thread, status }); return true; }) ? "done" : "later"; }
+    catch (error) { const { code, retry } = refusalOf(error); if (!retry) this.o.log?.(`Slack doesn't show that the agent works: ${code}`); return retry ? "later" : "no"; }
   }
   /** Something came from Slack since the start. */
   private heard = false;
@@ -539,6 +554,7 @@ export class SlackService {
     const read = readEnvelope(e, known);
     if (read.is === "delivery") return this.inbox.take(read.delivery);
     if (read.is === "menu") return this.fromMenu(known, read);
+    if (read.is === "stop") return this.stopThread(read);
     if (read.is !== "stranger") return;
     if (read.code && read.user) {
       const only = Object.entries(await this.readOffers()).filter(([, f]) => f.chat);

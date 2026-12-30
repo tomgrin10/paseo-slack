@@ -64,6 +64,8 @@ This part is new. Its known limits:
   made before has it switched off, and Settings says what to switch on.
 - **An agent in Slack too.** Slack marks the app as an agent and lists it with your other agents. An app that you made before
   can become one: Settings has the steps, and Slack doesn't let you take that back.
+- **Slack shows that the agent works** on your message, if the app is an agent there, and Slack's Stop button stops it. It stops
+  the work your message is in, not what the agent does for others. When another plugin gets your messages, Slack shows neither.
 - **Shown in the chat.** A message from Slack looks like one of yours, with a link to it, and a line says what was posted.
 - **Nothing is lost** while Paseo restarts or your computer sleeps. What you wrote in the last day is read when it is back.
   A button pressed in that time has to be pressed again.

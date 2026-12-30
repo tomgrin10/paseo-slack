@@ -6,7 +6,7 @@ import { CODE_ALPHABET } from "../events.ts";
 import { readJson, writeFileAtomic } from "../files-atomic.ts";
 import { redactAll, SlackError } from "../slack-api.ts";
 import type { Envelope, SocketLike } from "../slack-socket.ts";
-import { aboutItem, aboutLive, CODE_HALF, deviceId, FILES_AT_ONCE, fromBase64, isHalf, makeKeys, PARTS_MORE, PING, PONG, proof, PROTOCOL, publicKeys, random, readLine, sameText, writeLine, sign, unseal, verify, type Ask, type Back, type FromPaseo, type FromRelay, type Keys, type PublicKeys, type Request, type Sealed, type TeamLine } from "../../shared/relay/protocol.ts";
+import { aboutItem, aboutLive, CODE_HALF, deviceId, FILES_AT_ONCE, fromBase64, isHalf, makeKeys, PARTS_MORE, PING, PONG, proof, PROTOCOL, publicKeys, random, readLine, sameText, writeLine, sign, unseal, verify, type Ask, type Back, type FromPaseo, type FromRelay, type Keys, type PublicKeys, type Request, type Sealed, type TeamLine, type Working } from "../../shared/relay/protocol.ts";
 import { check, named, namedView, Seen, type Why } from "./check.ts";
 
 /**
@@ -25,6 +25,8 @@ export type LinkOptions = {
   onEnvelope: (e: Envelope, about: { late: boolean; /** When the person did it, as Slack signed it. */ happened: number }) => Promise<unknown>;
   /** The message menu and its pop-ups, checked already: the answer for Slack. A throw: there is none. */
   onLive?: (e: Envelope) => Promise<Record<string, unknown> | void>;
+  /** Slack's Stop button, checked already. */
+  onStop?: (e: Envelope) => Promise<unknown>;
   /** Something of a joined computer's was thrown away. `press`: a button Slack signed, under a question this computer didn't send. */
   onThrown?: (why: Why, press: Envelope | null) => void;
   /** Once: this computer is one of the team's from now on. `greeted`: the app has written to the person already. */
@@ -286,6 +288,7 @@ export class RelayLink {
         if (m.t === "joined") { if (this.me!.invited) return this.goIn(); if (this.me!.user) { this.status_ = { ...this.status_, state: "connected" }; await this.entered(); } return; }
         if (m.t === "item") { this.taking = this.taking.then(() => this.item(m, () => end("A message couldn't be saved."))); return; }
         if (m.t === "live") { const run = this.question(m).finally(() => this.noting.delete(run)); this.noting.add(run); return; }
+        if (m.t === "stop") { this.letter(() => this.halt(m)); return; }
         if (m.t === "told") { if (this.me!.owner && typeof m.device === "string" && this.o.onTold) this.letter(() => this.o.onTold!(m.device, m.box, typeof m.from === "string" ? m.from.slice(0, 80) : null)); return; }
         if (m.t === "note") { if (this.o.onNote) this.letter(async () => { await this.o.onNote!(m.box); if (this.socket === socket) this.send({ t: "noted", n: m.n }); }); return; }
         if (m.t === "back") { if (typeof m.state === "string") this.o.onBack?.(m.state, backOf(m)); return; }
@@ -311,7 +314,7 @@ export class RelayLink {
       if (!me.user || !me.joined || !me.line.secret || !this.o.onLive) return say({ failed: true });
       let request: Request;
       try { request = JSON.parse(await unseal(me.keys.box, aboutLive(me.id, m.id), m.sealed)) as Request; } catch { this.threw("damaged"); return say({ failed: true }); }
-      const c = await check(request, { secret: me.line.secret, app: me.line.app || null, team: me.line.team, user: me.user, since: me.since }, this.seen, this.now(), true);
+      const c = await check(request, { secret: me.line.secret, app: me.line.app || null, team: me.line.team, user: me.user, since: me.since }, this.seen, this.now(), "menu");
       if (c.ok !== true) { if (!c.ok) this.threw(c.why); return say({ failed: true }); }
       // Before it is asked: the same press never does something twice.
       await this.seen.add(c.number);
@@ -319,6 +322,17 @@ export class RelayLink {
       if (ack?.view) { const view = await namedView(ack.view as Record<string, unknown>); ack = { ...ack, view }; await this.seen.askView(view); }
       say(ack ? { ack } : {});
     } catch (error) { this.o.log?.(`the menu got no answer: ${(error as Error).name}`); try { say({ failed: true }); } catch { /* closed */ } }
+  }
+
+  private async halt(m: Extract<FromRelay, { t: "stop" }>): Promise<void> {
+    const me = this.me!;
+    if (!me.user || !me.joined || !me.line.secret || !this.o.onStop) return;
+    let request: Request;
+    try { request = JSON.parse(await unseal(me.keys.box, aboutLive(me.id, m.id), m.sealed)) as Request; } catch { return this.threw("damaged"); }
+    const c = await check(request, { secret: me.line.secret, app: me.line.app || null, team: me.line.team, user: me.user, since: me.since }, this.seen, this.now(), "stop");
+    if (c.ok !== true) { if (!c.ok) this.threw(c.why); return; }
+    await this.seen.add(c.number);
+    await this.o.onStop(c.envelope);
   }
 
   private async item(m: Extract<FromRelay, { t: "item" }>, stop: () => void): Promise<void> {
@@ -383,6 +397,7 @@ export class RelayLink {
   async openView(trigger: string, view: Record<string, unknown>): Promise<void> { view = await namedView(view); await this.seen.askView(view); await this.ask({ do: "open", trigger, view }); }
   async updateView(id: string, view: Record<string, unknown>, hash?: string): Promise<void> { view = await namedView(view); await this.seen.askView(view); await this.ask({ do: "view", id, view, ...(hash ? { hash } : {}) }); }
   async home(view: Record<string, unknown>): Promise<void> { await this.ask({ do: "home", view }); }
+  async working(thread: string, status: Working): Promise<void> { await this.ask({ do: "status", thread, status }); }
   /** Slack signs a file's name and size, never what is in it: whoever gets it has to be told that nobody checked it. */
   async file(id: string): Promise<{ bytes: Uint8Array; checked: false }> {
     // The relay brings only so many at once: the others wait here.

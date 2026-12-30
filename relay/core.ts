@@ -1,4 +1,4 @@
-import { aboutItem, aboutLive, deviceId, FILES_AT_ONCE, isHalf, PARTS_AT_ONCE, PARTS_MORE, proof, PROTOCOL, publicKeys, random, sameText, seal, sha256, sign, text, toBase64, verify, type Ask, type Back, type Bytes, type FromPaseo, type FromRelay, type Heard, type Jwk, type PublicKeys, type Refused, type Request, type Sealed } from "../shared/relay/protocol.ts";
+import { aboutItem, aboutLive, deviceId, FILES_AT_ONCE, isHalf, PARTS_AT_ONCE, PARTS_MORE, proof, PROTOCOL, publicKeys, random, sameText, seal, sha256, sign, text, toBase64, verify, WORKING, type Ask, type Back, type Bytes, type FromPaseo, type FromRelay, type Heard, type Jwk, type PublicKeys, type Refused, type Request, type Sealed, type Working } from "../shared/relay/protocol.ts";
 import { notSent, popup } from "../shared/relay/popup.ts";
 
 /**
@@ -25,6 +25,8 @@ export type Slack = {
   info(file: string): Promise<FileRecord | null>;
   /** The app's Home tab, as this one person sees it. */
   home(a: { user_id: string; view: Record<string, unknown> }): Promise<void>;
+  /** Whether the app works on something in this thread. Only for an app that is an agent. */
+  status(a: { channel_id: string; thread_ts: string; status: Working }): Promise<void>;
   /** The bytes of a file, from Slack's file host only. */
   file(url: string): AsyncIterable<Uint8Array>;
 };
@@ -108,6 +110,12 @@ export function liveOf(body: string): Raw | null {
   const p = JSON.parse(new URLSearchParams(body).get("payload") ?? "null") as Raw | null;
   return p && typeof p.user?.id === "string" && (LIVE.has(p.type) || p.type === "block_actions" && p.container?.type === "view") && !ofHome(p) ? p : null;
 }
+/** Slack's Stop button, under an agent that works. */
+export function stopOf(body: string): { user: string; dm: string } | null {
+  if (!body.startsWith("{")) return null;
+  const p = JSON.parse(body) as Raw, e: Raw = p.event ?? {};
+  return p.type === "event_callback" && e.type === "agent_session_stopped" && typeof e.user === "string" && typeof e.channel === "string" ? { user: e.user, dm: e.channel } : null;
+}
 type Said = { status: number; body: string; /** What `body` is. */ json?: true };
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const VIEW = /^V[A-Z0-9]{4,30}$/;
@@ -142,17 +150,18 @@ export class Relay {
   async intake(path: string, headers: { timestamp: string | null; signature: string | null }, body: Bytes): Promise<Said> {
     if (!sameText(path, this.o.address)) return { status: 404, body: "" };
     if (body.length > MAX_BODY) return { status: 413, body: "" };
-    let words: string, route: Route | null, menu: Raw | null;
+    let words: string, route: Route | null, menu: Raw | null, stop: ReturnType<typeof stopOf>;
     try {
       words = text(body);
       // Before anything else is looked at: Slack doesn't say that this one is signed.
       if (words.startsWith("{")) { const p = JSON.parse(words) as Raw; if (p.type === "url_verification" && typeof p.challenge === "string") { void this.one(() => this.hears("asked")).catch(() => undefined); return { status: 200, body: p.challenge.slice(0, 200) }; } }
       if (!headers.timestamp || !headers.signature || headers.timestamp.length > 20 || headers.signature.length > 100) return { status: 400, body: "" };
-      menu = liveOf(words);
-      route = menu ? null : routeOf(words, await sha256(body));
+      menu = liveOf(words); stop = stopOf(words);
+      route = menu || stop ? null : routeOf(words, await sha256(body));
     } catch { return { status: 400, body: "" }; }
     const request: Request = { body: toBase64(body), timestamp: headers.timestamp, signature: headers.signature };
     if (menu) try { return await this.pass(menu, request); } catch (error) { this.say(`the menu wasn't passed on: ${(error as Error).name}`); return { status: 500, body: "" }; }
+    if (stop) { await this.halt(stop, request).catch(error => this.say(`a stop wasn't passed on: ${(error as Error).name}`)); return { status: 200, body: "" }; }
     if (!route) return { status: 200, body: "" };
     const r = route;
     try {
@@ -233,6 +242,13 @@ export class Relay {
     const ack = await new Promise<Record<string, unknown> | null | undefined>(done => { timer = setTimeout(() => done(null), LIVE_MS); this.questions.set(n, { device: d.id, done }); c.send({ t: "live", id: n, sealed }); }).finally(() => { clearTimeout(timer); this.questions.delete(n); });
     // Null: no answer. Then Slack says itself that it didn't work.
     return ack === null ? { status: 500, body: "" } : ack ? { status: 200, body: JSON.stringify(ack), json: true } : { status: 200, body: "" };
+  }
+  /** Later it would stop something else, so it isn't kept: a computer that isn't there works on nothing. */
+  private async halt({ user, dm }: { user: string; dm: string }, request: Request): Promise<void> {
+    const id = await this.o.store.get<string>(`person:${user}`), d = id ? await this.device(id) : undefined, c = d && d.dm === dm && this.live.get(d.id);
+    if (!c) return;
+    const n = random(8);
+    c.send({ t: "stop", id: n, sealed: await seal(d.keys.box, aboutLive(d.id, n), JSON.stringify(request)) });
   }
   private said(device: string, m: Extract<FromPaseo, { t: "said" }>): void {
     const q = this.questions.get(m.id);
@@ -442,6 +458,10 @@ export class Relay {
       case "home":
         if (!object(a.view) || a.view.type !== "home" || !Array.isArray(a.view.blocks) || JSON.stringify(a.view).length > MAX_HOME) throw new No("invalid_arguments");
         await (await this.slack()).home({ user_id: d.user, view: { type: "home", blocks: a.view.blocks } });
+        return {};
+      case "status":
+        if (typeof a.thread !== "string" || !TS.test(a.thread) || !WORKING.includes(a.status)) throw new No("invalid_arguments");
+        await (await this.slack()).status({ channel_id: d.dm, thread_ts: a.thread, status: a.status });
         return {};
       case "file": {
         if (typeof a.file !== "string" || !await store.get<Known>(`file:${me}:${a.file}`)) throw new No("file_not_found");

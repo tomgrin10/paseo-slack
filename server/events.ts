@@ -11,6 +11,8 @@ export type Read =
   | { is: "delivery"; delivery: ChatDelivery }
   /** A DM from someone who isn't one of its people (or an edit): `code` when it is a one-time code and nothing else. */
   | { is: "stranger"; user: string | null; dm: string; ts: string; code: string | null }
+  /** Slack's Stop button, under an agent that works in this thread. */
+  | { is: "stop"; person: string; dm: string; thread: string; at: string }
   | { is: "nothing" }
   /** The message menu and its pop-ups: a live question. */
   | { is: "menu"; user: string | null; payload: Record<string, unknown> };
@@ -25,6 +27,7 @@ export function codeIn(text: unknown): string | null {
 
 const NOT_AN_EDIT = new Set(["file_share", "thread_broadcast", "me_message"]);
 type Raw = Record<string, any>;
+const TS = /^\d{1,12}\.\d{1,8}$/;
 
 function messageOf(e: Raw, dm: string, k: Known, person: string): ChatMessage {
   const c = slackContent(e);
@@ -38,6 +41,10 @@ export function readEnvelope(envelope: Envelope, k: Known, words = false): Read 
   const p: Raw = envelope.payload ?? {};
   if (envelope.type === "events_api") {
     const e: Raw = p.event ?? {};
+    if (e.type === "agent_session_stopped") {
+      const person = p.team_id === k.team ? k.people.get(e.user) : undefined;
+      return person && typeof e.channel === "string" && TS.test(e.thread_ts) && TS.test(e.event_ts) ? { is: "stop", person, dm: e.channel, thread: e.thread_ts, at: e.event_ts } : { is: "nothing" };
+    }
     if (e.type !== "message" || e.channel_type !== "im" || typeof e.channel !== "string" || typeof e.ts !== "string") return { is: "nothing" };
     if (!isOwnWords(e, k) || !MEMBER_ID.test(e.user) || e.user === "USLACKBOT") return { is: "nothing" };
     // Someone from another workspace (a shared channel's guest) is nobody here, whatever their id.

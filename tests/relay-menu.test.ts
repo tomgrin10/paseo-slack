@@ -47,9 +47,11 @@ test("a pop-up the computer didn't send, a press from before, one brought twice,
 });
 test("only the two ways: a message never comes as a question, and a question never waits like a message", () => {
   const form = (p: object) => `payload=${encodeURIComponent(JSON.stringify({ user: { id: "U1" }, ...p }))}`, event = JSON.stringify({ type: "event_callback", event_id: "Ev1", event: {} });
-  assert.deepEqual([kindOf(event), kindOf(event, true)].map(Boolean), [true, false]);
-  for (const type of ["message_action", "view_submission", "view_closed", "block_suggestion"]) assert.deepEqual([kindOf(form({ type })), kindOf(form({ type }), true)].map(Boolean), [false, true]);
-  assert.deepEqual([kindOf(form({ type: "block_actions", container: { type: "message" } }), true), kindOf(form({ type: "shortcut" }), true), kindOf(`${form({ type: "message_action" })}&x=1`, true)], [null, null, null]);
+  assert.deepEqual([kindOf(event), kindOf(event, "menu")].map(Boolean), [true, false]);
+  for (const type of ["message_action", "view_submission", "view_closed", "block_suggestion"]) assert.deepEqual([kindOf(form({ type })), kindOf(form({ type }), "menu")].map(Boolean), [false, true]);
+  assert.deepEqual([kindOf(form({ type: "block_actions", container: { type: "message" } }), "menu"), kindOf(form({ type: "shortcut" }), "menu"), kindOf(`${form({ type: "message_action" })}&x=1`, "menu")], [null, null, null]);
+  const stop = JSON.stringify({ type: "event_callback", event_id: "Ev2", event: { type: "agent_session_stopped" } });
+  assert.deepEqual([kindOf(stop), kindOf(stop, "menu"), kindOf(stop, "stop"), kindOf(event, "stop"), kindOf(form({ type: "message_action" }), "stop"), kindOf(form({ type: "block_actions" }), "stop")].map(Boolean), [false, false, true, false, false, false]);
 });
 test("a computer opens a pop-up only with a trigger that came to it, and changes only its own person's", async t => {
   const x = await dana(t), sam = await x.r.join(SAM), first = x.r.menu("message_action"), trigger = JSON.parse(new URLSearchParams(first).get("payload")!).trigger_id as string;

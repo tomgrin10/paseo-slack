@@ -28,6 +28,8 @@ export class FakeAgents implements Agents {
     if (this.lost-- > 0) throw new Error("no answer");
   };
   turns = async (id: string) => { this.up(); if (this.unreadable) throw new Error("no timeline"); return structuredClone(this.history.get(id) ?? []); };
+  readonly canceled: string[] = [];
+  cancel = async (id: string) => { this.up(); this.canceled.push(id); };
   refresh = async (id: string) => { this.up(); this.refreshed.push(id); };
   /** A turn that asked `prompts` and ended with `answer`. Returns its id. */
   turn(agent: string, prompts: (string | null)[], answer: string | null, o: { ended?: boolean; began?: number; more?: boolean } = {}): string {

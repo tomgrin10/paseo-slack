@@ -189,8 +189,8 @@ configuration token, which is copied by hand and lives 12 hours. So the page sav
 
 Slack knows apps that are agents: it marks them and lists them together. The apps made here are such from the start (`slackManifest` in
 `shared/slack.ts`): `features.agent_view`, the permission `assistant:write`, and Slack's Tasks tab switched off, because nothing here fills it.
-Two events come with it. `app_home_opened` is there because Slack's own check of the text asks for it, and `agent_session_stopped` so that
-Slack's Stop button can be used one day without a new permission. Neither does anything yet: both are answered and dropped.
+Two events come with it. `agent_session_stopped` is Slack's Stop button. `app_home_opened` is there because Slack's own check of the text asks
+for it; it is answered and dropped.
 `app_context_changed`, which tells what the person is looking at in Slack, isn't asked for.
 
 - **When Slack refuses it**, the app is made without the agent part, and one sentence says so. "Set it up for me" does that by itself, once
@@ -200,7 +200,16 @@ Slack's Stop button can be used one day without a new permission. Neither does a
   For a team's app the text isn't offered: the relay's address in it isn't kept once the owner is in, and a text without it would cut everybody off.
   The steps use Slack's own switch instead, and the person says when it is done (`agent-done`), because its new token doesn't come here. The page then says whose word that is, and shows the steps again on a press (`agent-not-done`).
 
-Known limits: all of it was tried only with the stand-in for Slack. The names on Slack's page for a team's app are from Slack's documentation.
+- **Slack shows that the agent works** (`agents.sessions.setStatus`; `showDue` in `server/agent-chat.ts`) from when the agent has a message until its
+  answer is in the thread. While it waits for an OK in Paseo, Slack is told that too. What Slack was told is on disk before, so it is also ended
+  after a restart. Slack forgets it after an hour, so it is told again before that. An app that is no agent asks for nothing, and after a refusal
+  it is quiet for an hour. An answer never waits for any of this.
+- **Stop in Slack** stops the turn that a message of this thread is in (`halt`), all of it, and the thread says so. What the agent doesn't have yet it
+  never gets. If the agent is on something else, that goes on: the thread says so, and the message is stopped as soon as its turn runs. What was written after the press goes on.
+
+Known limits: all of it was tried only with the stand-in for Slack. Paseo stops whatever runs, without a way to name the turn: one that ends between
+the look and the stop can cost the next one. When a plugin answers instead of an agent, Slack doesn't show that it works, and Stop does nothing. A team's
+app needs a relay from this version or later. The names on Slack's page for a team's app are from Slack's documentation.
 
 ## Keys and people
 

@@ -71,6 +71,15 @@ export async function chatShots({ slack, call, act, setup, until, sleep, check, 
     slack.say("Tell me when the backup is through"); await answered("The backup is through: 42 files, no errors."); await idle(three);
     slack.fail("chat.postMessage", { error: "restricted_action" }, 1); slack.say("Is the site up?"); await answered("This is done, but Slack didn't take the answer. It is in Paseo."); await idle(three);
 
+    // Slack's Stop button, with a real turn that would go on by itself.
+    slack.scopes.push("assistant:write"); await act({ do: "check" });
+    const wait = slack.say("please wait for the deploy"), told = () => slack.calls.filter(c => c.method === "agents.sessions.setStatus" && c.body.thread_ts === wait).map(c => c.body.status);
+    await until("Slack shows that it works", () => told().includes("processing")); await until("it runs", async () => (await client.fetchAgent(three)).agent.status === "running"); const later = Number(wait) + 1;
+    slack.push("events_api", { type: "event_callback", team_id: "T0ACME0001", event: { type: "agent_session_stopped", user: FAKE_DEVELOPER, channel: slack.posts().at(-1).body.channel, thread_ts: wait, event_ts: later.toFixed(6), streaming_message_ts: [] } });
+    await answered("I was stopped before I had an answer."); await idle(three); await until("Slack shows no work any more", () => told().at(-1) === "active");
+    check(`Slack's Stop button stops the agent's turn (${told().join(", ")})`, (await client.fetchAgent(three)).agent.status === "idle");
+    slack.say("Is the site up?"); await answered(SCRIPT["Is the site up?"][0]); await idle(three);
+
     async function rows(id) { return (await client.fetchAgentTimeline(id, { direction: "tail", limit: 200 })).entries; }
     for (const [name, id] of [["words", one], ["parts", two], ["several", four], ["turns", three]]) await fs.writeFile(join(out, `${name}.json`), JSON.stringify((await rows(id)).map(r => r.item), null, 1));
     const posted = (await rows(one)).filter(r => r.item.type === "plugin" && r.item.pluginId === "slack");
