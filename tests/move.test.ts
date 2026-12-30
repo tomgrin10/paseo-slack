@@ -13,8 +13,8 @@ import { until } from "./support/until.ts";
 
 // The other side is a stand-in made of this plugin's parts, or with PASEO_FOLLOW_UP=<checkout> Follow-up's real code.
 // Every way a move can go, each side in a process of its own. However it ends: one connection, and each message once.
-/** Short where a test waits for the time to be up, long where a move has to work on a slow computer. */
-const TRIAL_MS = 2_000, LONG_MS = 60_000;
+/** Short where a test waits for the time to be up, long where a move has to work on a slow computer. On a very busy one the short one can be up before the step a test is about: MOVE_TRIAL_MS. */
+const TRIAL_MS = Number(process.env.MOVE_TRIAL_MS) || 2_000, LONG_MS = 60_000;
 type Side = "slack" | "follow-up";
 
 class Computer {
