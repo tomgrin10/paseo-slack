@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeFileAtomic } from "../files-atomic.ts";
 import { backState, deviceId, random, sameText, sha256, type Back, type Keys, type PublicKeys, type Sealed } from "../../shared/relay/protocol.ts";
-import { codeOf, isAsked, numberOf, ownerNumber, plain, readLetter, writeInvite, writeLetter, type Team, type ToJoiner, type ToOwner } from "../../shared/relay/invite.ts";
+import { codeOf, isAsked, nameOf, numberOf, ownerNumber, plain, readLetter, writeInvite, writeLetter, type Team, type ToJoiner, type ToOwner } from "../../shared/relay/invite.ts";
 import { readSigned, signInLink, tradeSignIn } from "./signed.ts";
 import type { RelayLink } from "./link.ts";
 import { SlackError } from "../slack-api.ts";
@@ -15,9 +15,12 @@ import { SlackError } from "../slack-api.ts";
 type State = { state: string; until: number };
 type Asks = { id: string; device: string; keys: PublicKeys; name: string; hash: string; r: string; b: string; at: number; a?: string; states: State[]; /** As Slack signed it. */ user?: string; person?: string; /** Slack's answer, until the computer has it. */ token?: string; /** The relay knows it too, and the person was told in Slack. */ told?: true };
 type In = { device: string; keys: PublicKeys; name: string; user: string; person: string; at: number; /** Of the signing secret it was sent, so another one is noticed. */ has: string };
-type File = { version: 1; word: string; /** Of the letters with the secret: a number is never used twice. */ n: number; /** Of the signing secret the links are for. */ key?: string; /** Slack's signed answer about the owner. */ by?: { token: string; name: string }; me?: State; asks: Asks[]; list: In[]; /** Who asked, and when, for the last day. */ lately: { user: string; at: number }[] };
+/** One message to the owner for everybody who asks. It is changed when something happens, so asking again brings no new one for a day. `ts`: it is there. `now`: what it says. `over`: what came of it. */
+type Said = { key: string; device: string; user: string; person: string; name: string; at: number; ts?: string; now?: What; over?: "in" | "no" };
+type What = "asks" | "in" | "no" | "over";
+type File = { version: 1; word: string; /** Of the letters with the secret: a number is never used twice. */ n: number; /** Of the signing secret the links are for. */ key?: string; /** The owner's name, as they wrote it for the links. */ from?: string; /** What the owner heard in Slack about who asks. */ said?: Said[]; /** Slack's signed answer about the owner. */ by?: { token: string; name: string }; me?: State; asks: Asks[]; list: In[]; /** Who asked, and when, for the last day. */ lately: { user: string; at: number }[] };
 export type Asking = { device: string; code: string; person: string; /** How often as this account in the last day, with this one. */ times: number; /** Somebody in with the same name and another account. */ twin: boolean; /** Their computer that goes when this one is let in, from the own list. */ replaces: { name: string; since: number } | null; /** The owner said yes to it, and that broke off on the way: the key may be there already. */ hasKey: boolean };
-export type DoorOptions = { directory: string; link: RelayLink; client: () => Promise<{ app: string; id: string; secret: string } | null>; /** The computer's name. */ base?: string; now?: () => number; log?: (line: string) => void };
+export type DoorOptions = { directory: string; link: RelayLink; client: () => Promise<{ app: string; id: string; secret: string } | null>; /** Tells the owner in their own chat, or changes that message (`ts`). Null: it didn't get there. */ tell?: (m: { key: string; ts: string | null; text: string; open: boolean }) => Promise<string | null>; base?: string; now?: () => number; log?: (line: string) => void };
 const GO_MS = 10 * 60_000, KEEP_MS = 24 * 60 * 60_000, FEW_MS = 10 * 60_000, FEW = 100, /** From one place: a whole office may be behind one. */ FEW_HERE = 20, MAX_ASKS = FEW, LETTER = 12_000;
 const LOOK = "Look again: this computer came with a link, and it is let in only with the code you see beside it.";
 
@@ -37,10 +40,21 @@ export class Door {
   /** Whether a link can be made: Slack gave this computer what it needs to ask who somebody is. */
   async can(): Promise<boolean> { return !!await this.o.client() && !!this.o.link.lineForTeam(); }
   /** What to send. It holds no key; with it somebody can ask to join. */
-  invite(from: string): Promise<string | null> { return this.one(async () => {
-    if (!await this.can()) return null;
+  invite(guess: string): Promise<string | null> { return this.one(async () => {
+    const from = (await this.from(guess))?.name;
+    if (!from || !await this.can()) return null;
     const f = await this.keyed(await this.mine()), l = this.o.link.lineOf()!;
-    return writeInvite({ url: l.url, relayKey: l.relayKey, door: l.door, owner: this.team().owner, app: l.app, team: l.team, name: l.name ?? l.team, from: f.by?.name ?? (plain(from) || "Somebody"), word: f.word });
+    return writeInvite({ url: l.url, relayKey: l.relayKey, door: l.door, owner: this.team().owner, app: l.app, team: l.team, name: l.name ?? l.team, from, word: f.word });
+  }); }
+  /** Whose name the links have. `sure`: the owner wrote it, or Slack said it. Null: they have to be asked first. */
+  async from(guess: string): Promise<{ name: string; sure: boolean } | null> {
+    const f = await this.read(), sure = nameOf(f?.from) || nameOf(f?.by?.name), name = sure || nameOf(guess);
+    return name ? { name, sure: !!sure } : null;
+  }
+  called(name: string): Promise<void> { return this.one(async () => {
+    const from = nameOf(name);
+    if (!from) throw new Error("Write your name first, as your team knows you.");
+    await this.save({ ...await this.mine(), from });
   }); }
   /** The links that are out there are worth nothing from now on. Whoever was asking has to ask with the new one. */
   fresh(): Promise<void> { return this.one(() => this.renew(f => f)); }
@@ -112,11 +126,40 @@ export class Door {
   }); }
   /** The computer gets Slack's answer, the person hears of it in Slack, and the relay puts it on the owner's page. */
   private async vouch(a: Asks): Promise<void> {
-    const f = (await this.read())!, who = f.by?.name ?? "whoever runs this app";
+    const f = (await this.read())!, who = nameOf(f.from) || nameOf(f.by?.name);
     if (a.token) await this.say(a, { t: "signed", id: a.id, token: a.token });
-    await this.o.link.vouch(a.device, a.user!, `The computer "${a.name}" asks to join as you. Isn't it yours? Then tell ${who}.`);
+    await this.o.link.vouch(a.device, a.user!, `The computer "${a.name}" asks to join as you. Isn't it yours? Then tell ${who ? `${who}, ` : ""}the admin of this app.`);
     await this.save({ ...f, asks: f.asks.map(x => x.id === a.id ? { ...x, told: true as const, token: undefined } : x) });
+    this.tellOwner();
   }
+  private telling: Promise<void> = Promise.resolve();
+  /** The owner's own message about everybody who asks, as things are now. What doesn't get there goes out with the next connection. */
+  private tellOwner(): void { this.telling = this.telling.then(() => this.tellNow()).catch(error => { this.o.log?.(`the owner didn't hear who asks: ${error instanceof SlackError ? error.code : (error as Error)?.name}`); }); }
+  /** What is on its way there now. */
+  settled(): Promise<void> { return this.telling; }
+  private async tellNow(): Promise<void> {
+    if (!this.o.tell) return;
+    const todo = await this.one(async () => {
+      const f = await this.read(); if (!f) return [];
+      const now = this.now(), asks = f.asks.filter(a => a.user && a.told), said = (f.said ?? []).filter(s => asks.some(a => a.user === s.user) || now - s.at < KEEP_MS);
+      for (const a of asks) {
+        const i = said.findIndex(s => s.user === a.user), was = said[i], about = { device: a.device, user: a.user!, person: a.person!, name: a.name };
+        if (!was || was.now && was.now !== "asks" && now - was.at >= KEEP_MS) { if (was) said.splice(i, 1); said.push({ ...about, key: `asks:${a.id}`, at: now }); }
+        else said[i] = { ...was, ...about, over: undefined };
+      }
+      if (JSON.stringify(said) !== JSON.stringify(f.said ?? [])) await this.save({ ...f, said });
+      return said.map(s => ({ s, what: (asks.some(a => a.user === s.user) ? "asks" : s.over ?? "over") as What })).filter(x => x.s.now !== x.what);
+    });
+    for (const { s, what } of todo) {
+      const who = `${s.person} ${what === "asks" ? "wants" : "asked"} to join, from the computer ${s.name}.`;
+      // Never said while they waited, and over: nothing to say any more.
+      if (!s.ts && what !== "asks") continue;
+      const ts = await this.o.tell({ key: s.key, ts: s.ts ?? null, open: what === "asks", text: `${who} ${{ asks: "Check the code in Paseo and let them in.", in: "You let them in.", no: "You said no.", over: "That is over: they have to ask again." }[what]}` });
+      if (ts) await this.one(async () => { const f = await this.read(); if (f) await this.save({ ...f, said: f.said?.map(x => x.key === s.key ? { ...x, ts, now: what } : x) }); });
+    }
+  }
+  /** What the owner said to whoever asked from there. */
+  private over(f: File, device: string, over: "in" | "no"): File { return f.said ? { ...f, said: f.said.map(s => s.device === device && !s.over ? { ...s, over } : s) } : f; }
 
   /** What is shown beside somebody who asks. */
   async asking(): Promise<Asking[]> {
@@ -142,7 +185,7 @@ export class Door {
     }
     await this.o.link.approve(device, user);
     // Only now the computer they had before goes: if this breaks off, that one is still in and gets every new key.
-    if (a) { const now = (await this.read())!; await this.save({ ...now, asks: now.asks.filter(x => x.device !== device), list: now.list.filter(x => x.device === device || x.user !== user) }); }
+    if (a) { const now = this.over((await this.read())!, device, "in"); await this.save({ ...now, asks: now.asks.filter(x => x.device !== device), list: now.list.filter(x => x.device === device || x.user !== user) }); this.tellOwner(); }
   }); }
   /** Not let in, or put out. `out`: they were in, so the links that are out there end too, whichever way they came. */
   async remove(device: string, out = false): Promise<void> {
@@ -150,13 +193,14 @@ export class Door {
     if (a) await this.say(a, { t: "no", id: a.id, why: "refused" }).catch(() => undefined);
     await this.one(async () => {
       const f = await this.read(); if (!f) return;
-      const part = (f: File): File => ({ ...f, asks: f.asks.filter(x => x.device !== device), list: f.list.filter(x => x.device !== device) });
+      const part = (f: File): File => ({ ...this.over(f, device, "no"), asks: f.asks.filter(x => x.device !== device), list: f.list.filter(x => x.device !== device) });
       if (out || f.list.some(x => x.device === device)) await this.renew(part); else await this.save(part(f));
     });
+    this.tellOwner();
     await this.o.link.remove(device);
   }
   /** The app has another signing secret: everybody on the own list gets it, sealed for them, and the links from before end. */
-  newKey(): Promise<void> { return this.one(() => this.deliver()); }
+  newKey(): Promise<void> { return this.one(() => this.deliver()).finally(() => this.tellOwner()); }
   /** Another secret than the links were made for, also when Paseo stopped right after it was changed. */
   private async keyed(f: File): Promise<File> {
     const key = await sha256(this.o.link.lineOf()!.secret);
@@ -170,6 +214,7 @@ export class Door {
     await this.deliver();
     const f = (await this.read())!;
     for (const a of f.asks) if (a.user && !a.told) await this.vouch(a);
+    this.tellOwner();
     for (const s of [...f.asks.flatMap(a => a.states), ...(f.me ? [f.me] : [])]) if (s.until > this.now()) { const b = await this.o.link.expect(s.state); if (b.code || b.error) void this.came(s.state, b); }
   }); }
   /** One that can't be reached doesn't stop the others: it is tried again with the next connection. `must`: this one has to get it now. */

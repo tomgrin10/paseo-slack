@@ -5,11 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { liveOf } from "../relay/core.ts";
+import { readEnvelope } from "../server/events.ts";
 import { SlackService } from "../server/service.ts";
 import type { PluginCallResult } from "../server/call-plugin/index.ts";
-import { HOME_OPEN, homeView, OPEN_PAGE, openLink } from "../shared/home.ts";
+import { HOME_OPEN, homeView, OPEN_PAGE, openLink, settingsLink } from "../shared/home.ts";
 import { FakeAgents } from "./support/fake-agents.ts";
-import { FAKE_DEVELOPER, fakeSlack } from "./support/fake-slack.ts";
+import { FAKE_APP, FAKE_DEVELOPER, FAKE_TEAM, fakeSlack } from "./support/fake-slack.ts";
 import { DANA, OWNER, SAM, team } from "./support/team.ts";
 import { until } from "./support/until.ts";
 
@@ -66,9 +67,13 @@ test("a key that Slack doesn't take any more: one try and one line, however long
   c.slack.fail("views.publish", {}, 0); await c.s.agentChanged("agent-one"); await c.s.act({ do: "chat", plugin: null, agent: "agent-one" }); await c.last(/"Site"/);
 });
 test("a look that fails for another reason counts too: the next one is half a minute later", async t => {
-  const c = await computer(t); c.slack.fail("views.publish", { error: "not_enabled" }, 1); await c.pair(); await until("off", async () => (await c.s.setup()).homeOff);
+  const c = await computer(t); c.slack.fail("views.publish", { error: "not_enabled" }, 1_000); await c.pair(); await until("off, and nothing is on its way", async () => (await c.s.setup()).homeOff && !c.s.homeTab["going"]);
   c.slack.fail("views.publish", { error: "internal_error" }, 1_000); const n = c.views().length; c.ahead = 31_000; for (let i = 0; i < 6; i++) { await c.s.setup(); await c.s.homeTab["going"]; }
   assert.equal(c.views().length, n + 1);
+});
+test("a press on the same button in a message is nobody's answer", () => {
+  const known = { app: FAKE_APP, team: FAKE_TEAM.id, bot: "U0BOT00001", people: new Map([[DANA.user, "dana"]]) }, press = (action_id: string) => readEnvelope({ type: "interactive", payload: { type: "block_actions", api_app_id: FAKE_APP, team: { id: FAKE_TEAM.id }, user: { id: DANA.user, team_id: FAKE_TEAM.id }, channel: { id: DANA.dm }, container: { type: "message", message_ts: "1.000001", channel_id: DANA.dm }, actions: [{ action_id, action_ts: "2.000001" }] } } as never, known);
+  assert.equal(press(HOME_OPEN).is, "nothing"); assert.equal(press("theirs").is, "delivery");
 });
 test("a press in the Home tab only opens its link: nobody gets it, and nothing is counted", async () => {
   const press = { type: "block_actions", user: { id: DANA.user }, container: { type: "view", view_id: "V0ACMEHOME" }, view: { type: "home", id: "V0ACMEHOME" }, actions: [{ action_id: HOME_OPEN }] };
@@ -90,11 +95,16 @@ test("on a shared app each computer writes its own person's Home and nobody else
     await until("out", () => dana.status().state === "removed"); await assert.rejects(dana.home(view)); 
   } finally { await t.end(); }
 });
-test("the public page takes one kind of address, and runs nothing but its own few lines", async () => {
+test("a team's app names its admin in the Home tab, as plain text", () => {
+  const last = (admin: Parameters<typeof homeView>[2]) => (homeView({ name: "Site", agent: "a" }, SERVER, admin) as any).blocks.at(-1);
+  assert.deepEqual(last({ name: "Dana" }), { type: "context", elements: [{ type: "plain_text", text: "Dana is the admin of this app.", emoji: false }] }); assert.equal(last("you").elements[0].text, "You're the admin of this app."); assert.equal(last(null).type, "actions"); assert.equal((homeView(null, SERVER, "you") as any).blocks.length, 2);
+});
+test("the public page takes two kinds of address, and runs nothing but its own few lines", async () => {
   const page = await readFile("pages/open/index.html", "utf8"), csp = /Content-Security-Policy" content="([^"]+)"/.exec(page)![1]!, mark = (tag: string) => createHash("sha256").update(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(page)![1]!).digest("base64");
   assert.ok(csp.startsWith("default-src 'none'")); for (const tag of ["style", "script"]) assert.ok(csp.includes(`${tag}-src 'sha256-${mark(tag)}'`), `${tag}: its mark in the page is old`);
   assert.equal(page.match(/https?:\/\/[^"]+/g)!.join(), "https://app.paseo.sh/"); assert.deepEqual((await readdir("pages")).sort(), ["join", "open"]);
   const takes = new RegExp(/if \(\/(.+)\/\.test\(to\)\)/.exec(page)![1]!);
   assert.ok(takes.test(new URL(link("agent-one")).hash.slice(1)));
-  for (const bad of ["", "h/a", "h/a/workspace/b", "h/a/agent/b/c", "h/a/agent/b?x", "//evil.example", "h/a/agent/<b>", "javascript:alert(1)", "h/a/agent/b\nx"]) assert.equal(takes.test(bad), false, bad);
+  assert.ok(takes.test(new URL(settingsLink(SERVER)!).hash.slice(1))); assert.equal(settingsLink("a/b"), null);
+  for (const bad of ["", "settings", "settings/hosts/a", "settings/hosts/a/plugins/other/settings", "settings/hosts/a/plugins/slack/settings/b", "settings/hosts/a/b/plugins/slack/settings", "h/a", "h/a/workspace/b", "h/a/agent/b/c", "h/a/agent/b?x", "//evil.example", "h/a/agent/<b>", "javascript:alert(1)", "h/a/agent/b\nx"]) assert.equal(takes.test(bad), false, bad);
 });

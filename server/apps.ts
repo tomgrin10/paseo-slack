@@ -45,6 +45,8 @@ export class Apps {
     const s: SlackService = new SlackService({
       ...this.o, folder: folderOf(id), offers: this.offers,
       keepWarm: on => { if (on) this.warm.add(id); else this.warm.delete(id); this.o.keepWarm?.(this.warm.size > 0); },
+      // The person, also where the new app is called as the one that runs.
+      ownerName: this.o.ownerName ?? this.o.suggestName,
       ...(beside ? {
         // Called as the one that runs is called, and its messages go to whoever gets them there.
         suggestName: async () => (await this.current.line.info()).name ?? await this.o.suggestName?.() ?? null,

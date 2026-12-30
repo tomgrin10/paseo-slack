@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { readJson, writeFileAtomic } from "../files-atomic.ts";
 import { SlackError } from "../slack-api.ts";
 import { random, sameText, sha256, type PublicKeys, type Sealed } from "../../shared/relay/protocol.ts";
-import { codeOf, numberOf, ownerNumber, proofOf, readInvite, readLetter, writeInvite, writeLetter, type Invite, type Team, type ToJoiner, type ToOwner } from "../../shared/relay/invite.ts";
+import { codeOf, nameOf, numberOf, ownerNumber, proofOf, readInvite, readLetter, writeInvite, writeLetter, type Invite, type Team, type ToJoiner, type ToOwner } from "../../shared/relay/invite.ts";
 import { readSigned, signInLink } from "./signed.ts";
 import type { RelayLink } from "./link.ts";
 
@@ -28,7 +28,13 @@ export class Joiner {
   private readonly o: JoinerOptions; private readonly path: string; private readonly now: () => number;
   private file: File | null | undefined; private sent = { what: "", at: 0 }; private away = false; private line: Promise<unknown> = Promise.resolve();
   constructor(o: JoinerOptions) { this.o = o; this.now = o.now ?? Date.now; this.path = join(o.directory, "invite.json"); }
-  private async read(): Promise<File | null> { return this.file === undefined ? this.file = await readJson<File>(this.path) : this.file; }
+  private async read(): Promise<File | null> {
+    if (this.file !== undefined) return this.file;
+    const f = await readJson<File>(this.path);
+    return this.file = f && { ...f, invite: { ...f.invite, from: nameOf(f.invite.from) } };
+  }
+  /** Who runs the app this computer is in, or is joining: by the link, else by Slack. Null: it says no name, or this computer came with a line. */
+  async admin(): Promise<string | null> { return (await this.read())?.invite.from || null; }
   private async save(f: File): Promise<void> { await writeFileAtomic(this.path, JSON.stringify(f)); this.file = f; }
   async forget(): Promise<void> { await this.line.catch(() => undefined); await rm(this.path, { force: true }); this.file = null; this.away = false; this.sent = { what: "", at: 0 }; }
   /** One change after the other. */
@@ -113,7 +119,7 @@ export class Joiner {
     if (!Number.isSafeInteger(w.n) || w.n <= f.n || w.app !== f.invite.app || w.team !== f.invite.team || w.user !== this.o.link.info()?.user || !/^[0-9a-f]{32}$/.test(w.secret)) return;
     const first = f.n === 0;
     await this.o.link.useSecret(w.secret);
-    await this.save({ ...f, n: w.n, asking: null, invite: { ...f.invite, word: null } });
+    await this.save({ ...f, n: w.n, asking: null, invite: { ...f.invite, from: f.invite.from || nameOf(f.asking?.by?.name), word: null } });
     this.o.onSecret?.(first);
   }
 

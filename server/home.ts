@@ -9,7 +9,7 @@ type File = { version: 1; app: string; user: string; hash: string };
 export type HomeOptions = {
   file: string; server: () => Promise<string | null>;
   /** Whose Home it is and who answers them. Null: nobody is connected. Throws when Paseo can't be asked. */
-  now: () => Promise<{ app: string; user: string; answers: Answers } | null>;
+  now: () => Promise<{ app: string; user: string; answers: Answers; admin?: { name: string } | "you" | null } | null>;
   publish: (user: string, view: Record<string, unknown>) => Promise<unknown>;
   retryMs?: number[]; clock?: () => number; log?: (line: string) => void;
 };
@@ -53,7 +53,7 @@ export class Home {
     try {
       const n = await this.o.now();
       if (!n) return;
-      const was = await readJson<File>(this.o.file).catch(() => null), view = homeView(n.answers, await this.o.server()), hash = createHash("sha256").update(JSON.stringify(view)).digest("hex");
+      const was = await readJson<File>(this.o.file).catch(() => null), view = homeView(n.answers, await this.o.server(), n.admin), hash = createHash("sha256").update(JSON.stringify(view)).digest("hex");
       const mine = was?.app === n.app ? was : null;
       if (mine?.user === n.user && mine.hash === hash && this.offAt === null && !this.dead) return;
       // Somebody else is this computer's person now.

@@ -16,7 +16,7 @@ Whoever has both the secret and the address can write as anybody. So the relay r
 the secret, and the address (a long random part) is in no answer, log or error.
 
 Both halves are with everybody who may manage the Slack app, because its page shows them, and with everybody on the
-Cloudflare account who also has the line. So the join page says: "Whoever runs the app can read what you write to it, and can
+Cloudflare account who also has the line. So the join page says: "The admin of this app can read what you write to it, and can
 write to your agents in your name. Join only if you would let them use your computer."
 
 Set up without a token (below), the owner's Paseo also keeps the app's client secret, in `relay-place.json`. With it, Slack's answer
@@ -155,10 +155,22 @@ What the two computers say to each other goes through the relay as letters, seal
    own of who is in (`door.json`), so the relay can't add anybody to it. Whoever
    is on it and isn't named by the relay is shown too, since every new key goes there.
 
+**The link always says whose it is.** The name is the one the owner wrote, else the one Slack signed when they pressed Allow, else what git
+on their computer calls them, which the page shows in a box to be looked at first. Without any there is no link, and the page (or `do: invite`)
+asks for it. A link from before that has no name: the page says "whoever sent you the link".
+
+**The owner hears of it in Slack** (`Door.tellOwner`): the app writes in the owner's own chat who wants to join and from which computer, with a button
+that opens the plugin's page in Paseo. It has no code and no way to say yes: that chat goes through the relay, and the code is there to notice a relay
+that is in between. The owner's computer writes it, so the relay needs nothing new, and what didn't get there goes out with the next connection.
+It is one message for each Slack account in a day, changed to what came of it, so asking again and again brings no new one. Somebody who comes
+with the line isn't announced: the owner's computer only sees them when the page is open.
+
 A changed signing secret goes the same way to everybody on that list, and the number on it only goes up. One that
 can't be reached doesn't stop the others. Removing somebody makes a new word, however they came: the old link is dead, and so are the
 requests that Slack said nothing about yet. A "no" to somebody who asks doesn't, and the page offers a new link then. When a yes broke off after
 the key went out, the owner's page says that they may have the key already; a "no" then ends the link too, and says to change the key.
+
+The page and the app's Home tab call whoever runs the app "the admin of this app". It is only a word: Slack's own admins are somebody else, and nobody gets more rights by it.
 
 **Nobody can check who runs an app.** The page says that only the link says so. When the owner signed in to the app once, it shows that Slack
 account too, with a link to it, and that names can be chosen freely. It proves no more than that this account signed in: somebody else's

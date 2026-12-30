@@ -38,7 +38,7 @@ function inTeam(r: NonNullable<SetupView["relay"]>): string {
     case "connected": return `Connected to the team's Slack app through the relay at ${r.host}.`;
     case "joining": return r.code ? `${WHERE} shows a one-time code. The user sends it to the app in Slack. ${own}` : `The one-time code ran out. Open a new one with do: code; it shows in ${WHERE}.`;
     case "is-this-you": return `The code came. ${WHERE} now asks the user whether the Slack account is theirs. ${own}`;
-    case "waiting-for-ok": return "Whoever runs the relay has to let this computer in. They see it in their own Paseo, in Settings, Slack.";
+    case "waiting-for-ok": return "The admin of this app has to let this computer in. They see it in their own Paseo, in Settings, Slack.";
     case "removed": case "refused": return `The team's relay doesn't let this computer in. do: code starts over with a new code, or disconnect.`;
     default: return `Not connected to the team's relay at ${r.host}, trying again. ${r.lastError ?? ""}`.trim();
   }
@@ -48,11 +48,11 @@ function joins(j: NonNullable<SetupView["join"]>): string {
   const own = `Only the user can do that, in ${WHERE}.`;
   if (j.wrong) return `Joining the team's Slack app didn't work. ${j.wrong}`;
   switch (j.step) {
-    case "press": return `A link is there, from ${j.from} for ${j.team}. ${WHERE} says who runs that app and what they can do, and the user presses Join with Slack. ${own}`;
-    case "asking": return "The computer of whoever runs the app is being asked. That takes a few seconds. Look again.";
-    case "away": return "The computer of whoever runs the app is off, or its Paseo isn't running. It goes on by itself once it is back.";
+    case "press": return `A link is there${j.from ? `, from ${j.from}` : ""} for ${j.team}. ${WHERE} says ${j.from ? "who the admin of that app is" : "that it names nobody"} and what they can do, and the user presses Join with Slack. ${own}`;
+    case "asking": return "The computer of the admin of this app is being asked. That takes a few seconds. Look again.";
+    case "away": return "The computer of the admin of this app is off, or its Paseo isn't running. It goes on by itself once it is back.";
     case "allow": return `The user presses Open Slack in ${WHERE}, then Allow. ${own}`;
-    default: return `Slack said who the user is. ${WHERE} shows them a short code, and whoever runs the app sees the same one. The two compare it in person or by phone, never in the chat with this app, and then that person lets this computer in.`;
+    default: return `Slack said who the user is. ${WHERE} shows them a short code, and the admin of this app sees the same one. The two compare it in person or by phone, never in the chat with this app, and then that person lets this computer in.`;
   }
 }
 /** The user's own relay for a team. */
@@ -141,7 +141,7 @@ export function slackTools(of: SlackService | Apps) {
         .describe("keys: connect the app. code: a new one-time code while nobody is connected; the user sees it in Settings, you don't. chat, menu: who gets the messages, or the message menu; chat asks first when somebody is chosen already. check: ask Slack again. join: a team's app, with the link or the line somebody sent the user; also the new line after its key was changed. invite: the link that others join the user's own team app with. invite-new: the links from before end. remove: a computer from the user's own team app. share: one app for a team, through a relay on the user's Cloudflare account. share-app: its two keys. share-key: the app has a new signing secret. share-update: a newer version of that relay. share-stop: take the relay down. app-other: use the user's other Slack app that is kept here, when there is one. app-keep: forget that other one. move, move-back, let-go, disconnect, invite-new, remove, share, share-key, share-update and share-stop first say what will happen"),
       plugin: z.string().nullable().optional().describe("For chat and menu: a plugin id, as look lists them, or null for nobody"),
       agent: z.string().max(200).optional().describe("For chat, instead of plugin: the id of the agent that gets the messages, or \"me\" for yourself"),
-      name: z.string().max(80).optional().describe("For name"),
+      name: z.string().max(80).optional().describe("For name: the app's name. For invite: the user's own name as the link says it, when they want another one or none is known"),
       appKeyFile: z.string().optional().describe("For keys: the path of the attached secret with the app-level token (xapp-). Never read the file."),
       botKeyFile: z.string().optional().describe("For keys: the path of the attached secret with the bot token (xoxb-). Never read the file."),
       link: z.string().max(4000).optional().describe("For join: the link somebody sent the user (https://…/join/#…). It holds no key."),
@@ -185,12 +185,14 @@ export function slackTools(of: SlackService | Apps) {
             // Whatever the person has begun there is theirs, also a link that only waits for their press.
             { const { join } = await service.setup(); if (join && !join.wrong && (i.lineFile || join.step !== "press")) return no(`The user is joining an app with a link already. ${joins(join)}`); }
             if (i.link) { await service.joinWith(i.link, true); return done(); }
-            if (!await service.joinFile(i.lineFile!, !!i.confirm)) return ask("This computer is in that app already, and the line has another key. From then on it takes only messages signed with the new key. Do this only if whoever runs the app said they changed it.");
+            if (!await service.joinFile(i.lineFile!, !!i.confirm)) return ask("This computer is in that app already, and the line has another key. From then on it takes only messages signed with the new key. Do this only if the admin of this app said they changed it.");
             return done();
           case "invite": {
-            const link = await service.inviteLink();
+            if (i.name?.trim() && (await service.setup()).share.invite) await service.act({ do: "invite-name", name: i.name });
+            const link = await service.inviteLink(), { share } = await service.setup();
+            if (!link && share.invite && !share.from) return no(`The link says whose app it is, so it needs the user's name. Ask them how their team knows them, and call do: invite again with name.`);
             return link ? { text: `The link to join the user's team app: ${link}\nWhoever gets it opens it, or pastes it in their own Paseo, in ${WHERE}. It holds no key, so it can go into a channel. The user lets each of them in, in ${WHERE}.`, structuredContent: { done: true, link } }
-              : no(`There is no link for this app. ${(await service.setup()).relay?.owner ? `The user copies the line for the team in ${WHERE}, and sends it to people directly.` : "Only whoever runs a team's app can invite others."}`);
+              : no(`There is no link for this app. ${(await service.setup()).relay?.owner ? `The user copies the line for the team in ${WHERE}, and sends it to people directly.` : "Only the admin of a team's app can invite others."}`);
           }
           case "invite-new":
             if (!(await service.setup()).share.invite) return no("There is no link for this app.");

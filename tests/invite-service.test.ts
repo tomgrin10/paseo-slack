@@ -73,7 +73,7 @@ test("the whole way: an agent may bring the link, the person joins, both see one
   assert.deepEqual([(await sam.view()).person, (await sam.view()).connected], [null, false]); assert.equal((await sam.files()).includes(SIGNING), false);
   assert.match((await x.owner.tool({})).text, /Asking to join: "Sam's laptop" \(Sam Example, U0SAM00001\)/);
   await x.owner.s.act({ do: "approve", device: a.device, user: a.user, code: a.link?.code ?? null }); await sam.see("in", v => v.connected && v.person?.user === SAM.user);
-  await until("told in Slack", () => x.cf.slack.posts().some(p => p.channel === SAM.dm && /^Connected\./.test(p.text!)));
+  await until("told in Slack", () => x.cf.slack.posts().some(p => p.channel === SAM.dm && /^You're in\. Dana is the admin of this app\. /.test(p.text!)));
   await sam.s.act({ do: "chat", plugin: null, agent: "agent-one" }); await x.post("Hello there"); await until("the agent has it", () => sam.agents.sent.length === 1); assert.match(sam.agents.sent[0]!.text, /Hello there/);
   assert.equal((await x.owner.see("the name", v => v.relay?.team?.people.find(p => p.user === SAM.user)))!.person, "Sam Example"); assert.deepEqual([(await sam.view()).join, (await sam.view()).relay?.invited], [null, true]);
   // Another key: nothing to paste. Paseo of the owner's stopped right after it was changed.
@@ -116,7 +116,7 @@ test("who runs it is signed by Slack once the owner pressed Allow; the owner's o
   await sam.s.act({ do: "join", line: await x.link() }); await sam.press(); { const by = (await sam.see("the account", v => v.join?.by))!; assert.deepEqual([by.name, by.user, by.url.includes(OWNER.user)], ["Dana Example", OWNER.user, true]); }
   const first = await x.link(); assert.equal((await x.owner.tool({ do: "invite-new" })).structuredContent.needsConfirm, true); assert.equal(await x.link(), first); await x.owner.tool({ do: "invite-new", confirm: true }); assert.notEqual(await x.link(), first);
   await x.owner.s.stop(); const file = join(x.owner.folder, "relay-place.json"), { client: _gone, ...place } = JSON.parse(await readFile(file, "utf8")); await writeFile(file, JSON.stringify(place)); await x.owner.restart();
-  const v = await x.owner.see("connected", v => v.relay?.team && v); assert.equal(v && v.share.invite, false); assert.equal(await x.owner.s.inviteLink(), null); assert.match((await x.owner.tool({ do: "invite" })).text, /copies the line/); assert.match((await sam.tool({ do: "invite" })).text, /Only whoever runs/);
+  const v = await x.owner.see("connected", v => v.relay?.team && v); assert.equal(v && v.share.invite, false); assert.equal(await x.owner.s.inviteLink(), null); assert.match((await x.owner.tool({ do: "invite" })).text, /copies the line/); assert.match((await sam.tool({ do: "invite" })).text, /Only the admin of a team/);
 });
 
 const no = async (f: () => Promise<unknown>) => { try { await f(); return null; } catch (e) { return (e as Error).message; } };
@@ -172,4 +172,35 @@ test("a yes for another computer breaks off, then a no: the one they had stays i
   const seen = (await x.owner.s.setup()).relay!.team!.asking[0]!; assert.deepEqual([seen.link?.hasKey, seen.replaces?.name], [true, "Sam's laptop"]);
   await x.owner.s.act({ do: "remove", device: a.device }); assert.deepEqual((await x.owner.s.door.list()).map(c => c.name), ["Sam's laptop"]);
   await x.owner.s.act({ do: "share-key", secret: NEXT }); await until("the new key", async () => (await sam.files()).includes(NEXT)); assert.equal((await next.files()).includes(NEXT), false);
+});
+
+/** What the app wrote in somebody's own chat, and every change of it. */
+const written = (x: Awaited<ReturnType<typeof rig>>, who = OWNER) => x.cf.slack.said.filter(s => ["/api/chat.postMessage", "/api/chat.update"].includes(s.path) && [who.user, who.dm].includes(String(s.body.channel)) && /to join/.test(String(s.body.text))).map(s => ({ how: s.path.split(".").pop(), text: String(s.body.text), all: JSON.stringify(s.body) }));
+test("a link always says whose it is: without a name there is none, the name is asked for once, and a link from before without one names nobody", async t => {
+  const x = await rig(t), o = (x.owner.s as any).o; o.ownerName = async () => null; o.suggestName = async () => "Acme"; (x.owner.s as any).named = null;
+  assert.equal(await x.owner.s.inviteLink(), null, "the app's name is nobody's"); assert.equal((await x.owner.view()).share.from, null); const r = await x.owner.tool({ do: "invite" }); assert.equal(r.structuredContent.done, false); assert.match(r.text, /needs the user's name/);
+  for (const name of ["", " \u202e ", "Somebody"]) await assert.rejects(x.owner.s.act({ do: "invite-name", name }), /your name/);
+  await x.owner.s.act({ do: "invite-name", name: " Dana  <Example>" }); assert.deepEqual((await x.owner.view()).share.from, { name: "Dana Example", sure: true }); assert.equal(readInvite(await x.link())!.from, "Dana Example");
+  await x.owner.restart(); assert.equal(readInvite(await x.link())!.from, "Dana Example"); const named = (await x.owner.tool({ do: "invite", name: "Dana" })).structuredContent; assert.equal(readInvite(named.link)!.from, "Dana");
+  // Known from this computer: it is there to look at, and not taken for sure.
+  await x.owner.s.stop(); const file = join(x.owner.folder, "door.json"), { from: _named, ...f } = JSON.parse(await readFile(file, "utf8")); await writeFile(file, JSON.stringify(f)); await x.owner.restart(); assert.deepEqual((await x.owner.view()).share.from, { name: "Dana", sure: false });
+  // Slack's word needs no question.
+  await x.allow(await x.owner.s.door.sayWho(), OWNER, { name: "Dana of Acme" }); await x.owner.see("signed", v => v.share.runBy); assert.deepEqual((await x.owner.view()).share.from, { name: "Dana of Acme", sure: true });
+  const sam = await x.paseo("Sam's laptop"); await sam.s.act({ do: "join", line: writeInvite({ ...readInvite(named.link)!, from: "Somebody" }) }); assert.equal((await sam.view()).join!.from, ""); assert.doesNotMatch((await sam.tool({})).text, /Somebody/);
+});
+test("the owner hears in Slack that somebody wants to join: once for each person, without the code and without a way to say yes there, and it says afterwards what came of it", async t => {
+  const x = await rig(t), sam = await x.paseo("Sam's laptop"); await writeFile(join(x.owner.folder, "../../server-id"), "srv_acme"); const { a, code } = await x.asks(sam); await until("told", () => written(x).length === 1);
+  const [m] = written(x); assert.match(m!.text, /^Sam Example wants to join, from the computer Sam's laptop\. Check the code in Paseo and let them in\.$/); assert.equal(m!.all.includes(code as string), false); assert.equal(m!.all.includes(a.device), false);
+  const buttons = (JSON.parse(m!.all).blocks as any[]).flatMap(b => b.elements ?? []); assert.equal(buttons.length, 1); assert.match(buttons[0].url, /open\/#settings\/hosts\/srv_acme\/plugins\/slack\/settings$/);
+  // Again and again: the same message, and no new one.
+  let now = a; for (const n of [1, 2]) { await x.owner.s.act({ do: "remove", device: now.device }); await until("said no", () => /You said no\.$/.test(written(x).at(-1)!.text)); assert.equal(written(x).at(-1)!.all.includes("open/#"), false); await sam.s.act({ do: "disconnect" }); now = (await x.asks(sam)).a; await until(`asks again ${n}`, () => /wants to join/.test(written(x).at(-1)!.text)); }
+  assert.equal(written(x).filter(w => w.how === "postMessage").length, 1);
+  const again = (await x.owner.see("asks", v => v.relay?.team?.asking[0]))!; await x.owner.s.act({ do: "approve", device: again.device, user: again.user, code: again.link!.code }); await until("let in", () => /You let them in\.$/.test(written(x).at(-1)!.text));
+  await until("written down", async () => JSON.parse(await readFile(join(x.owner.folder, "door.json"), "utf8")).said[0].now === "in"); const count = written(x).length; await x.owner.restart(); await x.owner.see("back", v => v.relay?.state === "connected" && v.relay.team); await new Promise(r => setTimeout(r, 300)); assert.equal(written(x).length, count);
+  // The one who is in now hears it from the app, and whose it is.
+  await until("welcome", () => x.cf.slack.posts().some(p => [SAM.user, SAM.dm].includes(String(p.channel)) && /^You're in\. Dana is the admin of this app\. /.test(String(p.text))));
+});
+test("the word to the owner that didn't go out goes out when their Paseo is back", async t => {
+  const x = await rig(t), sam = await x.paseo("Sam's laptop"), out = (x.owner.s as any).out, send = out.send.bind(out); out.send = async (i: any) => /wants to join/.test(i.text) ? { sent: false, ts: null, dm: null, refused: { code: "network", words: "", retry: true } } : send(i);
+  await x.asks(sam); await new Promise(r => setTimeout(r, 200)); assert.equal(written(x).length, 0); await x.owner.restart(); await until("told", () => written(x).length === 1);
 });

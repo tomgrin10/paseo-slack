@@ -240,7 +240,7 @@ export class RelayLink {
         continue;
       }
       this.failures++;
-      this.status_ = { ...this.status_, state: "connecting", lastError: ended !== "old" ? ended : this.me?.owner ? "It is another version than this Paseo expects. Update the relay below." : "It is another version than this Paseo expects. Update this plugin, and ask whoever runs the app to update the relay." };
+      this.status_ = { ...this.status_, state: "connecting", lastError: ended !== "old" ? ended : this.me?.owner ? "It is another version than this Paseo expects. Update the relay below." : "It is another version than this Paseo expects. Update this plugin, and ask the admin of this app to update the relay." };
       const wait = backoffMs(this.failures, this.o.backoff);
       await Promise.race([sleep(wait), new Promise<void>(resolve => { this.wakeUp = resolve; })]);
       this.wakeUp = null;

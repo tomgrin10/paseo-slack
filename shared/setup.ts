@@ -47,7 +47,7 @@ export type QuickView = z.infer<typeof quickView>;
 export const shareView = z.object({
   /** Null: by hand, or done. */ quick: quickView.nullable(), /** The key from Slack still has to be deleted there. ended: it does nothing any more. */ keyLeft: z.object({ ended: z.boolean(), /** Slack may have made an app that isn't used here. */ app: z.boolean() }).nullable(),
   /** The person said they kept it, and since Cloudflare's hour is over it doesn't answer. */ gone: z.boolean(),
-  /** Others can join with a link. Else the line is the way. */ invite: z.boolean(), /** The owner's Slack account signed in to this app: whoever gets a link sees it. */ runBy: z.string().nullable(), /** So many ask with the link that others may not get through. */ crowded: z.boolean(),
+  /** Others can join with a link. Else the line is the way. */ invite: z.boolean(), /** The owner's name, as the link says it. `sure`: they wrote it, or Slack said it. Null: there is no link until they say it. */ from: z.object({ name: z.string(), sure: z.boolean() }).nullable(), /** The owner's Slack account signed in to this app: whoever gets a link sees it. */ runBy: z.string().nullable(), /** So many ask with the link that others may not get through. */ crowded: z.boolean(),
   /** done: nothing came from Slack yet, and nobody knows whether it arrives. */ unheard: z.boolean(),
   state: z.enum(["none", "making", "starting", "app", "done"]), tokenLink: z.string(), /** Where a token is deleted again. */ tokensPage: z.string(), host: z.string().nullable(), trouble: words.nullable(),
   /** To choose from, when the token is for several. */ accounts: z.array(z.object({ id: z.string(), name: z.string() })),
@@ -63,7 +63,7 @@ export type ShareView = z.infer<typeof shareView>;
 /** Joining a team's app with a link (server/relay/joiner.ts). */
 export const joinView = z.object({
   /** press: the person hasn't said yes. asking: the owner's computer is asked. away: it is off. allow: `link` goes to Slack. code: to be compared with what the owner sees. */
-  step: z.enum(["press", "asking", "away", "allow", "code"]), /** Who runs it, as the link says. */ from: z.string(), team: z.string(), /** Of the link, for the press. */ mark: z.string(), /** The account that signed in to the app as the one who runs it. Names can be chosen freely. */ by: z.object({ name: z.string(), user: z.string(), url: z.string() }).nullable(),
+  step: z.enum(["press", "asking", "away", "allow", "code"]), /** Who runs it, as the link says. Empty: it names nobody. */ from: z.string(), team: z.string(), /** Of the link, for the press. */ mark: z.string(), /** The account that signed in to the app as the one who runs it. Names can be chosen freely. */ by: z.object({ name: z.string(), user: z.string(), url: z.string() }).nullable(),
   link: z.string().nullable(), wrong: z.string().nullable(), again: z.boolean(), /** Why the relay isn't there. */ trouble: z.string().nullable(), me: z.object({ user: z.string(), name: z.string() }).nullable(), code: z.string().nullable(),
 });
 export type JoinView = z.infer<typeof joinView>;
@@ -123,6 +123,8 @@ export const actInput = z.discriminatedUnion("do", [
   z.object({ do: z.literal("invite-over") }),
   /** The owner's: the links that are out there end. */
   z.object({ do: z.literal("invite-new") }),
+  /** Their name, as the links say it. */
+  z.object({ do: z.literal("invite-name"), name: z.string().max(80) }),
   z.object({ do: z.literal("approve"), device: z.string().max(100), user: z.string().max(40), /** The code that was on the screen, for somebody with a link. */ code: z.string().max(20).nullable().optional() }),
   // One's own relay. Tokens and keys go where they are needed and are kept nowhere here, but for the signing secret.
   z.object({ do: z.literal("share"), token: z.string().max(400), account: z.string().max(40).optional() }),

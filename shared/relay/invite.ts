@@ -7,10 +7,12 @@ import { fromBase64, hex, sameText, seal, sha256, sign, text, toBase64, unseal, 
 const { subtle } = globalThis.crypto, LABEL = "paseo-slack-invite-1";
 export const JOIN_PAGE = "https://tomgrin10.github.io/paseo-slack/join/";
 /** `word`: whoever has it may ask to join, and nothing more. The relay never sees it. `door`: what the relay itself wants to hear. */
-export type Invite = { url: string; relayKey: string; door: string; owner: PublicKeys; app: string; team: string; name: string; /** Who says they run it. Only the link's word. */ from: string; word: string };
+export type Invite = { url: string; relayKey: string; door: string; owner: PublicKeys; app: string; team: string; name: string; /** Who says they run it. Only the link's word. Empty: it is from before every link had a name. */ from: string; word: string };
 const APP = /^A[A-Z0-9]{6,20}$/, TEAM = /^T[A-Z0-9]{6,20}$/, KEY = /^[\w-]{40,50}\.[\w-]{40,50}$/, HEX = /^[0-9a-f]{32}$/;
 /** A name from somewhere else: one short line, without signs nobody sees and without markup. */
 export const plain = (n: unknown, most = 60): string => String(n ?? "").replace(/\s+/g, " ").replace(/[\p{C}<>&*_~`@"]/gu, "").replace(/ +/g, " ").trim().slice(0, most);
+/** Somebody's name as it stands in a link. Empty for none, and for the word that stood there when nobody was asked. */
+export const nameOf = (n: unknown): string => { const name = plain(n); return name === "Somebody" ? "" : name; };
 export const writeInvite = (i: Invite): string => `${JOIN_PAGE}#${toBase64(utf8(JSON.stringify([1, i.url, i.relayKey, i.door, i.owner.sign, i.owner.box, i.app, i.team, i.name, i.from, i.word]))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
 /** The link, or only what is after its `#`. Null for anything else. */
 export function readInvite(pasted: string): Invite | null {
@@ -22,7 +24,7 @@ export function readInvite(pasted: string): Invite | null {
     const [, url, relayKey, door, ownerSign, ownerBox, app, team, name, from, word] = a as [number, ...string[]] as string[], u = new URL(url!);
     if (u.protocol !== "wss:" && !(u.protocol === "ws:" && u.hostname === "127.0.0.1")) return null;
     if (![relayKey, ownerSign, ownerBox].every(k => KEY.test(k!)) || !/^[\w-]{16,64}$/.test(door!) || !HEX.test(word!) || !APP.test(app!) || !TEAM.test(team!)) return null;
-    return { url: url!, relayKey: relayKey!, door: door!, owner: { sign: ownerSign!, box: ownerBox! }, app: app!, team: team!, name: plain(name, 80) || team!, from: plain(from) || "Somebody", word: word! };
+    return { url: url!, relayKey: relayKey!, door: door!, owner: { sign: ownerSign!, box: ownerBox! }, app: app!, team: team!, name: plain(name, 80) || team!, from: nameOf(from), word: word! };
   } catch { return null; }
 }
 
