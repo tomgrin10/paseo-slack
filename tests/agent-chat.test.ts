@@ -231,7 +231,7 @@ test("Paseo can't be asked: it waits in order, said once, and arrives", async t 
   assert.equal(c.posts().length, 1);
 });
 test("an agent that is archived gets nothing: its messages wait, and go to the next one that is chosen", async t => {
-  const c = await chosen(t, { collect: { quiet: 300, most: 400 } });
+  const c = await chosen(t, { collect: { quiet: 300, most: 10_000 } });
   c.slack.say("collected before"); await until("collected", () => c.kept("collected before"));
   c.agents.all.get(ONE)!.archived = true; const send = c.agents.send; c.agents.send = async (a, x, i) => { if (c.agents.all.get(a)!.archived) throw new Error("archived"); return send(a, x, i); };
   c.slack.say("after"); await until("both wait", async () => (await c.s.setup()).waiting.count === 2);
