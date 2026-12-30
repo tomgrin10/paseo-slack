@@ -20,7 +20,7 @@ export async function sharedShots({ out, slack, cf, act, setup, until, sleep, ch
   const isIn = (s, state) => until(state, async () => (await s()).relay?.state === state);
   /** What the relay posted, with the ts Slack gave it (tests/support/workerd.ts counts the posts and changes). */
   const said = words => cf.slack.said.filter(x => x.path === "/api/chat.postMessage" && JSON.stringify(x.body).includes(words));
-  keys.push(TOKEN, SECRET);
+  keys.push(TOKEN, SECRET); cf.sub = "acme-example"; // the account has its workers.dev name already, or the page asks about it
   const older = (await call("slack.status", { v: 1 })).shared !== true;
   if (older) console.log("an older version of this plugin");
   try {
