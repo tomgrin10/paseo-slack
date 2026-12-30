@@ -99,6 +99,7 @@ export async function teamShots({ at: press, out, slack, cf, act, setup, until, 
     await shot("is-this-you", "slack-is-this-you", ["slack-is-this-you"], undefined, true);
     await box(pages[0].page, "slack-that-is-me").click(); await isIn(here, "connected"); await until("cleared", async () => (await setup()).share.state === "done");
     check("pressing Yes makes them the owner", (await setup()).relay.owner);
+    await shot("make-agent-team", "slack-rows", ["slack-agent", "slack-agent-once"], press("slack-go-agent"), true); await act({ do: "agent-done" }); await until("an agent", async () => (await setup()).agent?.is); await shot("is-agent-team", "slack-rows", ["slack-agent-is"], press("slack-go-agent"));
     await shot("owner", "slack-rows", ["slack-status", "slack-rows"], undefined, true); const team = press("slack-go-team"); await shot("team-alone", "slack-rows", ["slack-invite", "slack-people"], team, true); await shot("team-invite", "slack-rows", ["slack-invite"], press("slack-go-team", "slack-invite-open"));
     /** The first page, opened anew at one of its places. */ const goes = async (...ids) => { await first.goto(first.url()); await box(first, "slack-rows").waitFor(); for (const i of ids) await box(first, i).click(); };
     // Copy brings the line, and no page ever shows it.

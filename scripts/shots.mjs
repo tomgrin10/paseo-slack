@@ -189,6 +189,7 @@ try {
     await id("slack-step-back").click(); await id("slack-made").click(); await id("slack-box-app").waitFor();
   }, true);
   await shot("new-text", "slack-ways", ["slack-manifest"], at("slack-me-open", "slack-manifest-fold"));
+  await shot("no-agent-part", "slack-ways", ["slack-plain", "slack-manifest"], at("slack-me-open", "slack-plain-switch", "slack-manifest-fold"));
   // Without a name Slack takes, the button asks first; a name in other letters says what it becomes.
   await shot("no-name", "slack-ways", ["slack-no-name"], async (page, id) => {
     await me(page, id); await nameIt(page, id, ""); await id("slack-create").click(); await id("slack-no-name").waitFor();
@@ -245,6 +246,10 @@ try {
   await until("nothing waits", async () => (await setup()).waiting.count === 0);
   await shot("connected", "slack-rows", ["slack-status", "slack-rows"], undefined, true);
   await shot("who", "slack-rows", ["slack-who"], at("slack-go-who"), true);
+  // An app from before is no agent in Slack yet: what to do, and what the page says once Slack has the permission.
+  await shot("make-agent", "slack-rows", ["slack-agent", "slack-agent-once"], at("slack-go-agent"), true);
+  slack.scopes.push("assistant:write"); await act({ do: "check" }); await until("an agent", async () => (await setup()).agent?.is);
+  await shot("is-agent", "slack-rows", ["slack-agent-is"], at("slack-go-agent"));
   await shot("help", "slack-rows", ["slack-help-now", "slack-help-steps", "slack-tokens"], at("slack-go-help"), true);
   await shot("drop", "slack-rows", ["slack-drop"], at("slack-go-drop"), true);
   await shot("drop-mine", "slack-rows", ["slack-drop-now"], at("slack-go-drop", "slack-drop-now-go"), true);

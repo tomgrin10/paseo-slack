@@ -62,6 +62,8 @@ This part is new. Its known limits:
 - **A thread stays with whoever is in it.** Choose another agent for new messages, and the old threads go on as they were.
 - **The Home tab says who answers.** At the top of the chat in Slack: the agent's name, and "Open in Paseo". An app that you
   made before has it switched off, and Settings says what to switch on.
+- **An agent in Slack too.** Slack marks the app as an agent and lists it with your other agents. An app that you made before
+  can become one: Settings has the steps, and Slack doesn't let you take that back.
 - **Shown in the chat.** A message from Slack looks like one of yours, with a link to it, and a line says what was posted.
 - **Nothing is lost** while Paseo restarts or your computer sleeps. What you wrote in the last day is read when it is back.
   A button pressed in that time has to be pressed again.
@@ -76,8 +78,8 @@ already, it can move here with one press, and back, once your Follow-up can hand
 
 - **It answers one person**: you. Messages from anybody else are ignored and not kept. With a team's app, your Paseo gets only what you write.
 - The app asks for `chat:write`, `im:history` and `files:read`: your own chat with it. It can't read your channels or your
-  other chats. `commands` is added only when a plugin puts something into Slack's message menu;
-  a team's app always asks for it.
+  other chats. `assistant:write` is what Slack asks of an app that is an agent. `commands` is added only when a plugin puts
+  something into Slack's message menu; a team's app always asks for it.
 - With an app of your own it connects out to Slack, and nothing goes to any other service. Nothing on your computer is opened to the
   internet, with a team's app neither.
 - **With a team's app** the messages, answers and files go through the relay, on the Cloudflare account of the admin of the app. They

@@ -185,6 +185,24 @@ step's box is still taken for what it is.
 The app's picture is optional and comes after all that. Slack has a call for it (`apps.icon.set`), but only for an app
 configuration token, which is copied by hand and lives 12 hours. So the page saves the picture and opens the app's page.
 
+## An agent in Slack's eyes
+
+Slack knows apps that are agents: it marks them and lists them together. The apps made here are such from the start (`slackManifest` in
+`shared/slack.ts`): `features.agent_view`, the permission `assistant:write`, and Slack's Tasks tab switched off, because nothing here fills it.
+Two events come with it. `app_home_opened` is there because Slack's own check of the text asks for it, and `agent_session_stopped` so that
+Slack's Stop button can be used one day without a new permission. Neither does anything yet: both are answered and dropped.
+`app_context_changed`, which tells what the person is looking at in Slack, isn't asked for.
+
+- **When Slack refuses it**, the app is made without the agent part, and one sentence says so. "Set it up for me" does that by itself, once
+  (`server/relay/make-app.ts`); by hand a press on "Make it without the agent part" changes the text.
+- **An app from before** stays as it is. "Make it an agent" in Settings has the steps and says first that Slack doesn't let you take it back, and that it
+  needs one new permission, so a new install. An app of one's own gets its whole new text to paste, and what its token may do says when it is done.
+  For a team's app the text isn't offered: the relay's address in it isn't kept once the owner is in, and a text without it would cut everybody off.
+  The steps use Slack's own switch instead, and the person says when it is done (`agent-done`), because its new token doesn't come here.
+
+Known limits: all of it was tried only with the stand-in for Slack. The names on Slack's page for a team's app are from Slack's documentation. Slack may
+list agents in other places too, such as a phone's own share list; whether this app shows up there wasn't tried, so no text here promises it.
+
 ## Keys and people
 
 Two files, 0600, read by `server/line.ts` alone. A key is never returned, logged, or put in an error, and is cut out of

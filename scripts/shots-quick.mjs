@@ -51,7 +51,10 @@ export async function quickShots({ at: press, slack, cf, act, setup, until, chec
   check("the key's box is empty once it is sent, also when Slack says no", await box(first, "slack-quick-key").inputValue() === "");
   await shot("quick-again", null, ["slack-quick-again"]);
   await box(first, "slack-quick-again").click(); await step("allow"); await until("the link", async () => (await setup()).share.quick?.allow); await shot("quick-allow", "slack-quick-allow", ["slack-quick-account"], undefined, true);
-  await box(first, "slack-quick-not-me").click(); await step("key"); await shot("quick-not-me", "slack-quick-key", ["slack-quick-not-mine", "slack-once-key"]); slack.strong.ended = false; await act({ do: "quick-app", key: STRONG }); await step("allow"); await until("the link", async () => (await setup()).share.quick?.allow);
+  await box(first, "slack-quick-not-me").click(); await step("key"); await shot("quick-not-me", "slack-quick-key", ["slack-quick-not-mine", "slack-once-key"]); slack.strong.ended = false;
+  // This workspace doesn't take an agent: the app is made all the same, without it.
+  slack.fail("apps.manifest.create", { error: "invalid_manifest", errors: [{ message: "is not allowed", pointer: "/features/agent_view" }] });
+  await act({ do: "quick-app", key: STRONG }); await step("allow"); await until("the link", async () => (await setup()).share.quick?.allow); await shot("quick-plain", "slack-quick-allow", ["slack-quick-plain"], undefined, true);
   const back = async (user, code) => { const state = new URL((await setup()).share.quick.allow).searchParams.get("state"); slack.strong.codes.set(code, { user }); const r = await fetch(cf.here(`https://${cf.script}.${cf.sub}.workers.dev/back?state=${state}&code=${code}`)); return r.text(); };
   await back(DANA.user, "wrong"); await until("somebody else", async () => (await setup()).share.quick?.wrong && (await setup()).share.quick.allow); await shot("quick-somebody-else", "slack-quick-allow-wrong", ["slack-quick-allow-wrong"]);
   await shot("quick-allow-hand", null, ["slack-quick-3"], async (_page, id) => { await id("slack-quick-allow-hand").click(); await id("slack-quick-bot").waitFor(); });
