@@ -569,12 +569,16 @@ export class SlackService {
     this.away.set(plugin, { since, last: now });
     return now - since;
   }
+  /** The app is run by somebody else, who could write in this person's name (docs/relay.md). */
+  private theirs(relay: boolean): boolean { return relay && !this.link.status().owner; }
   private readonly away = new Map<string, { since: number; last: number }>();
   private async hand(d: ChatDelivery, to: Target): Promise<void> {
     if (to.kind === "agent") return this.toAgent(d, to.agent, to.label);
     const offer = (await this.readOffers())[to.plugin];
     if (!offer?.chat) throw new Away(`${to.plugin} doesn't take messages.`);
-    const r = await this.o.call(to.plugin, offer.chat, await this.files.hide(d), 25_000);
+    // Looked at now, not when it came: what was switched off meanwhile doesn't count any more.
+    const unproven = this.theirs((await this.line.info()).relay) && !(await this.line.person(d.person.id))?.counts;
+    const r = await this.o.call(to.plugin, offer.chat, { ...await this.files.hide(d), ...(unproven ? { unproven: true } : {}) }, 25_000);
     if (r.status !== "absent") this.away.delete(to.plugin);
     if (r.status === "absent") throw new Away(`${offer.label} isn't running.`);
     // It answered, with an error of its own or with something else than "saved": it is there, and it refuses this one.
@@ -655,7 +659,7 @@ export class SlackService {
   private state(): SetupView["state"] { const { state } = this.link.status(); return state === "off" || state === "connected" ? state : this.link.out() ? "unauthorized" : "backoff"; }
   async status() {
     const [i, p, on] = [await this.line.info(), await this.line.person(), await this.line.connected()];
-    return { v: 1 as const, shared: true as const, connected: on, state: i.relay ? this.state() : this.socket.status().state, app: on ? i.app : null, team: on ? i.team?.id ?? null : null, scopes: on ? i.scopes : [],
+    return { v: 1 as const, shared: true as const, counts: !this.theirs(i.relay) || !!p?.counts, connected: on, state: i.relay ? this.state() : this.socket.status().state, app: on ? i.app : null, team: on ? i.team?.id ?? null : null, scopes: on ? i.scopes : [],
       person: p && { id: p.id, user: p.user, team: p.team, dm: await this.inbox.dm(p.id) }, chat: p?.chat?.kind === "plugin" ? p.chat.plugin : null, agent: p?.chat?.kind === "agent" ? p.chat.agent : null, menu: p?.menu?.plugin ?? null };
   }
 
@@ -688,7 +692,7 @@ export class SlackService {
       name, manifest: manifestText(name, wantsMenu), createLink: createLink(name, wantsMenu),
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
         why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
-      code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, menu: there(p?.menu ?? null), offers: list,
+      code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, answersCount: this.theirs(i.relay) && c?.kind === "plugin" ? !!p?.counts : null, menu: there(p?.menu ?? null), offers: list,
       join, relay, share: { quick, invite, runBy: await this.door.who(), crowded: this.door.crowded(), keyLeft: await this.quick.keyLeft(), gone: sh.gone, unheard: sh.unheard, install: sh.app && appPages(sh.app.id).install, state: sh.state, tokenLink: TOKEN_LINK, tokensPage: TOKENS_PAGE, host: sh.host, late: sh.late, answered: sh.answered, slack: this.fromSlack(sh.heard), quiet: sh.state === "app" && relay?.state === "joining" && !!this.link.codeAt() && (this.o.now ?? Date.now)() - this.link.codeAt()! > QUIET_MS, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], createLink: sh.address && createLink(name, true, sh.address), manifest: sh.address && manifestText(name, true, sh.address), update: await this.share.newer(this.asking.version) }, homeOff: on && !!p && this.homeTab.off() && (!i.relay || !!relay?.owner), menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
     };
   }
@@ -800,6 +804,11 @@ export class SlackService {
         if (chat?.kind === "agent") void this.agentChat.giveTools(chat.agent);
         void this.during(this.homeTab.show());
         return;
+      }
+      case "answers-count": {
+        const p = await this.line.person();
+        if (!p || p.chat?.kind !== "plugin" || !this.theirs((await this.line.info()).relay)) throw new Error("There is nothing to decide here: this is for a plugin that gets your messages through somebody else's app.");
+        return this.line.count(p.id, a.yes);
       }
       case "let-go": return this.inbox.letGo();
       case "menu":

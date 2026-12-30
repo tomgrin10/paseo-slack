@@ -220,3 +220,22 @@ test("removed by the owner, then in another team's app: the old one's record goe
   assert.equal(x.s.link.info()!.app, "A0OTHERAPP1");
   assert.deepEqual(await x.s.owner.read(x.r.line.app), { state: "none" });
 });
+test("on somebody else's app what is written proves nothing to a plugin, until the person says that it counts", async t => {
+  const x = await dana(t), last = async (words: string) => { const n = x.got.length; await x.r.post(x.r.message(words)); await until("taken", () => x.got.length === n + 1); return x.got.at(-1).unproven; };
+  for (const plugin of ["helper", "other"]) await x.s.take(plugin, { label: "Helper", chat: "helper.take", menu: null });
+  await x.join(); const view = async () => (await x.s.setup()).answersCount;
+  assert.equal(await view(), null, "nobody is chosen"); await assert.rejects(x.s.act({ do: "answers-count", yes: true }), /nothing to decide/);
+  await x.s.act({ do: "chat", plugin: "helper" }); assert.equal(await view(), false); assert.equal((await x.s.status()).counts, false); assert.equal(await last("One"), true);
+  await x.s.act({ do: "answers-count", yes: true }); assert.equal(await view(), true); assert.equal((await x.s.status()).counts, true); assert.equal(await last("Two"), undefined);
+  await x.s.stop(); x.s = x.make(); await x.s.start(); assert.equal(await last("Three"), undefined, "a restart keeps it");
+  const sent = await x.s.send({ key: "q", text: "Ship it?", thread: null, blocks: [{ type: "actions", elements: [{ type: "button", action_id: "a", value: "yes", text: { type: "plain_text", text: "Yes" } }] }] }), press = () => x.r.post(x.r.press("yes", sent.ts!, x.r.slack.posts.find(p => p.ts === sent.ts)!.blocks));
+  await press(); await until("pressed", () => x.got.length === 4); assert.deepEqual([x.got[3].kind, x.got[3].unproven], ["press", undefined]);
+  await x.s.act({ do: "answers-count", yes: false }); await press(); await until("pressed again", () => x.got.length === 5); assert.deepEqual([x.got[4].kind, x.got[4].unproven], ["press", true]);
+  await x.s.act({ do: "answers-count", yes: true }); await x.s.act({ do: "chat", plugin: "other" }); assert.equal(await view(), false, "said for one plugin, not for the next");
+  await x.s.act({ do: "answers-count", yes: true }); await x.s.act({ do: "chat", plugin: "other" }); assert.equal(await view(), true, "the same one again");
+  await x.s.act({ do: "chat", plugin: null, agent: "agent-one" }); assert.equal(await view(), null);
+  await x.s.act({ do: "chat", plugin: "helper" }); assert.equal(await view(), false);
+});
+test("no agent tool says that somebody's answers count", async () => {
+  assert.doesNotMatch(await readFile(new URL("../server/tools.ts", import.meta.url), "utf8"), /answers-count|answersCount/);
+});

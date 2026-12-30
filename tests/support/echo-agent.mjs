@@ -37,6 +37,8 @@ async function opened(session, list) {
   for (const s of servers.get(session)) try { names.push(...await (await mcp(s)).tools()); } catch (e) { names.push(`error: ${e.message}`); }
   appendFileSync(process.env.ECHO_LOG, JSON.stringify({ session, tools: names.filter(x => /slack|error/.test(x)) }) + "\n");
 }
+/** What it does for a message: found by its first line, or for one from Follow-up, which puts lines of its own first, by the last line that is one. */
+const scripted = (all, text) => all[text.startsWith("Slack, from ") ? text.split("\n").map(l => l.replace(/^\[voice \d+:\d\d\] /, "")).findLast(l => all[l]) ?? "" : text.split("\n")[0]];
 const waits = new Map();
 const permission = sessionId => new Promise(ok => { const id = `ok-${++n}`; waits.set(id, ok); out({ id, method: "session/request_permission", params: { sessionId, toolCall: { toolCallId: id, title: "Touch the site", kind: "execute", status: "pending" }, options: [{ optionId: "yes", name: "Allow", kind: "allow_once" }, { optionId: "no", name: "Reject", kind: "reject_once" }] } }); });
 async function on(m) {
@@ -48,7 +50,7 @@ async function on(m) {
   if (m.method !== "session/prompt") return {};
   const whole = p.prompt.map(b => b.text ?? "").join("\n").trim(), text = whole.split(/\n+\[From Slack/)[0].replace(/^From Slack:\n/, ""), say = t => out({ method: "session/update", params: { sessionId: p.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t } } } });
   stopped.delete(p.sessionId);
-  const steps = existsSync(process.env.ECHO_SCRIPT ?? "") ? JSON.parse(readFileSync(process.env.ECHO_SCRIPT, "utf8"))[text.split("\n")[0]] : null;
+  const steps = existsSync(process.env.ECHO_SCRIPT ?? "") ? scripted(JSON.parse(readFileSync(process.env.ECHO_SCRIPT, "utf8")), text) : null;
   for (const step of steps ?? []) {
     if (typeof step === "string") say(step);
     else { const toolCallId = `t-${++n}`, update = u => out({ method: "session/update", params: { sessionId: p.sessionId, update: { toolCallId, ...u } } }); update({ sessionUpdate: "tool_call", title: step.tool, kind: "other", status: "in_progress" }); if (step.args) await tool(p.sessionId, step.tool, step.args).catch(e => appendFileSync(process.env.ECHO_LOG, JSON.stringify({ tools: [], failed: e.message }) + "\n")); else await new Promise(r => setTimeout(r, 150)); update({ sessionUpdate: "tool_call_update", status: "completed" }); }

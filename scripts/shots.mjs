@@ -6,6 +6,7 @@
 // With --team it takes pictures of one app for a team instead: sharing one and joining one (scripts/shots-team.mjs), with a stand-in for Cloudflare.
 // With --quick, of the same without a token: a press at Cloudflare and one key from Slack (scripts/shots-quick.mjs).
 // With --invite, of joining with a link, on both sides (scripts/shots-invite.mjs).
+// With --shared <folder> (a built Follow-up), of one shared app and Follow-up as the one who gets the messages (scripts/shots-shared.mjs). --slack <folder>: this plugin from there instead, such as an older one.
 // Needs PLAYWRIGHT_CORE (a playwright-core folder), CHROMIUM (a browser binary) and the Paseo CLI (0.21 or newer) on PATH.
 // Its Paseo has a temporary home, a port of its own and one agent provider, which only repeats (tests/support/echo-agent.mjs). Follow-up is a stand-in built here from
 // tests/support/fake-follow-up.ts: the real one has no handover yet. All names, ids and keys are invented.
@@ -21,27 +22,28 @@ import { chatShots } from "./shots-chat.mjs";
 import { teamShots } from "./shots-team.mjs";
 import { quickShots } from "./shots-quick.mjs";
 import { inviteShots } from "./shots-invite.mjs";
+import { sharedShots } from "./shots-shared.mjs";
 import { fakeCloudflare } from "../tests/support/fake-cloudflare.ts";
 import { FAKE_APP, FAKE_DEVELOPER, FAKE_DM, FAKE_TEAM, dmEvent, fakeSlack, pressPayload } from "../tests/support/fake-slack.ts";
 
 const exec = promisify(execFile), sleep = ms => new Promise(r => setTimeout(r, ms));
 const arg = name => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
 const out = resolve(arg("--out") ?? "shots"), secret = process.argv.includes("--password") ? "an-invented-password" : null, only = secret ? [] : arg("--only")?.split(",") ?? null;
-const chat = process.argv.includes("--chat"), guide = process.argv.includes("--guide"), quick = process.argv.includes("--quick"), invite = process.argv.includes("--invite"), beside = arg("--with")?.split(",").map(d => resolve(d)) ?? [];
+const chat = process.argv.includes("--chat") || process.argv.includes("--shared"), guide = process.argv.includes("--guide"), quick = process.argv.includes("--quick"), invite = process.argv.includes("--invite"), shared = arg("--shared"), beside = [shared, ...arg("--with")?.split(",") ?? []].filter(Boolean).map(d => resolve(d));
 const repo = resolve(import.meta.dirname, "..");
 await fs.mkdir(out, { recursive: true });
 const root = await fs.mkdtemp(join(tmpdir(), "paseo-slack-shots-")), home = join(root, "paseo"), user = join(root, "user");
 await fs.mkdir(home, { recursive: true }); await fs.mkdir(user, { recursive: true });
 const port = await new Promise(done => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => done(p)); }); });
 const paseo = realpathSync(process.env.PATH.split(delimiter).map(d => join(d, "paseo")).find(p => { try { return realpathSync(p); } catch { return false; } }));
-const slack = await fakeSlack(), team = process.argv.includes("--team") || quick || invite, cf = team ? await fakeCloudflare() : null;
+const slack = await fakeSlack(), team = process.argv.includes("--team") || quick || invite || !!shared, cf = team ? await fakeCloudflare() : null;
 const hashed = secret && (() => { const load = createRequire(paseo); return createRequire(load.resolve("@getpaseo/server"))("bcryptjs").hashSync(secret, 12); })();
 await fs.writeFile(join(user, ".gitconfig"), "[user]\n\tname = Dana Example\n");
 await fs.writeFile(join(root, "host.cjs"), 'const os = require("node:os"); os.hostname = () => "dev-box"; require("node:module").syncBuiltinESMExports();\n');
 await fs.writeFile(join(home, "config.json"), JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}`, ...(hashed ? { auth: { password: hashed } } : {}), relay: { enabled: false }, mcp: { enabled: true, injectIntoAgents: true }, browserTools: { enabled: false } }, features: { webUi: { enabled: true } }, agents: { providers: { claude: { enabled: false }, codex: { enabled: false }, echo: { extends: "acp", label: "Echo", command: [process.execPath, join(repo, "tests/support/echo-agent.mjs")], env: { ECHO_LOG: join(root, "echo.log"), ECHO_GO: join(root, "go"), ECHO_SCRIPT: join(root, "script.json"), ECHO_FREE: join(root, "free") } } } } }));
 // Nothing of the caller's session but its PATH: no agent id, password, sign-in or home.
 const env = { PATH: process.env.PATH, LANG: "C.UTF-8", TMPDIR: tmpdir(), HOME: user, XDG_CONFIG_HOME: join(user, ".config"), CLAUDE_CONFIG_DIR: join(user, ".claude"), CODEX_HOME: join(user, ".codex"), PASEO_HOME: home, PASEO_SERVER_ID: "srv_slackshots", ...(arg("--log") ? { PASEO_LOG_LEVEL: arg("--log") } : {}), PASEO_RELAY_ENABLED: "false", PASEO_WEB_UI_ENABLED: "true",
-  PASEO_DICTATION_ENABLED: "false", PASEO_VOICE_MODE_ENABLED: "false", DBUS_SESSION_BUS_ADDRESS: "disabled:", PASEO_SLACK_API: slack.base, ...(cf ? { PASEO_SLACK_CLOUDFLARE: cf.base, PASEO_SLACK_STEADY_MS: "20000" } : {}), NODE_OPTIONS: `--require ${join(root, "host.cjs")}` };
+  PASEO_DICTATION_ENABLED: "false", PASEO_VOICE_MODE_ENABLED: "false", DBUS_SESSION_BUS_ADDRESS: "disabled:", PASEO_SLACK_API: slack.base, ...(shared ? { FOLLOW_UP_SLACK_API: slack.base } : {}), ...(cf ? { PASEO_SLACK_CLOUDFLARE: cf.base, PASEO_SLACK_STEADY_MS: "20000" } : {}), NODE_OPTIONS: `--require ${join(root, "host.cjs")}` };
 const log = openSync(join(out, "daemon.log"), "w");
 const daemon = spawn("paseo", ["daemon", "run", "--home", home], { env, stdio: ["ignore", log, log], detached: true });
 const kill = signal => { try { process.kill(-daemon.pid, signal); } catch { /* gone */ } };
@@ -97,7 +99,7 @@ let browser, client;
 try {
   await until("the daemon", () => cli("plugin", "ls"), 90_000);
   const pack = join(root, "pack"); await fs.mkdir(pack);
-  const [{ filename }] = JSON.parse((await exec("npm", ["pack", "--json", "--pack-destination", pack], { cwd: repo })).stdout);
+  const [{ filename }] = JSON.parse((await exec("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", pack], { cwd: resolve(arg("--slack") ?? repo) })).stdout);
   await exec("tar", ["-xzf", join(pack, filename), "-C", pack]);
   for (const at of [join(pack, "package"), ...chat ? beside : [await standIn(), await menuStandIn()]]) await cli("plugin", "install", at);
   const load = createRequire(paseo), { DaemonClient } = load("@getpaseo/client/internal/daemon-client");
@@ -151,6 +153,7 @@ try {
   const check = (what, ok) => { results.push({ check: what, ok: !!ok }); console.log(ok ? "ok  " : "FAIL", what); };
 
   states: {
+  if (shared) { await sharedShots({ out, slack, cf, call, act, setup, until, sleep, check, shot, keys, client, root, home, pages, port, results }); break states; }
   if (chat) { await chatShots({ slack, call, act, setup, until, sleep, check, results, pages, client, cli, root, home, port, out, exec }); break states; }
   if (quick) { await quickShots({ out, slack, cf, act, setup, until, check, shot, keys, call, home, pages, cli, root, exec }); break states; }
   if (invite) { await inviteShots({ out, slack, cf, act, setup, until, check, shot, keys, call, home, pages, cli, root }); break states; }

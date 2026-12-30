@@ -308,7 +308,10 @@ script, and a test fails while it is old. `tests/cloudflare.test.ts` runs them i
   who was removed, until the key is changed
 - write to people **as the app**, also misleading words or pictures right around a real question. If it
   asks a made-up question and the person answers "yes" in words, that "yes" is real
-  and signed. So words from Slack never approve a command; that is done in Paseo
+  and signed. So words from Slack never approve a command; that is done in Paseo. A plugin that takes words or presses as
+  the person's OK, as Follow-up does for decisions and merges, is told that these prove nothing (`unproven` in
+  [contract.md](contract.md)), until the person switches on "My answers in Slack count" in Settings. It is off at first, only a person
+  can switch it, and it goes off when somebody else is chosen or the computer joins anew. On the owner's computer it isn't asked
 - change pictures, files and voice clips: Slack signs only their name and size. They arrive marked as not checked, and so do
   the words of a voice clip
 

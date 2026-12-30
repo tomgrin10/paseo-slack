@@ -1,0 +1,110 @@
+// One app that a team shares, with Follow-up as the one who gets the messages: first whoever runs the app, then somebody who
+// joined it. Run by shots.mjs --shared <a built Follow-up>. The relay really runs, in Cloudflare's own engine on this computer.
+// An older version of this plugin (--slack <folder>) must never offer Follow-up there.
+import * as fs from "node:fs/promises";
+import { join } from "node:path";
+import { SlackService } from "../server/service.ts";
+import { slackSignature, utf8 } from "../shared/relay/protocol.ts";
+import { FakeAgents } from "../tests/support/fake-agents.ts";
+import { TOKEN } from "../tests/support/fake-cloudflare.ts";
+import { dmEvent, FAKE_APP, pressPayload } from "../tests/support/fake-slack.ts";
+import { DANA, OWNER, SECRET } from "../tests/support/team.ts";
+
+export async function sharedShots({ out, slack, cf, act, setup, until, sleep, check, shot, keys, client, root, home, pages, port, call }) {
+  const follow = (m, i = {}) => client.invokePluginRpc("follow-up", m, i), here = () => setup(), record = async app => JSON.parse(await fs.readFile(join(home, "plugin-data", "slack-line", `${app}.json`), "utf8").catch(() => "null"));
+  let owner = null, address = "", n = 0;
+  const send = async body => { const at = String(Math.floor(Date.now() / 1000)), r = await fetch(cf.here(address), { method: "POST", body, headers: { "x-slack-request-timestamp": at, "x-slack-signature": await slackSignature(SECRET, at, utf8(body)) } }); if (r.status !== 200) throw new Error(`the relay said ${r.status}`); };
+  const post = async (words, who, o = {}) => { const ts = `${Math.floor(Date.now() / 1000)}.${String(++n).padStart(6, "0")}`; await send(JSON.stringify(dmEvent(words, { user: who.user, channel: who.dm, ts, ...o }))); return ts; };
+  /** As Slack sends a press: with the message it is under, as it was posted. */
+  const press = (value, m, who) => { const p = pressPayload(value, { user: who.user, channel: who.dm, ts: m.ts }); return send(`payload=${encodeURIComponent(JSON.stringify({ ...p, message: { ts: m.ts, blocks: m.blocks }, actions: [{ ...p.actions[0], ...m.blocks.flatMap(b => (b.elements ?? []).filter(e => e.value === value).map(e => ({ action_id: e.action_id, block_id: b.block_id })))[0] }] }))}`); };
+  const isIn = (s, state) => until(state, async () => (await s()).relay?.state === state);
+  /** What the relay posted, with the ts Slack gave it (tests/support/workerd.ts counts the posts and changes). */
+  const said = words => cf.slack.said.filter(x => x.path === "/api/chat.postMessage" && JSON.stringify(x.body).includes(words));
+  keys.push(TOKEN, SECRET);
+  const older = (await call("slack.status", { v: 1 })).shared !== true;
+  if (older) console.log("an older version of this plugin");
+  try {
+    await fs.writeFile(join(root, "script.json"), JSON.stringify({ "What needs me today?": ["Two things: the price page and the login fix."], "And from my own app?": ["The same two."], "And back again?": ["Nothing new."], "Is it still you?": ["Yes, still here."] }));
+    await until("Follow-up", async () => { await follow("follow.set-feature", { id: "slack", on: true }); return follow("follow.slack-status"); }, 60_000);
+    const assistant = (await follow("follow.overseer-start")).agentId, rows = async () => (await client.fetchAgentTimeline(assistant, { direction: "tail", limit: 200 })).entries.map(r => r.item);
+    const heard = async words => (await rows()).filter(i => i.type === "user_message" && i.text.includes(words)).length;
+    const answers = async (words, answer) => { await until(`the Assistant has "${words}"`, async () => await heard(words) === 1, 60_000); await until(`"${answer}"`, async () => (await rows()).some(i => i.type === "assistant_message" && i.text.includes(answer)), 60_000); };
+
+    // Follow-up's own app goes to this plugin and back, as everybody with an app from before does it.
+    for (const [box, text] of [["app", slack.appToken], ["bot", slack.botToken]]) { const { paste } = await follow("follow.slack-token", { box, text }); if (!paste.ok) throw new Error(`${box} token: ${paste.problem}`); }
+    slack.say((await until("a code", async () => (await follow("follow.slack-status")).code)).code);
+    await until("paired", async () => (await follow("follow.slack-status")).user);
+    if (older) {
+      await act({ do: "move" }); await until("refused", async () => (await setup()).move.state === "failed"); check("an older version is given no app: it stays with Follow-up, still connected", slack.open() === 1 && await record(FAKE_APP) === null);
+      slack.say("And from my own app?"); await answers("And from my own app?", "The same two.");
+    } else {
+      await act({ do: "move" }); await until("moved", async () => { const s = await setup(); return s.state === "connected" && s.move.state === "moved"; }, 90_000);
+      slack.say("And from my own app?"); await answers("And from my own app?", "The same two."); check("moved here: the message reached the Assistant once, over one connection", await heard("And from my own app?") === 1 && slack.open() === 1);
+      await act({ do: "move-back" }); await until("back", async () => (await setup()).move.state === "found" && (await follow("follow.slack-status")).connected && slack.open() === 1, 90_000);
+      slack.say("And back again?"); await answers("And back again?", "Nothing new."); check("and back: once, over one connection", await heard("And back again?") === 1 && slack.open() === 1 && slack.most() === 1);
+    }
+    await follow("follow.slack-act", { action: "disconnect" }); await until("Follow-up has no app", () => slack.open() === 0);
+
+    /** A decision, its message in Slack, and what is recorded once `answer` was given there. */
+    let asked = 0;
+    const decide = async (who, title, answer) => {
+      const { workspaceId, question } = await follow("follow.ask-question", { agentId: assistant, title, question: `${title} The colours are ready.`, options: [{ letter: "A", label: "Ship it" }, { letter: "B", label: "Changes first" }], recommend: "A" });
+      const before = cf.slack.said.length, words = `${title} All colours are ready.\nA. Ship it\nB. Changes first`;
+      await follow("follow.slack-send", { key: `ask-${++asked}`, decisions: [{ workspaceId, questionId: question.id, text: words }], text: words });
+      const m = await until("the decision in Slack", () => cf.slack.said.slice(before).find(x => x.path === "/api/chat.postMessage" && x.body.channel === who.dm && JSON.stringify(x.body.blocks ?? "").includes('"button"')));
+      const buttons = m.body.blocks.flatMap(b => b.elements ?? []).filter(e => e.type === "button");
+      await answer({ ts: m.ts, thread: m.body.thread_ts ?? m.ts, blocks: m.body.blocks, buttons });
+      const find = async () => { const all = await follow("follow.activity", { workspaceId, tab: "questions" }); return JSON.stringify(all).includes(question.id) ? all : null; };
+      return { buttons: buttons.map(b => b.text.text), answered: await until(`${title} answered`, async () => { const t = JSON.stringify(await find()); const at = t.indexOf(title); return at >= 0 && /"choice":"(A|B)"/.exec(t.slice(at))?.[0] && (await follow("follow.activity", { workspaceId, tab: "questions" })); }) };
+    };
+    const talk = async (who, name) => {
+      const v = await setup(); check(`${name}: Follow-up is there to choose`, v.offers.some(o => o.plugin === "follow-up" && o.chat)); console.log(`${name}: chosen by itself: ${v.chat?.plugin ?? "nobody"}`);
+      if (v.chat?.plugin !== "follow-up") await act({ do: "chat", plugin: "follow-up", agent: null });
+      const r = await record(FAKE_APP); check(`${name}: the record says that this plugin has the app`, r?.owner === "slack" && r.trial === null);
+      const words = name === "the owner" ? "What needs me today?" : "Is it still you?", answer = name === "the owner" ? "Two things" : "Yes, still here.", ts = await post(words, who);
+      await answers(words, answer);
+      const m = await until("the answer in Slack", () => said(answer).find(x => x.body.channel === who.dm), 60_000).catch(() => null); check(`${name}: the answer is in the thread of the message, once`, !!m && m.body.thread_ts === ts && said(answer).length === 1);
+      const one = await decide(who, `Ship the price page for ${name}?`, m => press(m.buttons[0].value, m, who)); check(`${name}: the decision had its buttons (${one.buttons.join(", ")}) and the press was recorded`, one.buttons.length >= 2 && !!one.answered);
+      const two = await decide(who, `Ship the login fix for ${name}?`, m => post("A", who, { thread_ts: m.thread })); check(`${name}: a typed yes in the thread was recorded`, !!two.answered);
+      const both = JSON.stringify([one.answered, two.answered]); check(`${name}: both count as the person's own`, !/"by":"agent"/.test(both));
+      await fs.writeFile(join(out, `answers-${name.replace("the ", "")}.json`), JSON.stringify([one, two], null, 1));
+    };
+    const box = async s => { address = JSON.parse((await s.setup()).share.manifest).settings.event_subscriptions.request_url; };
+
+    if (!older) {
+      // Whoever runs the app.
+      await act({ do: "share", token: TOKEN }); await until("the relay", async () => (await setup()).share.state === "app"); await box({ setup });
+      await act({ do: "share-app", secret: SECRET, bot: slack.botToken }); await isIn(here, "joining"); await post((await setup()).relay.code, OWNER); await isIn(here, "is-this-you"); await act({ do: "that-is-me", yes: true }); await isIn(here, "connected");
+      await talk(OWNER, "the owner");
+      await shot("owner", "slack-status", ["slack-chat"]);
+      await act({ do: "share-stop", token: TOKEN }); await until("nothing left", async () => { const v = await setup(); return !v.relay && v.share.state === "none"; });
+      check("the owner stops sharing: the record is gone", await record(FAKE_APP) === null);
+    }
+
+    // Somebody who joins another one's.
+    owner = await (async () => { const at = join(root, "other"); await fs.mkdir(at); return new SlackService({ paseoHome: at, base: slack.base, cloudflare: cf.base, computer: "noa-studio", agents: new FakeAgents(), open: u => new WebSocket(cf.here(u)), call: async () => ({ status: "absent", reason: "not-installed" }), backoff: { min: 50, max: 200 }, collect: { quiet: 0, most: 0 }, suggestName: async () => "Acme", log: l => console.log(`noa-studio: ${l}`) }); })();
+    const of = () => owner.setup();
+    await owner.act({ do: "share", token: TOKEN }); await until("their relay", async () => (await owner.setup()).share.state === "app"); await box(owner);
+    await owner.act({ do: "share-app", secret: SECRET, bot: slack.botToken }); await isIn(of, "joining"); await post((await owner.setup()).relay.code, OWNER); await isIn(of, "is-this-you"); await owner.act({ do: "that-is-me", yes: true }); await isIn(of, "connected");
+    const theirs = owner.link.lineForTeam(); keys.push(theirs);
+    await act({ do: "join", line: theirs }); await isIn(here, "joining"); await post((await setup()).relay.code, DANA); await isIn(here, "is-this-you"); await act({ do: "that-is-me", yes: true }); await isIn(here, "waiting-for-ok");
+    const a = await until("the owner is asked", async () => (await owner.setup()).relay.team?.asking[0]); await owner.act({ do: "approve", device: a.device, user: a.user }); await isIn(here, "connected");
+    if (older) {
+      await sleep(3_000); const v = await setup();
+      check("an older version: Follow-up is neither offered nor chosen", !v.offers.some(o => o.plugin === "follow-up") && !v.chat);
+      check("and can't be chosen", await act({ do: "chat", plugin: "follow-up", agent: null }).then(() => false, () => true));
+      await act({ do: "chat", plugin: null, agent: assistant }); await post("Is it still you?", DANA); await answers("Is it still you?", "Yes, still here."); check("its Assistant can be chosen as an agent, and answers", !!await until("the answer in Slack", () => said("Yes, still here.")[0]));
+      return;
+    }
+    await talk(DANA, "the teammate");
+    await shot("teammate", "slack-status", ["slack-chat"], undefined, true);
+    const ws = (await client.fetchAgent(assistant)).agent.workspaceId;
+    await shot("teammate-chat", null, ["slack-message"], async page => { await page.goto(`http://127.0.0.1:${port}/`); await page.waitForTimeout(2_000); const skip = page.getByText("Skip setup").filter({ visible: true }).first(); if (await skip.waitFor({ timeout: 20_000 }).then(() => true, () => false)) { await skip.click(); await skip.waitFor({ state: "hidden" }); } await page.goto(`http://127.0.0.1:${port}/h/srv_slackshots/workspace/${ws}?open=agent:${assistant}`); await page.waitForTimeout(6_000); }).catch(() => undefined);
+    // Leaving.
+    await act({ do: "disconnect" }); await until("out", async () => !(await setup()).relay);
+    check("the teammate leaves: the record is gone, and Follow-up says that it isn't connected", await record(FAKE_APP) === null && (await follow("follow.slack-status")).connected === false);
+  } catch (error) {
+    await fs.writeFile(join(out, "stuck.json"), JSON.stringify({ setup: await setup().catch(String), follow: await follow("follow.slack-status").catch(String), said: cf.slack.said.slice(-12), logs: String(error?.stack ?? error) }, null, 1));
+    throw error;
+  } finally { await owner?.stop().catch(() => undefined); }
+}

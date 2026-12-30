@@ -76,6 +76,8 @@ export const setupView = z.object({
   person: z.object({ id: z.string(), user: z.string() }).nullable(),
   /** A plugin or an agent. `there`: the plugin runs, the agent isn't archived. */
   chat: z.object({ plugin: z.string().nullable(), agent: z.string().nullable(), label: z.string(), there: z.boolean(), /** It runs commands without asking first. */ free: z.boolean() }).nullable(),
+  /** Whether answers from Slack count as the person's for the plugin that gets them. Null: nobody is asked, because the app is their own or an agent gets them. */
+  answersCount: z.boolean().nullable(),
   menu: z.object({ plugin: z.string(), label: z.string(), there: z.boolean() }).nullable(),
   offers: z.array(z.object({ plugin: z.string(), label: z.string(), chat: z.boolean(), menu: z.boolean() })),
   /** The menu needs one more permission that this app doesn't have yet. */
@@ -106,6 +108,8 @@ export const actInput = z.discriminatedUnion("do", [
   z.object({ do: z.literal("name"), name: z.string().max(80) }),
   z.object({ do: z.literal("code") }),
   z.object({ do: z.literal("chat"), plugin: z.string().nullable(), /** Instead of a plugin. */ agent: z.string().max(200).optional() }),
+  /** Only a person's: no agent tool has it. */
+  z.object({ do: z.literal("answers-count"), yes: z.boolean() }),
   z.object({ do: z.literal("menu"), plugin: z.string().nullable() }),
   z.object({ do: z.literal("move") }),
   z.object({ do: z.literal("move-back") }),

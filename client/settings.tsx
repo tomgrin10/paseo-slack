@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { SettingsCard, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
+import { SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actNextRpc, actRpc, appsRpc, pasteRpc, setupRpc, type ActInput, type AppsDo, type PageView, type SetupView } from "../shared/setup.ts";
 import { appName } from "../shared/slack.ts";
@@ -185,6 +185,9 @@ function Connected({ beside, ...p }: Page & { beside: Beside }) {
     {v.person && <SettingsSection title="What arrives from Slack"><View style={{ gap: 12 }}>
       <SettingsCard><Stack on={compact} value={picking ? "" : v.chat?.label ?? ""}><SettingsSelect testID="slack-chat" label="Your messages go to" hint={v.chat ? "It answers in the same thread. If you change this, a thread stays with whoever is in it." : "Whoever you pick answers in the same thread. What you write is kept until then."} value={picking ? PICK : agent ? AGENT : plugin?.plugin ?? NOBODY} options={whoGets} disabled={act.doing !== null} onValueChange={choose} /></Stack></SettingsCard>
       {member && v.chat?.free && !picking && <Warning kit={kit} testID="slack-asks-nothing" words={`${v.chat.label} runs commands without asking you first. On a shared app, pick a mode for it that asks: whoever runs the app could write to it in your name.`} />}
+      {v.answersCount !== null && !picking && <SettingsCard><SettingsSwitch testID="slack-answers-count" label="My answers in Slack count"
+        hint={v.answersCount ? "A button or a yes in Slack decides, as in Paseo. The admin of this app could also answer in your name while this is on." : "Now a decision or a merge waits until you press it in Paseo. If you switch this on, the admin of this app could also answer in your name."}
+        value={v.answersCount} disabled={act.doing !== null} onValueChange={yes => act.run({ do: "answers-count", yes })} /></SettingsCard>}
       {picking && <Agents kit={kit} now={agent?.agent ?? null} busy={act.doing !== null} onPick={id => { act.run({ do: "chat", plugin: null, agent: id }); setPicking(false); }} onClose={() => setPicking(false)} />}
       {(getsMenu.length > 0 || v.menu) && <SettingsCard><Stack on={compact} value={v.menu?.label ?? ""}><SettingsSelect testID="slack-menu" label="The message menu goes to" hint="Send to Paseo, under a message's three dots in Slack. Only you can use it." value={v.menu?.plugin ?? NOBODY} options={options(getsMenu, v.menu)} disabled={act.doing !== null} onValueChange={plugin => act.run({ do: "menu", plugin: plugin || null })} /></Stack></SettingsCard>}
     </View></SettingsSection>}

@@ -16,7 +16,8 @@ import type { PasteAnswer } from "../shared/setup.ts";
 export type PluginTarget = { kind: "plugin"; plugin: string };
 /** `label`: its title when it was chosen. */
 export type Target = PluginTarget | { kind: "agent"; agent: string; label: string };
-export type Person = { id: string; user: string; team: string; name: string | null; /** Whose app it is. */ owner: boolean; pairedAt: number; /** Who gets the messages, and the message menu; null: nobody chosen. */ chat: Target | null; menu: PluginTarget | null };
+export type Person = { id: string; user: string; team: string; name: string | null; /** Whose app it is. */ owner: boolean; pairedAt: number; /** Who gets the messages, and the message menu; null: nobody chosen. */ chat: Target | null; menu: PluginTarget | null;
+  /** On somebody else's app: what comes from there counts as theirs for the plugin that is chosen now (`unproven` in shared/contract.ts). Only a person says so, in Settings. */ counts?: true };
 type LineFile = {
   version: 1; app: string | null; team: { id: string; name: string } | null; bot: string | null; scopes: string[];
   name: string | null; people: Record<string, Person>; dropped: number;
@@ -113,7 +114,11 @@ export class Line {
   async useTeam(t: { app: string; team: string; name: string; home: string | null; user: string | null }, chat: Target | null, menu: PluginTarget | null = null): Promise<string[]> {
     return this.locked(async l => {
       const known = l.relay && l.app === (t.app || null) && l.team?.id === t.team, before = known ? l.people : {}, id = t.user && personId(t.team, t.user);
-      if (known && (!id || Object.hasOwn(before, id))) return [];
+      if (known && (!id || Object.hasOwn(before, id))) {
+        // Joining anew: nobody knows yet that the same person runs it.
+        if (!id && Object.values(before).some(p => p.counts)) await this.save({ ...l, people: Object.fromEntries(Object.entries(before).map(([k, p]) => [k, { ...p, counts: undefined }])) });
+        return [];
+      }
       const people: Record<string, Person> = id ? { [id]: { id, user: t.user!, team: t.team, name: null, owner: false, pairedAt: this.now(), chat, menu } } : {};
       await this.save({ ...EMPTY, name: l.name, app: t.app || null, team: { id: t.team, name: t.name }, home: t.home, relay: true, people });
       return Object.keys(before);
@@ -240,8 +245,9 @@ export class Line {
     });
   }
   async choose(id: string, what: { chat?: Target | null; menu?: PluginTarget | null }): Promise<void> {
-    await this.locked(async l => { const p = l.people[id]; if (!p) throw new Error("Nobody is connected yet: send the code to your app in Slack first."); await this.save({ ...l, people: { ...l.people, [id]: { ...p, ...what } } }); });
+    await this.locked(async l => { const p = l.people[id]; if (!p) throw new Error("Nobody is connected yet: send the code to your app in Slack first."); await this.save({ ...l, people: { ...l.people, [id]: { ...p, ...what, ...(what.chat !== undefined && JSON.stringify(what.chat) !== JSON.stringify(p.chat) ? { counts: undefined } : {}) } } }); });
   }
+  async count(id: string, yes: boolean): Promise<void> { await this.locked(async l => { const p = l.people[id]; if (p) await this.save({ ...l, people: { ...l.people, [id]: { ...p, counts: yes ? true : undefined } } }); }); }
   async setName(name: string): Promise<void> { await this.locked(async l => this.save({ ...l, name: cleanName(name) })); }
   async heardApp(app: string | null): Promise<void> { if (app && APP_ID.test(app)) await this.locked(async l => { if (l.team && l.app !== app) await this.save({ ...l, app }); }); }
   async drop(): Promise<void> { await this.locked(async l => this.save({ ...l, dropped: l.dropped + 1 })); }

@@ -21,7 +21,8 @@ export type Clip = { name: string; bytes: number; type: string; /** How long it 
 /** Who wrote it: `id` is stable for one Slack person in one workspace. */
 export type PersonRef = { id: string; user: string; team: string };
 /** `source`: where it was written. `link`: the address of that very message (for a press, of the one with the button), null when Slack didn't say it. */
-type Common = { v: 1; source?: "slack"; link?: string | null; id: string; app: string; person: PersonRef; dm: string; ts: string; at: number };
+type Common = { v: 1; source?: "slack"; link?: string | null;
+  /** It came through an app that somebody else runs, who could have written it as this person, and the person hasn't said that it counts all the same. Take it as words, never as their OK. */ unproven?: true; id: string; app: string; person: PersonRef; dm: string; ts: string; at: number };
 /** One message as the person sent it. The same `dm` and `ts` can come twice: drop the second. */
 export type ChatMessage = Common & { kind: "message"; thread: string | null; text: string; forwards: Forward[]; undelivered: string[]; cut: number; pictures: Picture[]; clip: Clip | null;
   /** Read back after a gap in the connection, so it may be older than what came before it. */ late?: true };
@@ -44,6 +45,7 @@ export type Refusal = z.infer<typeof refusalSchema>;
 
 export const statusRpc = defineRpc({ name: "slack.status", input: z.object({ v: V }), output: z.object({
   v: V, /** The record of who has an app is written for a shared one too (docs/contract.md). Missing in 0.1.0-beta.4 and before. */ shared: z.literal(true),
+  /** Whether what the person writes and presses there counts as theirs. False: deliveries come `unproven`, so don't offer buttons that decide. */ counts: z.boolean(),
   connected: z.boolean(), state: z.string(), app: z.string().nullable(), team: z.string().nullable(),
   person: z.object({ id: z.string(), user: z.string(), team: z.string(), dm: z.string().nullable() }).nullable(),
   /** The bot token's permissions, once Slack said them. */
