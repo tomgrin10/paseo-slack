@@ -33,7 +33,15 @@ export function Other({ kit, beside }: { kit: Kit; beside: Beside }) {
   if (!o) return null;
   const its = o.newer ? "newer" : "old";
   return <SettingsSection title={o.newer ? "Your newer app" : "Your app from before"}><Card kit={kit} testID="slack-other">
-    {!done ? <>
+    {o.gone ? <>
+      <Text style={t.body}>Slack says that this app is gone: somebody deleted it there, or took it out of the workspace. So you can't go back to it.</Text>
+      <Text style={t.meta}>{o.relay ? `Open Cloudflare and delete its relay, the Worker called ${o.relay.name}. Then press Forget it.` : "Press Forget it, and Paseo has nothing of it any more."}</Text>
+      {o.relay && o.people !== 0 && <Warning kit={kit} testID="slack-other-people" words={o.people === null ? "Did somebody else use it? Invite them to the one you use now." : `${o.people === 1 ? "1 other person was" : `${o.people} other people were`} in it. Invite them to the one you use now.`} />}
+      <View style={row}>
+        {o.relay && <Button theme={theme} compact={compact} icon="ExternalLink" title="Open Cloudflare" onPress={() => open(o.relay!.page)} testID="slack-other-relay" />}
+        <Button theme={theme} compact={compact} kind="primary" title="Forget it" {...on("slack-other-forget", "keep")} testID="slack-other-forget" />
+      </View>
+    </> : !done ? <>
       <Text style={t.body}>{o.newer ? "You went back, so the newer app is quiet. It is kept as it was." : "It is quiet now, and kept as it was."}</Text>
       {!o.newer && <Text style={t.meta}>{"Both have the same name in Slack. The new one is the chat that begins with \"Connected. I'm your new Paseo app\"."}</Text>}
       <View style={row}>

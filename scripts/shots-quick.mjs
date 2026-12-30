@@ -78,6 +78,10 @@ export async function quickShots({ slack, cf, act, setup, until, check, shot, ke
   check("the same agent gets the messages of the new app", await chosen()); await post("in the new app"); await said("in the new app"); check("and answers there", true); await until("the first message", async () => !(await setup()).share.unheard); await shot("beside-works", "slack-other-done", ["slack-chat", "slack-other"]);
   await shot("beside-forget", "slack-other-done", ["slack-other"], async (_page, id) => { await id("slack-other-done").click(); await id("slack-other-forget").waitFor(); }, true);
   await call("slack.apps", { do: "other" }); await until("back", async () => (await beside()).other?.newer); await shot("beside-back", "slack-other-use", ["slack-chat", "slack-other"]); check("and the same one after going back", await chosen());
+  // The newer one is deleted at Slack meanwhile: the press finds that out, and the one in use stays.
+  cf.slack.gone = true; await box(first, "slack-other-use").click(); await until("found gone", async () => (await beside()).other?.gone && !(await beside()).switching, 60_000);
+  check("the one in use stays when the other one is gone", !!(await beside()).other.newer && await chosen()); check("and nothing offers to go back to it", await until("no button", async () => await first.getByTestId("slack-other-use").count() === 0));
+  await shot("beside-gone", "slack-other", ["slack-chat", "slack-other"], undefined, true); cf.slack.gone = false;
   // The key went through the page three times: refused here, refused by Slack, taken. Then a word that Paseo surely keeps, so the search is known to find one.
   await cli("run", "--provider", "echo", "--title", "Search", "--cwd", dir, "quick-starts-here"); await until("Paseo wrote", async () => (await kept([root], join(out, "daemon.log"), [], [STRONG])).control > 0);
   const k = await kept([root], join(out, "daemon.log"), pages, [STRONG, REFRESH]); console.log("searched:", JSON.stringify({ files: k.files, bytes: k.bytes, control: k.control, log: process.argv.includes("--log") ? "debug" : "usual", found: k.found.map(f => f.replace(root, "")) }));

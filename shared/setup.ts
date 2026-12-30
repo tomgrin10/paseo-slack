@@ -90,7 +90,7 @@ export const setupView = z.object({
 export type SetupView = z.infer<typeof setupView>;
 /** The app that isn't in use now, kept until the person says so (server/apps.ts). */
 export const otherView = z.object({
-  /** It is the newer one: they went back from it. */ newer: z.boolean(), team: z.string().nullable(), /** Its page at Slack, where it is deleted. */ page: z.string(),
+  /** It is the newer one: they went back from it. */ newer: z.boolean(), /** Slack says that it is gone there: nobody can go back to it. */ gone: z.boolean(), team: z.string().nullable(), /** Its page at Slack, where it is deleted. */ page: z.string(),
   /** How many others were in it when it was left. Null: that isn't known. */ people: z.number().nullable(),
   /** Its relay, when it was run from here: the name, and where it is deleted. */ relay: z.object({ name: z.string(), page: z.string() }).nullable(),
 });

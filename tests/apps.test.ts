@@ -75,7 +75,7 @@ test("a new app beside the one that runs: that one goes on until the person is i
   await x.post(x.cf, "To the new one"); await until("the new one answers", () => x.got("To the new one").length === 1); assert.deepEqual(x.got("To the new one"), ["agent-one"]);
   // Nothing of the old one was touched, and it is connected no more.
   assert.deepEqual(await x.kept(), kept); assert.equal(x.a.other!.link.status().state, "off");
-  assert.deepEqual(w.beside.other, { people: 0, newer: false, team: "Acme Example", page: "https://api.slack.com/apps/A0ACME0042", relay: { name: x.before.script!, page: "https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/workers-and-pages" } }); assert.equal(w.beside.can, false);
+  assert.deepEqual(w.beside.other, { people: 0, newer: false, team: "Acme Example", page: "https://api.slack.com/apps/A0ACME0042", relay: { name: x.before.script!, page: "https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/workers-and-pages" }, gone: false }); assert.equal(w.beside.can, false);
   await assert.rejects(x.a.do("begin"), /two apps already/);
   await x.restart(); await until("the new one after a restart", async () => (await x.a.view()).state === "connected"); assert.equal(host(await x.a.view()), host(w)); assert.ok((await x.a.view()).beside.other);
 });
@@ -95,6 +95,31 @@ test("an app of one's own is switched the same way, and has its connection to it
   const x = await rig(t, "own"); await x.a.do("begin"); assert.equal(x.slack.open(), 1); await x.next(); await x.switched(); await until("the old connection is closed", () => x.slack.open() === 0);
   assert.equal((await x.a.view()).beside.other!.relay, null); x.slack.say("Into the old chat", { user: OWNER.user }); await x.post(x.cf, "Into the new chat"); await until("the new one answers", () => x.got("Into the new chat").length === 1); assert.equal(x.got("Into the old chat").length, 0);
   await x.a.do("other"); await until("back", () => x.got("Into the old chat").length === 1); assert.equal(x.slack.open(), 1); assert.equal(x.slack.most(), 1);
+});
+test("the app from before was deleted at Slack: the press finds out, the new one goes on without a break, and after that it is only forgotten", async t => {
+  const x = await rig(t); await x.a.do("begin"); await x.next(); await x.switched(); const theNew = host(await x.a.view()), posts = x.cf.slack.posts().length; x.before.slack.gone = true;
+  await assert.rejects(x.a.do("other"), /Slack says that this app is gone/); const v = await x.a.view(); assert.deepEqual([v.beside.other!.gone, v.beside.other!.newer, host(v), v.state], [true, false, theNew, "connected"]);
+  assert.equal(x.cf.slack.posts().length, posts, "nothing is said in the chat that stays"); assert.equal(x.a.other!.link.status().state, "off"); await x.post(x.cf, "Still here"); await until("it answers", () => x.got("Still here").length === 1);
+  await x.restart(); assert.equal((await x.a.view()).beside.other!.gone, true, "kept over a restart"); const look = (await (slackTools(x.a)[0]! as any).execute({ do: "look" }, { agent: { id: "agent-one" } })).text; assert.match(look, /gone there, so nobody can go back/); assert.doesNotMatch(look, /do: app-other/);
+  await assert.rejects(x.a.do("other"), /is gone/);
+  // Slack has it again after all: whoever asks gets there, and the mark is gone.
+  x.before.slack.gone = false; await x.a.do("other"); assert.deepEqual([(await x.a.view()).beside.other!.gone, (await x.a.view()).beside.other!.newer], [false, true]); await x.a.do("other");
+  x.before.slack.gone = true; await assert.rejects(x.a.do("other"), /is gone/); await x.a.do("keep"); assert.equal((await x.a.view()).beside.other, null); assert.equal(host(await x.a.view()), theNew);
+});
+test("an app that was gone already when the new one took over is shown as gone at once", async t => {
+  const x = await rig(t); await x.a.do("begin"); x.before.slack.gone = true; await x.next(); await x.switched(); assert.equal((await x.a.view()).beside.other!.gone, true);
+});
+test("an app of one's own that was deleted at Slack: the same", async t => {
+  const x = await rig(t, "own"); await x.a.do("begin"); await x.next(); await x.switched(); const theNew = host(await x.a.view());
+  x.slack.fail("auth.test", { error: "account_inactive" }, 1_000); x.slack.fail("apps.connections.open", { error: "account_inactive" }, 1_000);
+  await assert.rejects(x.a.do("other"), /is gone/); assert.deepEqual([(await x.a.view()).beside.other!.gone, host(await x.a.view())], [true, theNew]);
+});
+test("Slack can't be asked whether it is still there: it goes there as before", async t => {
+  const x = await rig(t); await x.a.do("begin"); await x.next(); await x.switched(); await x.a.stop(); x.a = x.paseo({ askMs: 0 }); await x.a.start(); await x.a.do("other"); assert.equal((await x.a.view()).beside.other!.newer, true); await until("connected", async () => (await x.a.view()).state === "connected");
+});
+test("Paseo stops while the other one is asked: the one in use is used after the next start", async t => {
+  const x = await rig(t); await x.a.do("begin"); await x.next(); await x.switched(); const theNew = host(await x.a.view()); x.a.other!.atSlack = async (_ms, over) => { while (!over()) await new Promise(r => setTimeout(r, 5)); return null; };
+  const going = assert.rejects(x.a.do("other"), /restarting/); await until("under way", async () => x.a.other!.link.status().state === "connected"); await x.a.stop(); await going; x.a = x.paseo(); await x.a.start(); await until("connected", async () => (await x.a.view()).state === "connected"); assert.equal(host(await x.a.view()), theNew);
 });
 test("by hand beside the one that runs: it takes over once the code came", async t => {
   const x = await rig(t); await x.a.do("begin"); await x.a.actNext({ do: "quick-start" }); const next = async () => (await x.a.view()).beside.next!;

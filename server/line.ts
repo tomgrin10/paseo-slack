@@ -57,10 +57,24 @@ export class Line {
   private pasted: { app?: { token: string; appId: string }; bot?: { token: string; auth: SlackAuth } } = {};
   private disconnects = 0;
   private refused: string | null = null;
+  /** What Slack last said about the app itself, also through a relay: it is there, or it is gone. Null: nothing yet. */
+  private there: boolean | null = null;
   /** The code itself: the file keeps only its hash, so a restart needs a new one. */
   private shown: string | null = null;
   constructor(o: LineOptions) { this.o = o; this.now = o.now ?? Date.now; this.base = o.base ?? apiBase(); }
 
+  /** Whether the app is still there at Slack. Null: nobody knows. */
+  atSlack(): boolean | null { return this.there; }
+  /** The calls that Slack itself answers, each one heard. */
+  private heard(api: SlackApi): SlackApi {
+    const h = <A extends unknown[], T>(call: (...a: A) => Promise<T>) => async (...a: A): Promise<T> => {
+      try { const done = await call(...a); this.there = true; return done; } catch (error) {
+        if (error instanceof SlackError) { if (error.gone) this.there = false; else if (error.code === "not_enabled") this.there = true; }
+        throw error;
+      }
+    };
+    return { ...api, authTest: h(api.authTest), postMessage: h(api.postMessage), update: h(api.update), publishHome: h(api.publishHome), openView: h(api.openView), updateView: h(api.updateView) };
+  }
   api(token: string): SlackApi { return slackApi({ token, base: this.base }); }
   private async kept(name: string, shape: RegExp): Promise<string | null> {
     const t = (await readIfThere(join(this.o.directory, name)))?.trim() ?? "";
@@ -72,10 +86,10 @@ export class Line {
 
   /** `fn` with the bot token's API, or null when not connected. Errors come back with both keys cut out. */
   async withApi<T>(fn: (api: SlackApi) => Promise<T>): Promise<T | null> {
-    if ((await this.read()).relay) return this.o.relayed ? fn(this.o.relayed()) : null;
+    if ((await this.read()).relay) return this.o.relayed ? fn(this.heard(this.o.relayed())) : null;
     const bot = await this.botToken();
     if (!bot) return null;
-    try { const done = await fn(this.api(bot)); return done; } catch (error) {
+    try { const done = await fn(this.heard(this.api(bot))); return done; } catch (error) {
       if (error instanceof SlackError && error.unauthorized && error.code !== "missing_scope" && bot === await this.botToken()) this.refused = error.code;
       if (error instanceof Error) { const cut = [bot, await this.appToken()]; error.message = redactAll(error.message, cut); if (error.stack) error.stack = redactAll(error.stack, cut); }
       throw error;
@@ -184,7 +198,7 @@ export class Line {
     await writeFileAtomic(join(this.o.directory, APP_TOKEN_FILE), app + "\n");
     await writeFileAtomic(join(this.o.directory, BOT_TOKEN_FILE), bot + "\n");
     await this.save({ ...EMPTY, name: l.name, dropped: l.dropped, app: appId, team: { id: auth.team_id, name: String(auth.team ?? "").slice(0, 80) || auth.team_id }, bot: auth.user_id, scopes: auth.scopes ?? [], people });
-    this.pasted = {}; this.refused = null; this.shown = null;
+    this.pasted = {}; this.refused = null; this.there = null; this.shown = null;
     if (!Object.keys(people).length) await this.newCode();
   }
 
@@ -238,7 +252,7 @@ export class Line {
     await this.locked(async l => {
       for (const f of TOKEN_FILES) await rm(join(this.o.directory, f), { force: true });
       await this.save(people ? { ...EMPTY, name: l.name } : { ...l, code: null });
-      this.pasted = {}; this.refused = null; this.shown = null;
+      this.pasted = {}; this.refused = null; this.there = null; this.shown = null;
     });
   }
 

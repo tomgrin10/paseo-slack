@@ -32,6 +32,8 @@ export class SlackError extends Error {
     this.name = "SlackError"; this.status = status; this.code = code; this.retryAfterS = retryAfterS;
   }
   get unauthorized() { return UNAUTHORIZED.has(this.code); }
+  /** The app itself is gone there: deleted, or taken out of the workspace. */
+  get gone() { return this.code === "account_inactive" || this.code === "token_revoked"; }
 }
 
 /** Worth another try: no answer, a 5xx, a 429 or Slack's own transient errors. */

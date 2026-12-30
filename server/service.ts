@@ -60,6 +60,7 @@ export type ServiceOptions = {
   suggestName?: () => Promise<string | null>;
   log?: (line: string) => void;
   base?: string; now?: () => number; open?: (url: string) => SocketLike;
+  /** How long Slack may take to say whether an app is still there. */ askMs?: number;
   trialMs?: number; asideMs?: { min: number; max: number }; backoff?: { min: number; max: number }; tellMs?: number; holdMs?: number; othersMs?: number; offersMs?: number;
   lock?: { beatMs?: number; staleMs?: number; pollMs?: number };
   /** How this computer is called at a team's relay. */
@@ -79,7 +80,7 @@ export type Offer = { label: string; chat: string | null; menu: string | null };
 const FILE_MAX = 50 * 1024 * 1024, NO_AGENTS = async (): Promise<never> => { throw new Error("Paseo can't be asked."); };
 /** Tries come once a minute at least: a longer pause between two means nobody was looking. */
 const GONE_MS = 10 * 60_000, TRIED_MS = 3 * 60_000;
-const SCOPES_MS = 10_000, OFFER_MS = 1_000, OFFERS_MS = 60_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3, LINK_MS = 3_000;
+const SCOPES_MS = 10_000, OFFER_MS = 1_000, OFFERS_MS = 60_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3, LINK_MS = 3_000, ASK_MS = 50;
 
 /** A code that was sent is here in a second or two. After this the page says what is missing. */
 const QUIET_MS = 20_000;
@@ -334,6 +335,14 @@ export class SlackService {
   }
   /** Whether its person is in: from here on it can be the one that is used. */
   async ready(): Promise<boolean> { return this.link.joined() && !!await this.line.person(); }
+  /** Whether Slack still has this app, asked while it runs. Null: nobody could say in time. */
+  async atSlack(ms: number, over: () => boolean): Promise<boolean | null> {
+    const end = Date.now() + ms;
+    // Through a relay nothing can be asked by itself: its Home tab is written as soon as it is connected, and that tells.
+    if (!(await this.line.info()).relay) void this.during(this.line.refreshScopes()).catch(() => undefined);
+    while (this.line.atSlack() === null && Date.now() < end && !over()) await sleep(ASK_MS);
+    return this.line.atSlack();
+  }
   /** Another app takes over: said here, and the Home tab doesn't go on naming an agent. As far as Slack can be reached soon. */
   async goQuiet(words: string): Promise<void> {
     const p = await this.line.person();

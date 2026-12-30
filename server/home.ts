@@ -22,10 +22,16 @@ export class Home {
   private timer: ReturnType<typeof setTimeout> | null = null; private tries = 0;
   /** The app has its Home tab switched off, and when that was last seen. */
   private offAt: number | null = null;
+  /** Slack doesn't take the app's key any more: nothing is tried by itself until something changes or it connects again. */
+  private dead = false;
   constructor(o: HomeOptions) { this.o = o; }
   off(): boolean { return this.offAt !== null; }
   /** Somebody looks at Settings: maybe it is switched on by now. */
-  look(): void { if (this.offAt !== null && (this.o.clock ?? Date.now)() - this.offAt > LOOK_MS) void this.show(); }
+  look(): void {
+    const now = (this.o.clock ?? Date.now)();
+    // Counted from this look, whatever comes of it: the page asks every second.
+    if (this.offAt !== null && now - this.offAt > LOOK_MS) { this.offAt = now; void this.show(); }
+  }
   show(): Promise<void> {
     if (this.stopped) return Promise.resolve();
     if (this.going) { this.again = true; return this.going; }
@@ -38,7 +44,7 @@ export class Home {
     await this.going;
     const f = await readJson<File>(this.o.file).catch(() => null);
     if (f) { let t: ReturnType<typeof setTimeout> | undefined; await Promise.race([this.o.publish(f.user, homeView(null, null)).catch(() => undefined), new Promise(r => { t = setTimeout(r, CLEAR_MS); })]); clearTimeout(t); }
-    await rm(this.o.file, { force: true }); this.offAt = null;
+    await rm(this.o.file, { force: true }); this.offAt = null; this.dead = false;
   }
 
   private async once(): Promise<void> {
@@ -49,15 +55,19 @@ export class Home {
       if (!n) return;
       const was = await readJson<File>(this.o.file).catch(() => null), view = homeView(n.answers, await this.o.server()), hash = createHash("sha256").update(JSON.stringify(view)).digest("hex");
       const mine = was?.app === n.app ? was : null;
-      if (mine?.user === n.user && mine.hash === hash && this.offAt === null) return;
+      if (mine?.user === n.user && mine.hash === hash && this.offAt === null && !this.dead) return;
       // Somebody else is this computer's person now.
       if (mine && mine.user !== n.user) await this.o.publish(mine.user, homeView(null, null)).catch(() => undefined);
       await this.o.publish(n.user, view);
-      this.offAt = null; this.tries = 0;
+      this.offAt = null; this.dead = false; this.tries = 0;
       await writeFileAtomic(this.o.file, JSON.stringify({ version: 1, app: n.app, user: n.user, hash } satisfies File));
     } catch (error) {
       const code = error instanceof SlackError ? error.code : "";
-      if (code === "not_enabled") { this.offAt = (this.o.clock ?? Date.now)(); this.tries = 0; return; }
+      if (code === "not_enabled") { this.offAt = (this.o.clock ?? Date.now)(); this.dead = false; this.tries = 0; return; }
+      if (error instanceof SlackError && error.unauthorized && code !== "missing_scope") {
+        if (!this.dead) this.o.log?.(`the Home tab wasn't changed, and isn't tried again: ${code}`);
+        this.dead = true; this.offAt = null; this.tries = 0; return;
+      }
       // A relay from before this. It is updated in Settings, and connects again then.
       if (code === "unknown") return;
       const wait = Math.max((this.o.retryMs ?? RETRY_MS)[this.tries++] ?? 0, (error instanceof SlackError && error.retryAfterS || 0) * 1000);

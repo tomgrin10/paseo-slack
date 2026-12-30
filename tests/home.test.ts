@@ -58,6 +58,18 @@ test("an app from before with its Home tab off: one line in Settings, and it goe
   const n = c.views().length; for (let i = 0; i < 5; i++) await c.s.setup(); assert.equal(c.views().length, n, "looking at Settings doesn't ask Slack each time");
   c.slack.fail("views.publish", { error: "not_enabled" }, 0); c.ahead = 31_000; await c.s.setup(); await until("on", async () => !(await c.s.setup()).homeOff); await c.last(/No agent answers here yet/);
 });
+test("a key that Slack doesn't take any more: one try and one line, however long Settings is open; the next change tries again", async t => {
+  const c = await computer(t); c.slack.fail("views.publish", { error: "not_enabled" }, 1); await c.pair(); await until("off", async () => (await c.s.setup()).homeOff);
+  c.slack.fail("views.publish", { error: "account_inactive" }, 1_000); c.ahead = 31_000; await c.s.setup(); await until("tried", () => c.logs.some(l => /account_inactive/.test(l)));
+  const n = c.views().length; for (let i = 0; i < 6; i++) { c.ahead += 31_000; const v = await c.s.setup(); assert.equal(v.homeOff, false, "it isn't switched off: it is gone"); }
+  await c.s.homeTab.show(); assert.equal(c.views().length, n + 1); assert.equal(c.logs.filter(l => /Home tab/.test(l)).length, 1);
+  c.slack.fail("views.publish", {}, 0); await c.s.agentChanged("agent-one"); await c.s.act({ do: "chat", plugin: null, agent: "agent-one" }); await c.last(/"Site"/);
+});
+test("a look that fails for another reason counts too: the next one is half a minute later", async t => {
+  const c = await computer(t); c.slack.fail("views.publish", { error: "not_enabled" }, 1); await c.pair(); await until("off", async () => (await c.s.setup()).homeOff);
+  c.slack.fail("views.publish", { error: "internal_error" }, 1_000); const n = c.views().length; c.ahead = 31_000; for (let i = 0; i < 6; i++) { await c.s.setup(); await c.s.homeTab["going"]; }
+  assert.equal(c.views().length, n + 1);
+});
 test("a press in the Home tab only opens its link: nobody gets it, and nothing is counted", async () => {
   const press = { type: "block_actions", user: { id: DANA.user }, container: { type: "view", view_id: "V0ACMEHOME" }, view: { type: "home", id: "V0ACMEHOME" }, actions: [{ action_id: HOME_OPEN }] };
   assert.equal(liveOf(`payload=${encodeURIComponent(said(press))}`), null);
