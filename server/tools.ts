@@ -11,7 +11,7 @@ import type { PageView, SetupView } from "../shared/setup.ts";
 
 /**
  * Who the app answers is set by a person, in Settings (person-set-by-a-person): whoever sends the code to the app is that
- * person, so no agent ever gets it, and no agent opens a new one while somebody is connected.
+ * person, so no agent tool shows it, and no agent opens a new one while somebody is connected.
  */
 const WHERE = "Settings, Slack";
 

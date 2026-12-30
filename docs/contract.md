@@ -36,7 +36,7 @@ submitted pop-up as done, save it.
 
 <a id="who-calls"></a>
 **Who calls.** Paseo itself refuses every call here from somebody who may not manage it, such as an invited collaborator
-(`scripts/guest.mjs` tries it). It can't tell a program that runs as the same user from the person: another plugin's own
+(tried with 0.23.0, by `scripts/guest.mjs`). It can't tell a program that runs as the same user from the person: another plugin's own
 connection, or a script of an agent that runs commands. Such a program can make every call the Settings page makes, see the
 one-time code, or read this plugin's files. So an agent that runs commands without asking can do what its person can do here.
 And `slack.take` can't prove which plugin asks: what counts is the choice in Settings.
