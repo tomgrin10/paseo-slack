@@ -60,7 +60,7 @@ test("an app from before with its Home tab off: one line in Settings, and it goe
   c.slack.fail("views.publish", { error: "not_enabled" }, 0); c.ahead = 31_000; await c.s.setup(); await until("on", async () => !(await c.s.setup()).homeOff); await c.last(/No agent answers here yet/);
 });
 test("a key that Slack doesn't take any more: one try and one line, however long Settings is open; the next change tries again", async t => {
-  const c = await computer(t); c.slack.fail("views.publish", { error: "not_enabled" }, 1); await c.pair(); await until("off", async () => (await c.s.setup()).homeOff);
+  const c = await computer(t); c.slack.fail("views.publish", { error: "not_enabled" }, 1_000); await c.pair(); await until("off, and nothing is on its way", async () => (await c.s.setup()).homeOff && !c.s.homeTab["going"]);
   c.slack.fail("views.publish", { error: "account_inactive" }, 1_000); c.ahead = 31_000; await c.s.setup(); await until("tried", () => c.logs.some(l => /account_inactive/.test(l)));
   const n = c.views().length; for (let i = 0; i < 6; i++) { c.ahead += 31_000; const v = await c.s.setup(); assert.equal(v.homeOff, false, "it isn't switched off: it is gone"); }
   await c.s.homeTab.show(); assert.equal(c.views().length, n + 1); assert.equal(c.logs.filter(l => /Home tab/.test(l)).length, 1);
