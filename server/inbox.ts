@@ -271,9 +271,11 @@ export class Inbox {
       if (this.held !== null) { await Promise.race([this.held, this.pause(60_000)]); continue; }
       const { entries } = await this.load();
       let entry: Entry | null = null, lane = "", next = Infinity;
+      // One time for all of them: else the wait can end between two looks, and the next one overtakes the first.
+      const now = this.now();
       for (const e of [...entries]) {
         const own = await this.lane(e), at = Math.max(e.again ?? 0, this.away.get(own)?.until ?? 0);
-        if (at <= this.now()) { entry = e; lane = own; break; }
+        if (at <= now) { entry = e; lane = own; break; }
         next = Math.min(next, at);
       }
       if (!entry) {

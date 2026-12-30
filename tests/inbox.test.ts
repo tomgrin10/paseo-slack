@@ -156,6 +156,15 @@ test("a button press comes once, however often Slack sends it", async t => {
   await until("there", () => got.length === 1);
   assert.equal(text(got[0]!), "yes"); assert.equal(got[0]!.person.id, ID);
 });
+test("one that waits is never overtaken by the next one, however long a look at them takes", async t => {
+  // The clock moves on between two of them, as on a busy computer.
+  let clock = Date.now(), away = true; const tried: string[] = [];
+  const { inbox, live } = await setup(t, { now: () => clock, backoff: { min: 5, max: 5 }, lane: async () => { clock++; return "acme"; }, deliver: async e => { tried.push(text(e.delivery)); if (away) throw new Error("away"); } });
+  for (const [i, words] of ["one", "two", "three"].entries()) await inbox.take(live(words, `1790000000.00010${i}`));
+  inbox.start();
+  await until("tried often", () => tried.length >= 20); assert.deepEqual([...new Set(tried)], ["one"]);
+  away = false; tried.length = 0; await until("all", () => tried.length >= 3); assert.deepEqual(tried.slice(-3), ["one", "two", "three"]);
+});
 test("one that is away holds up only its own, in order, and each is told about once", async t => {
   let away = true; const got: string[] = [], told: string[] = [], lane = (e: { delivery: ChatDelivery }) => text(e.delivery)[0]!;
   const { inbox, live } = await setup(t, { lane: async e => lane(e), tellMs: 10, waiting: async e => { told.push(text(e.delivery)); }, deliver: async e => { if (away && lane(e) !== "c") throw new Error("away"); got.push(text(e.delivery)); } }), at = Math.floor(Date.now() / 1000);
