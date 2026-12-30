@@ -16,7 +16,7 @@ export async function sharedShots({ out, slack, cf, act, setup, until, sleep, ch
   const send = async body => { const at = String(Math.floor(Date.now() / 1000)), r = await fetch(cf.here(address), { method: "POST", body, headers: { "x-slack-request-timestamp": at, "x-slack-signature": await slackSignature(SECRET, at, utf8(body)) } }); if (r.status !== 200) throw new Error(`the relay said ${r.status}`); };
   const post = async (words, who, o = {}) => { const ts = `${Math.floor(Date.now() / 1000)}.${String(++n).padStart(6, "0")}`; await send(JSON.stringify(dmEvent(words, { user: who.user, channel: who.dm, ts, ...o }))); return ts; };
   /** As Slack sends a press: with the message it is under, as it was posted. */
-  const press = (value, m, who) => { const p = pressPayload(value, { user: who.user, channel: who.dm, ts: m.ts }); return send(`payload=${encodeURIComponent(JSON.stringify({ ...p, message: { ts: m.ts, blocks: m.blocks }, actions: [{ ...p.actions[0], ...m.blocks.flatMap(b => (b.elements ?? []).filter(e => e.value === value).map(e => ({ action_id: e.action_id, block_id: b.block_id })))[0] }] }))}`); };
+  const press = (value, m, who) => { const p = pressPayload(value, { user: who.user, channel: who.dm, ts: m.ts }); return send(`payload=${encodeURIComponent(JSON.stringify({ ...p, message: { ts: m.ts, blocks: m.blocks }, actions: [{ ...p.actions[0], action_ts: `${Math.floor(Date.now() / 1000)}.${String(++n).padStart(6, "0")}`, ...m.blocks.flatMap(b => (b.elements ?? []).filter(e => e.value === value).map(e => ({ action_id: e.action_id, block_id: b.block_id })))[0] }] }))}`); };
   const isIn = (s, state) => until(state, async () => (await s()).relay?.state === state);
   /** What the relay posted, with the ts Slack gave it (tests/support/workerd.ts counts the posts and changes). */
   const said = words => cf.slack.said.filter(x => x.path === "/api/chat.postMessage" && JSON.stringify(x.body).includes(words));
@@ -25,7 +25,7 @@ export async function sharedShots({ out, slack, cf, act, setup, until, sleep, ch
   if (older) console.log("an older version of this plugin");
   try {
     await fs.writeFile(join(root, "script.json"), JSON.stringify({ "What needs me today?": ["Two things: the price page and the login fix."], "And from my own app?": ["The same two."], "And back again?": ["Nothing new."], "Is it still you?": ["Yes, still here."], "And do mine count now?": ["They do."] }));
-    await until("Follow-up", async () => { await follow("follow.set-feature", { id: "slack", on: true }); return follow("follow.slack-status"); }, 60_000);
+    await until("Follow-up", async () => { await follow("follow.set-feature", { id: "slack", on: true }); return follow("follow.slack-status"); }, 60_000); await follow("follow.set-onboarding", { action: "finish" });
     const assistant = (await follow("follow.overseer-start")).agentId, rows = async () => (await client.fetchAgentTimeline(assistant, { direction: "tail", limit: 200 })).entries.map(r => r.item);
     const heard = async words => (await rows()).filter(i => i.type === "user_message" && i.text.includes(words)).length;
     const answers = async (words, answer) => { await until(`the Assistant has "${words}"`, async () => await heard(words) === 1, 60_000); await until(`"${answer}"`, async () => (await rows()).some(i => i.type === "assistant_message" && i.text.includes(answer)), 60_000); };
@@ -51,35 +51,36 @@ export async function sharedShots({ out, slack, cf, act, setup, until, sleep, ch
     await until("the workspace is followed", async () => { await follow("follow.activate", { workspaceId: shop }); return true; }); await follow("follow.enroll", { workspaceId: shop, agentId: asker, goal: "Ship the price page" });
     /** A decision, its message in Slack, and what is recorded once `answer` was given there. */
     let asked = 0;
+    const file = async name => JSON.parse(await fs.readFile(join(home, "plugin-data", "follow-up", name), "utf8"));
+    /** The answer Follow-up has saved for a question; null while it is open. */
+    const answerOf = async (workspaceId, id) => { const q = (await follow("follow.get", { workspaceId })).workspace?.questions.find(q => q.id === id); if (!q) throw new Error(`no question ${id} in ${workspaceId}`); return q.answer ?? null; };
     const decide = async (who, title, answer) => {
       const { workspaceId, question } = await follow("follow.ask-question", { agentId: asker, title, question: `${title} The colours are ready.`, options: [{ letter: "A", label: "Ship it" }, { letter: "B", label: "Changes first" }], recommend: "A" });
       const before = cf.slack.said.length, words = `${title} All colours are ready.\nA. Ship it\nB. Changes first`;
-      await follow("follow.slack-send", { key: `ask-${++asked}`, decisions: [{ workspaceId, questionId: question.id, text: words }], text: words });
+      await follow("follow.slack-send", { key: `ask-${++asked}`, decisions: [{ workspaceId, questionId: question.id }], text: words });
       const m = await until("the decision in Slack", () => cf.slack.said.slice(before).find(x => x.path === "/api/chat.postMessage" && x.body.channel === who.dm && JSON.stringify(x.body.blocks ?? "").includes('"button"')));
       const buttons = m.body.blocks.flatMap(b => b.elements ?? []).filter(e => e.type === "button");
       await answer({ ts: m.ts, thread: m.body.thread_ts ?? m.ts, blocks: m.body.blocks, buttons });
-      const find = async () => { const all = await follow("follow.activity", { workspaceId, tab: "questions" }); return JSON.stringify(all).includes(question.id) ? all : null; };
-      return { buttons: buttons.map(b => b.text.text), answered: await until(`${title} answered`, async () => { const t = JSON.stringify(await find()); const at = t.indexOf(title); return at >= 0 && /"choice":"(A|B)"/.exec(t.slice(at))?.[0] && (await follow("follow.activity", { workspaceId, tab: "questions" })); }) };
+      return { buttons: buttons.map(b => b.text.text), answered: await until(`${title} answered`, () => answerOf(workspaceId, question.id)) };
     };
     /** Before the person says that their answers count: a decision to read, with a link, and nothing said in Slack answers it. */
     const notYet = async (who, name) => {
       const title = `Ship the footer for ${name}?`, { workspaceId, question } = await follow("follow.ask-question", { agentId: asker, title, question: `${title} The colours are ready.`, options: [{ letter: "A", label: "Ship it" }, { letter: "B", label: "Changes first" }], recommend: "A" });
       const before = cf.slack.said.length, words = `${title} All colours are ready.\nA. Ship it\nB. Changes first`, since = () => cf.slack.said.slice(before).filter(x => x.path === "/api/chat.postMessage" && x.body.channel === who.dm);
-      await follow("follow.slack-send", { key: `ask-${++asked}`, decisions: [{ workspaceId, questionId: question.id, text: words }], text: words });
-      const m = await until("the decision in Slack", () => since().find(x => JSON.stringify(x.body).includes(title))), body = JSON.stringify(m.body), kept = async () => { const t = JSON.stringify(await follow("follow.activity", { workspaceId, tab: "questions" })), at = t.indexOf(title); return at >= 0 && !/"choice":"(A|B)"/.test(t.slice(at)); };
+      await follow("follow.slack-send", { key: `ask-${++asked}`, decisions: [{ workspaceId, questionId: question.id }], text: words });
+      const m = await until("the decision in Slack", () => since().find(x => JSON.stringify(x.body).includes(title))), body = JSON.stringify(m.body), kept = async () => await answerOf(workspaceId, question.id) === null;
       await fs.writeFile(join(out, "not-yet.json"), JSON.stringify(m.body, null, 1));
       check(`${name}, before their answers count: the decision has no button, and a link that opens it in Paseo`, !body.includes('"button"') && body.includes(`https://app.paseo.sh/h/srv_slackshots/${workspaceId === "assistant" ? `agent/${assistant}` : `workspace/${workspaceId}`}|Answer it in Paseo`));
       const { page } = pages[0]; await page.goto(`http://127.0.0.1:${port}/`); await page.waitForTimeout(2_000); const skip = page.getByText("Skip setup").filter({ visible: true }).first(); if (await skip.waitFor({ timeout: 15_000 }).then(() => true, () => false)) { await skip.click(); await skip.waitFor({ state: "hidden" }); }
-      await page.goto(`http://127.0.0.1:${port}${/https:\/\/app\.paseo\.sh([^|]+)\|Answer/.exec(body)?.[1] ?? "/"}`); await page.waitForTimeout(8_000); await page.screenshot({ path: join(out, "teammate-link.png") });
-      check(`${name}: the link opens the chat that has the decision`, await page.getByText(title).filter({ visible: true }).first().waitFor({ timeout: 20_000 }).then(() => true, () => false));
-      const told = () => since().filter(x => JSON.stringify(x.body).includes("Answers here don't count yet, because")).length, token = (JSON.parse(await fs.readFile(join(home, "plugin-data", "follow-up", "slack", "decisions.json"), "utf8")).open ?? []).find(x => x.questionId === question.id && x.workspaceId === workspaceId)?.token;
+      await page.goto(`http://127.0.0.1:${port}${/https:\/\/app\.paseo\.sh([^|]+)\|Answer/.exec(body)?.[1] ?? "/"}`); const pill = page.getByText(`Question ${question.id}`, { exact: true }).filter({ visible: true }).first(); await pill.click({ timeout: 60_000 }).catch(() => undefined);
+      check(`${name}: the link opens the chat that asks, and its question opens there`, await page.getByText(title).filter({ visible: true }).first().waitFor({ timeout: 20_000 }).then(() => true, () => false)); await page.waitForTimeout(500); await page.screenshot({ path: join(out, "teammate-link.png") });
+      const told = () => since().filter(x => JSON.stringify(x.body).includes("Answers here don't count yet, because")).length;
       await post("A", who, { thread_ts: m.body.thread_ts ?? m.ts }); await until("told why, for the typed yes", () => told() === 1);
-      const value = `qa:${token}:A`; await press(value, { ts: m.ts, blocks: [{ block_id: "b1", elements: [{ value, action_id: "follow-up-0" }] }] }, who); await until("told why, for the press", () => told() === 2);
-      await sleep(1_000); check(`${name}, before their answers count: neither a typed yes nor a press answers it`, !!token && await kept());
+      await sleep(1_000); check(`${name}, before their answers count: a typed yes doesn't answer it`, await kept());
       return { title, workspaceId, question, m, kept };
     };
     /** Who Follow-up says wrote the Assistant's message with these words. */
-    const wroteBy = async words => { const row = (await rows()).find(i => i.type === "user_message" && i.text.includes(words)), { ledger = [] } = JSON.parse(await fs.readFile(join(home, "plugin-data", "follow-up", "state.json"), "utf8")); await fs.writeFile(join(out, "ledger.json"), JSON.stringify({ row, ledger: ledger.slice(-6) }, null, 1)); return ledger.find(x => x.messageId === row?.messageId)?.by ?? `no line (${row?.messageId})`; };
+    const wroteBy = async words => { const row = (await rows()).find(i => i.type === "user_message" && i.text.includes(words)), { ledger = [] } = await file("inbox.json"); await fs.writeFile(join(out, "ledger.json"), JSON.stringify({ row, ledger: ledger.slice(-6) }, null, 1)); return ledger.find(x => x.messageId === row?.messageId)?.by ?? (ledger.some(x => x.messageId === row?.messageId) ? "nobody" : `no line (${row?.messageId})`); };
     const talk = async (who, name) => {
       const v = await setup(); check(`${name}: Follow-up is there to choose`, v.offers.some(o => o.plugin === "follow-up" && o.chat)); console.log(`${name}: chosen by itself: ${v.chat?.plugin ?? "nobody"}`);
       if (v.chat?.plugin !== "follow-up") await act({ do: "chat", plugin: "follow-up", agent: null });
@@ -90,13 +91,22 @@ export async function sharedShots({ out, slack, cf, act, setup, until, sleep, ch
       const m = await until("the answer in Slack", () => said(answer).find(x => x.body.channel === who.dm), 60_000).catch(() => null); check(`${name}: the answer is in the thread of the message, once`, !!m && m.body.thread_ts === ts && said(answer).length === 1);
       if (name === "the teammate") {
         check("the teammate: their answers don't count at first, and Settings shows the switch", (await setup()).answersCount === false && (await call("slack.status", { v: 1 })).counts === false);
-        console.log(`the teammate's message, before: by ${await wroteBy(words)}`); await notYet(who, name); await shot("teammate-off", "slack-status", ["slack-answers-count"]);
+        check("the teammate's message before is nobody's own words", await until("the ledger", async () => { const by = await wroteBy(words); return by.startsWith("no line") ? null : by; }) !== "developer"); await notYet(who, name); await shot("teammate-off", "slack-status", ["slack-answers-count"]);
         await act({ do: "answers-count", yes: true }); check("the teammate switched it on", (await call("slack.status", { v: 1 })).counts === true);
-        await post("And do mine count now?", who); await answers("And do mine count now?", "They do."); console.log(`the teammate's message, after: by ${await wroteBy("And do mine count now?")}`);
-      } else { check("the owner: their answers count without a switch", (await setup()).answersCount === null && (await call("slack.status", { v: 1 })).counts === true); console.log(`the owner's message: by ${await wroteBy(words)}`); }
+        await post("And do mine count now?", who); await answers("And do mine count now?", "They do."); check("and after it is theirs", await until("the ledger", async () => { const by = await wroteBy("And do mine count now?"); return by.startsWith("no line") ? null : by; }) === "developer");
+      } else { check("the owner: their answers count without a switch", (await setup()).answersCount === null && (await call("slack.status", { v: 1 })).counts === true); check("the owner's message is written down as theirs", await until("the ledger", async () => { const by = await wroteBy(words); return by.startsWith("no line") ? null : by; }) === "developer"); }
       const one = await decide(who, `Ship the price page for ${name}?`, m => press(m.buttons[0].value, m, who)); check(`${name}: the decision had its buttons (${one.buttons.join(", ")}) and the press was recorded`, one.buttons.length >= 2 && !!one.answered);
       const two = await decide(who, `Ship the login fix for ${name}?`, m => post("A", who, { thread_ts: m.thread })); check(`${name}: a typed yes in the thread was recorded`, !!two.answered);
-      const both = JSON.stringify([one.answered, two.answered]); check(`${name}: both count as the person's own`, !/"by":"agent"/.test(both));
+      if (name === "the teammate") {
+        // A message from while they counted still has its buttons; switched off again, a press there decides nothing.
+        const { workspaceId, question } = await follow("follow.ask-question", { agentId: asker, title: "Ship the search for the teammate?", question: "Is the search ready?", options: [{ letter: "A", label: "Ship it" }, { letter: "B", label: "Changes first" }], recommend: "A" }), before = cf.slack.said.length;
+        await follow("follow.slack-send", { key: "ask-late", decisions: [{ workspaceId, questionId: question.id }], text: "Ship the search for the teammate?\nA. Ship it\nB. Changes first" });
+        const m = await until("its buttons", () => cf.slack.said.slice(before).find(x => x.path === "/api/chat.postMessage" && JSON.stringify(x.body.blocks ?? "").includes('"button"'))), at = { ts: m.ts, blocks: m.body.blocks }, value = m.body.blocks.flatMap(b => b.elements ?? []).find(e => e.type === "button").value;
+        await act({ do: "answers-count", yes: false }); await press(value, at, who); await until("told why, for the press", () => cf.slack.said.slice(before).some(x => JSON.stringify(x.body).includes("Answers here don't count yet, because")));
+        await sleep(1_000); check("switched off again: a press on an older message decides nothing, and the thread says why", await answerOf(workspaceId, question.id) === null);
+        await act({ do: "answers-count", yes: true }); await press(value, at, who); check("and on again it counts", (await until("answered", () => answerOf(workspaceId, question.id))).by === "developer");
+      }
+      const both = JSON.stringify([one.answered, two.answered]); check(`${name}: both count as the person's own (${both.slice(0, 300)})`, one.answered?.choice === "A" && two.answered?.choice === "A" && !/"by":"agent"/.test(both));
       await fs.writeFile(join(out, `answers-${name.replace("the ", "")}.json`), JSON.stringify([one, two], null, 1));
     };
     const box = async s => { address = JSON.parse((await s.setup()).share.manifest).settings.event_subscriptions.request_url; };
@@ -128,8 +138,6 @@ export async function sharedShots({ out, slack, cf, act, setup, until, sleep, ch
     }
     await talk(DANA, "the teammate");
     await shot("teammate", "slack-status", ["slack-chat"], undefined, true);
-    const ws = (await client.fetchAgent(assistant)).agent.workspaceId;
-    await shot("teammate-chat", null, ["slack-message"], async page => { await page.goto(`http://127.0.0.1:${port}/`); await page.waitForTimeout(2_000); const skip = page.getByText("Skip setup").filter({ visible: true }).first(); if (await skip.waitFor({ timeout: 20_000 }).then(() => true, () => false)) { await skip.click(); await skip.waitFor({ state: "hidden" }); } await page.goto(`http://127.0.0.1:${port}/h/srv_slackshots/workspace/${ws}?open=agent:${assistant}`); await page.waitForTimeout(6_000); }).catch(() => undefined);
     // Leaving.
     await act({ do: "disconnect" }); await until("out", async () => !(await setup()).relay);
     check("the teammate leaves: the record is gone, and Follow-up says that it isn't connected", await record(FAKE_APP) === null && (await follow("follow.slack-status")).connected === false);

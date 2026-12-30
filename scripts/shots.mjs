@@ -57,7 +57,7 @@ const freeze = async signal => {
 };
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => process.exit(1));
 process.on("exit", () => kill("SIGKILL"));
-const cli = async (...a) => (await exec("paseo", ["--home", home, "--json", ...a], { env, timeout: 300_000 })).stdout;
+const cli = async (...a) => (await exec("paseo", ["--home", home, "--json", ...a], { env, timeout: 1_200_000 })).stdout;
 const until = async (what, check, ms = 30_000) => { const end = Date.now() + ms; for (let last; ;) { try { const v = await check(); if (v) return v; } catch (e) { last = e; } if (Date.now() > end) throw new Error(`timed out: ${what}${last ? ` (${String(last).slice(0, 200)})` : ""}`); await sleep(100); } };
 
 /** The stand-in: `mode` says which Follow-up it plays; `taking`: whether its Assistant takes messages now. */
