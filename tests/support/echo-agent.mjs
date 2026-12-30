@@ -5,7 +5,7 @@
 //   "ask me"         asks with slack_ask
 //   "needs an OK"    asks Paseo for a permission first
 //   "say nothing"    ends its turn without a word
-// The file ECHO_SCRIPT holds, for whole messages, what it says and does instead: { "<words>": ["words", { "tool": name, "args"?: to call it really }] }.
+// The file ECHO_SCRIPT holds, for whole messages, what it says and does instead: { "<words>": ["words", { "tool": name, "args"?: to call it really }, { "until": file that lets it go on }] }.
 // While the file ECHO_FREE exists, a new session is in a mode that runs commands without asking.
 // Each session's tool names go to the file ECHO_LOG.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -53,6 +53,7 @@ async function on(m) {
   const steps = existsSync(process.env.ECHO_SCRIPT ?? "") ? scripted(JSON.parse(readFileSync(process.env.ECHO_SCRIPT, "utf8")), text) : null;
   for (const step of steps ?? []) {
     if (typeof step === "string") say(step);
+    else if (step.until) while (!existsSync(step.until) && !stopped.has(p.sessionId)) await new Promise(r => setTimeout(r, 50));
     else { const toolCallId = `t-${++n}`, update = u => out({ method: "session/update", params: { sessionId: p.sessionId, update: { toolCallId, ...u } } }); update({ sessionUpdate: "tool_call", title: step.tool, kind: "other", status: "in_progress" }); if (step.args) await tool(p.sessionId, step.tool, step.args).catch(e => appendFileSync(process.env.ECHO_LOG, JSON.stringify({ tools: [], failed: e.message }) + "\n")); else await new Promise(r => setTimeout(r, 150)); update({ sessionUpdate: "tool_call_update", status: "completed" }); }
     await new Promise(r => setTimeout(r, 150));
   }

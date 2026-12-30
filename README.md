@@ -1,11 +1,24 @@
+<img src="https://raw.githubusercontent.com/tomgrin10/paseo-slack/main/assets/icon.png" width="80" height="80" alt="Paseo for Slack icon">
+
 # Paseo for Slack
 
-Write to your Paseo agents from Slack. You send a message to an app of your own, the agent you chose gets it as a prompt,
-and its answer comes back in the thread.
+[![npm version](https://img.shields.io/npm/v/paseo-slack?style=for-the-badge&color=cb3837)](https://www.npmjs.com/package/paseo-slack)
+[![npm downloads](https://img.shields.io/npm/dm/paseo-slack?style=for-the-badge&color=cb3837)](https://www.npmjs.com/package/paseo-slack)
+[![Paseo](https://img.shields.io/badge/Paseo-%E2%89%A5%200.21.0-8A63D2?style=for-the-badge)](https://paseo.sh/plugins/tomgrin10/slack)
+[![License](https://img.shields.io/github/license/tomgrin10/paseo-slack?style=for-the-badge&color=2563eb)](LICENSE)
 
-![A question with a chart, sent from Slack, in the agent's chat in Paseo, with the agent's answer and a line that says it was posted in Slack](docs/media/chat.png)
+**Write to your Paseo agents from Slack.**
 
-All pictures come from a test Paseo with a stand-in for Slack. Names, messages and numbers are invented.
+You write to an app of your own in Slack. The agent you picked gets the message, and its answer comes back in the thread. Your computer stays closed to the internet.
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/tomgrin10/paseo-slack/main/docs/media/slack-hero-light.png">
+  <img alt="Left, a drawing of a phone: a short question and answer about new shoes, then a question about a chart, sent in Slack, and the answer of the agent Shop site in its thread. Right, the same question with its chart in the chat in Paseo, marked From Slack, the answer, and a line that says Posted in Slack" src="https://raw.githubusercontent.com/tomgrin10/paseo-slack/main/docs/media/slack-hero.png">
+</picture>
+</p>
+
+<sub>The phone is a drawing. The pictures come from a test Paseo with a stand-in for Slack. All names, messages and numbers are invented.</sub>
 
 ## Install
 
@@ -13,93 +26,141 @@ All pictures come from a test Paseo with a stand-in for Slack. Names, messages a
 paseo plugin install tomgrin10/slack
 ```
 
-Then open **Settings, Plugins, Paseo for Slack**. It needs Paseo 0.21 or newer and a Slack workspace where you may make an app.
+Or press Install on its [plugin page](https://paseo.sh/plugins/tomgrin10/slack).
+
+You need Paseo 0.21 or later, and a Slack workspace where you may make an app.
+
+## Ask, answer, go on
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/tomgrin10/paseo-slack/main/docs/media/slack-talk-light.gif">
+  <img alt="A question from Slack arrives in the Paseo chat, and the answer comes back in the thread. Then the agent asks where the new price page should go first. A press on Staging in Slack reaches it, and it goes on" src="https://raw.githubusercontent.com/tomgrin10/paseo-slack/main/docs/media/slack-talk.gif">
+</picture>
+</p>
+
+- **The answer comes by itself**, in the thread of your message. When there is none to post, the thread says why.
+- **Buttons.** The agent can ask you something in Slack, and you answer with a press.
+- **A few messages in a row** reach the agent together, and wait while it works.
+- **A thread stays with its agent.** Pick another one for new messages, and the old threads go on as they were.
+- **Nothing is lost** while Paseo restarts or your computer sleeps. It reads what you wrote in the last day once it is back. Only a button has to be pressed again.
+
+## Send more than text
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/tomgrin10/paseo-slack/main/docs/media/slack-messages-light.png">
+  <img alt="A chat in Paseo with two messages from Slack: a voice message as text, and a forwarded message with its sender and channel. Under each is the answer of the agent, and a line that says Posted in Slack" src="https://raw.githubusercontent.com/tomgrin10/paseo-slack/main/docs/media/slack-messages.png">
+</picture>
+</p>
+
+Pictures, files, forwarded messages and voice messages go along. A voice message becomes text on your own computer when [Dictation](https://github.com/tomgrin10/paseo-dictation) and ffmpeg are there. Without them the agent gets the recording.
 
 ## Set it up
 
-Choose **Just for me**. The page then shows one step at a time:
+In **Settings → Plugins → Paseo for Slack**, choose **Just for me**. The page shows one step at a time:
 
 1. **Make the app.** Slack opens with everything filled in. You pick the workspace and press Create.
-2. **Get the app-level token** and paste it.
-3. **Install it and get the bot token**, and paste that too.
+2. **Paste the app-level token.**
+3. **Install the app and paste the bot token.**
 4. **Say hello.** You send the app a short code, so it knows which person it answers.
 
-Then choose who gets your messages. An agent can walk you through the setup as well, with the `slack_setup` tool.
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/tomgrin10/paseo-slack/main/docs/media/slack-setup-light.png">
+  <img alt="Step 2 of 4 in Settings: Get the app-level token, with three short instructions, a drawing of where to press in Slack, and the box to paste it" src="https://raw.githubusercontent.com/tomgrin10/paseo-slack/main/docs/media/slack-setup.png">
+</picture>
+</p>
 
-![The setup in Settings: step 2 of 4, with a drawing of Slack's page and the box for the token](docs/media/setup.png)
+Then pick who gets your messages. That and everything else is on one page:
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/tomgrin10/paseo-slack/main/docs/media/slack-page-light.png">
+  <img alt="The page in Settings: It works. Shop site answers. Below it the rows Who answers, How it looks in Slack, Something doesn't work, and Remove or start over" src="https://raw.githubusercontent.com/tomgrin10/paseo-slack/main/docs/media/slack-page.png">
+</picture>
+</p>
+
+Slack lists the app with your other agents. Its Home tab says which agent answers and opens it in Paseo. Both were tried only with a stand-in for Slack so far. If you made your app with an older version, Settings shows how to switch both on.
 
 ## One app for your team
 
-Instead of an app each, a team can share one. Each message goes to the Paseo of whoever wrote it.
+A team can share one app. Each message goes to the Paseo of whoever wrote it.
 
-**One person sets it up**, under "For my team" in the same place:
+<p>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/tomgrin10/paseo-slack/main/docs/media/slack-team-light.png">
+  <img alt="The page of the one who set it up: Invite somebody, and under Who is in, You as Admin and Sam Example, connected, with a button to remove them" src="https://raw.githubusercontent.com/tomgrin10/paseo-slack/main/docs/media/slack-team.png">
+</picture>
+</p>
 
-1. Press "Set it up". It puts a small program, the relay, on Cloudflare, where it runs for free. Then sign in there, or make an account, and claim it.
-2. Get a key from Slack and paste it. Paseo makes the app with it, keeps it only in memory, and ends it afterwards.
-   Settings then asks you to delete it at Slack, because the refresh key beside it goes on working.
-3. Press Allow in Slack.
+- **One person sets it up**, under **For my team**, in three steps: put a small program, the relay, on Cloudflare, where it is free; paste a key from Slack; press Allow.
+- **Everybody else joins with a link.** You both see the same short code, and the one who set it up lets you in.
 
-**Everybody else joins with a link.** The one who set it up copies it and sends it, also to a channel: there is no key in it. You paste
-it under "My team has an app already", press "Join with Slack" and then Allow. Both of you see the same short code, and they let you in.
+Before you share or join one:
 
-![Settings: the first of three steps for one app for a team](docs/media/team.png)
-
-This part is new. Its known limits:
-
-- Most of it was tried only with stand-ins for Slack and Cloudflare. A workspace may ask an admin before somebody can sign in or an app is installed.
-- The computer of the admin of the app has to be on while somebody joins. After that it doesn't.
-- Nobody can check for you who runs an app. Make sure who sent you the link.
+- **Whoever runs the app can read** what you write to it, the answers and the files, and can write to your agents in your name. Join only if you would let them use your computer, and make sure who sent you the link.
+- **It is new.** Most of it was tried only with stand-ins for Slack and Cloudflare. Your workspace may want an admin's OK first.
+- While somebody joins, the computer of the person who runs it has to be on.
 - Cloudflare's free plan ends a day at 100,000 requests. Slack brings the messages again later.
 
-## What it does
+## For agents
 
-- **Answers in the thread.** The agent's answer is posted by itself when your message started its work. What it does for
-  others stays in Paseo. When there is no answer to post, the thread says why.
-- **One prompt for what you write in one go.** A few short messages in a row reach the agent together, and wait while it works.
-- **Pictures, forwarded messages and voice messages** go along. A voice message becomes text on your computer when the
-  Dictation plugin and ffmpeg are there. Without them the agent gets the recording.
-- **Buttons.** The agent can ask you something in Slack, and you answer with a press.
-- **A thread stays with whoever is in it.** Choose another agent for new messages, and the old threads go on as they were.
-- **The Home tab says who answers.** At the top of the chat in Slack: the agent's name, and "Open in Paseo". An app that you
-  made before has it switched off, and Settings says what to switch on.
-- **An agent in Slack too.** Slack marks the app as an agent and lists it with your other agents. An app that you made before
-  can become one: Settings has the steps, and Slack doesn't let you take that back.
-- **Shown in the chat.** A message from Slack looks like one of yours, with a link to it, and a line says what was posted.
-- **Nothing is lost** while Paseo restarts or your computer sleeps. What you wrote in the last day is read when it is back.
-  A button pressed in that time has to be pressed again.
+- `slack_setup`: set the app up and change its settings. Only you can say in Settings which person the app answers.
+- `slack_send`: write to you in the thread while it still works.
+- `slack_ask`: ask you something with buttons.
 
-![A voice message as text, and a forwarded message with its sender and link, each with the agent's answer and a line that says it was posted in Slack](docs/media/messages.png)
+The last two work only for the agent you picked, and for one that still has a thread with you.
 
-Two programs can't share one Slack app: each would get only a part of the messages. So other plugins can use this one's
-instead of each asking you for an app of its own. How: [docs/contract.md](docs/contract.md). If Follow-up has a Slack app
-already, it can move here with one press, and back, once your Follow-up can hand it over. Settings says when it can't yet.
+## Who can read it
 
-## Your data
+- **It answers one person: you.** Messages from anybody else are ignored and not kept.
+- **It sees only your own chat with it**, not your channels or other chats, unless you forward something or use the app's message menu.
+- **With an app of your own**, Paseo talks to Slack directly and to nobody else. What you write goes to your agent, and so to the provider it runs on.
+- **The two tokens** stay in files that only your user can read. They are never shown again, logged or given to an agent.
+- **Remove or start over** in Settings drops all of it, and says what you still have to delete at Slack.
 
-- **It answers one person**: you. Messages from anybody else are ignored and not kept. With a team's app, your Paseo gets only what you write.
-- The app asks for `chat:write`, `im:history` and `files:read`: your own chat with it. It can't read your channels or your
-  other chats. `assistant:write` is what Slack asks of an app that is an agent. `commands` is added only when a plugin puts
-  something into Slack's message menu; a team's app always asks for it.
-- With an app of your own it connects out to Slack, and nothing goes to any other service. Nothing on your computer is opened to the
-  internet, with a team's app neither.
-- **With a team's app** the messages, answers and files go through the relay, on the Cloudflare account of the admin of the app. They
-  can read what you write to the app, the answers, the files, and any message you use the app's menu on, and can write to your agents
-  in your name. Join only if you would let them use your computer. Your Paseo
-  checks itself that a message is really from Slack ([docs/relay.md](docs/relay.md)).
-- The two tokens are files that only your user can read, in Paseo's folder (`plugin-data/slack`). They are never shown
-  again, logged or given to an agent. Messages that wait, and files for a day, are kept there too.
-- "Open in Paseo" goes through a small page of ours that opens the app. Your computer's and the agent's id are behind the `#` of
-  that link, so the page's server never gets them. Slack has the link and the agent's name. Nobody can open anything with it
-  whose Paseo isn't connected to your computer.
-- What you write goes to the agent you chose, and so to the provider it runs on, like anything you type in Paseo.
-- **Remove or start over** in Settings has everything that can be dropped: a setup you began, the app you use, your old app. Each asks
-  first, and says what goes here and what stays. With somebody else's app it is **Leave this app**, which takes your computer out of it.
-  The app at Slack and its relay at Cloudflare you delete there: Settings keeps both links until you say that it is done.
+Every permission, file and link: [your data](docs/your-data.md).
 
-## More
+## With other plugins
 
-How it works: [docs/design.md](docs/design.md). For other plugins: [docs/contract.md](docs/contract.md).
-Working on it: [AGENTS.md](AGENTS.md).
+Two programs can't share one Slack app: each would get only some of the messages. So other plugins can use this one's app instead of asking you for their own: [how](docs/contract.md). If [Follow-up](https://github.com/tomgrin10/paseo-follow-up) has a Slack app already, it can move here with one press, and back.
 
-Not created by, affiliated with, or supported by Slack Technologies, LLC. Slack is a trademark and service mark of Slack
-Technologies, Inc., registered in the U.S. and in other countries. MIT license.
+## Development
+
+```sh
+npm ci
+npm run verify
+paseo plugin install .
+```
+
+`scripts/shots.mjs` runs everything in a Paseo of its own, with stand-ins for Slack and Cloudflare, and takes a picture of every state of the settings page. How it is built: [the design](docs/design.md), [the relay](docs/relay.md).
+
+<!-- other-plugins:start (generated from paseo-plugin-kit's other-plugins/plugins.mjs; refresh with `npm run readme:other-plugins`) -->
+
+<!-- prettier-ignore-start -->
+
+## Other plugins
+
+| | Plugin | What it does |
+| --- | --- | --- |
+| <a href="https://paseo.sh/plugins/tomgrin10/attach-secrets"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-attach-secrets/main/assets/icon.png" width="32" height="32" alt=""></a> | [Attach Secrets](https://paseo.sh/plugins/tomgrin10/attach-secrets) | Give an agent a key or password without pasting it into the chat. |
+| <a href="https://paseo.sh/plugins/tomgrin10/defer"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-defer/main/assets/icon.png" width="32" height="32" alt=""></a> | [Defer](https://paseo.sh/plugins/tomgrin10/defer) | Send a message to an agent later: after a delay, at a set time, or when your usage resets. |
+| <a href="https://github.com/tomgrin10/paseo-dictation"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-dictation/main/assets/icon.png" width="32" height="32" alt=""></a> | [Dictation](https://github.com/tomgrin10/paseo-dictation) | Dictate with a local model, and never lose a recording. |
+| <a href="https://paseo.sh/plugins/tomgrin10/follow-up"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/main/assets/icon.png" width="32" height="32" alt=""></a> | [Follow-up](https://paseo.sh/plugins/tomgrin10/follow-up) | Every agent, one inbox: what all your agents need from you, ranked. |
+| <a href="https://paseo.sh/plugins/tomgrin10/switcher"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-switcher/main/assets/icon.png" width="32" height="32" alt=""></a> | [Navigator](https://paseo.sh/plugins/tomgrin10/switcher) | Back and forward through the workspaces, sessions and pages you visited. |
+| <a href="https://paseo.sh/plugins/tomgrin10/send-to-paseo"><img src="https://raw.githubusercontent.com/tomgrin10/send-to-paseo/main/plugin/assets/icon.png" width="32" height="32" alt=""></a> | [Send to Paseo](https://paseo.sh/plugins/tomgrin10/send-to-paseo) | Start an agent on the GitHub or Graphite pull request you're looking at. |
+| <a href="https://paseo.sh/plugins/tomgrin10/smart-session"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-smart-session/main/assets/icon.png" width="32" height="32" alt=""></a> | [Smart Session](https://paseo.sh/plugins/tomgrin10/smart-session) | See when your plan runs out, and let agents compact themselves at a safe point. |
+| <a href="https://paseo.sh/plugins/tomgrin10/transcript-search"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-transcript-search/main/assets/icon.png" width="32" height="32" alt=""></a> | [Transcript Search](https://paseo.sh/plugins/tomgrin10/transcript-search) | Find what was said in any past session, on every connected host. |
+| <a href="https://paseo.sh/plugins/tomgrin10/transfer"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-transfer/main/assets/icon.png" width="32" height="32" alt=""></a> | [Transfer](https://paseo.sh/plugins/tomgrin10/transfer) | Copy or move a workspace to another host, with its history and conversations. |
+| <a href="https://paseo.sh/plugins/tomgrin10/vitals"><img src="https://raw.githubusercontent.com/tomgrin10/paseo-vitals/main/assets/icon.png" width="32" height="32" alt=""></a> | [Vitals](https://paseo.sh/plugins/tomgrin10/vitals) | CPU, RAM and disk meters, and how much memory each agent uses. |
+
+<!-- prettier-ignore-end -->
+
+<!-- other-plugins:end -->
+
+## License
+
+[MIT](LICENSE) © 2026 Tom Gringauz.
+
+Not created by, affiliated with, or supported by Slack Technologies, LLC. Slack is a trademark and service mark of Slack Technologies, Inc., registered in the U.S. and in other countries.

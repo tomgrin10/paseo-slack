@@ -44,7 +44,8 @@ a picture of every state of the page, or with `--chat` of messages in a chat; wi
 
 `v<version>` on a commit of main publishes to npm (`.github/workflows/publish-npm.yml`, the steps are the kit's): a version
 with `-beta.N` goes to the `beta` tag, a stable one needs `release-notes/<version>.md`. The pictures in `docs/media` ship in
-the package and are the ones of the plugin's page, so take them again when what they show changes (`scripts/shots.mjs`).
+the package and are the ones of the plugin's page, so take them again when what they show changes: `scripts/shots.mjs --readme --sharp`, then
+`scripts/readme-scene.mjs` for the first picture and the GIF; the team's is `invite-people` of `--invite --sharp`, cut to its cards.
 
 ## No real identifiers
 
