@@ -57,7 +57,7 @@ test("from one press to a teammate's line: relay, kept at Cloudflare, the app, A
   assert.equal((await x.view()).relay, null, "no team yet, and no code to send");
   const page = await x.press(), html = await page.text(); assert.equal(page.status, 200); assert.match(html, /Go back to Paseo/); assert.doesNotMatch(html, /<script|code-/); assert.deepEqual([page.headers.get("cache-control"), page.headers.get("referrer-policy")], ["no-store", "no-referrer"]);
   await until("the owner is in", async () => (await x.view()).relay?.state === "connected"); await until("done", async () => (await x.view()).share.state === "done");
-  const w = await x.view(); assert.deepEqual([w.share.quick, w.relay!.owner, w.app, w.team, w.person?.user], [null, true, FAKE_APP, FAKE_TEAM.name, OWNER.user]); assert.deepEqual(w.agent, { is: true, manifest: null }, "an agent from the start");
+  const w = await x.view(); assert.deepEqual([w.share.quick, w.relay!.owner, w.app, w.team, w.person?.user], [null, true, FAKE_APP, FAKE_TEAM.name, OWNER.user]); assert.deepEqual(w.agent, { is: true, said: false, manifest: null }, "an agent from the start");
   const posts = x.cf.slack.posts(); assert.deepEqual(posts.map(p => p.channel), [OWNER.user], "one message, not two"); assert.match(String(posts[0]!.text), /^Connected\./);
   const l = readLine(x.s.link.lineForTeam()!)!; assert.deepEqual([l.app, l.team, l.secret, l.home], [FAKE_APP, FAKE_TEAM.id, SIGNING, null]);
   await x.s.act({ do: "chat", plugin: null, agent: "agent-one" }); await x.post("Hello there", OWNER); await until("the agent has it", () => (x.s as any).agents.sent.length === 1);
@@ -132,7 +132,20 @@ test("Slack takes no agent there: the app is made without that part, it is said,
   await x.s.act({ do: "quick-app", key: STRONG }); assert.equal(await x.step(), "allow"); assert.equal((await x.view()).share.quick!.plain, true); assert.equal(x.slack.strong.made.length, 1, "one app");
   assert.equal(JSON.stringify(x.slack.strong.made[0]).includes("agent_view"), false); assert.equal(x.slack.strong.ended, true);
   assert.doesNotMatch((await x.allow()).searchParams.get("scope")!, /assistant/); await x.press(); await until("done", async () => (await x.view()).share.state === "done");
-  assert.deepEqual((await x.view()).agent, { is: false, manifest: null }); await x.s.act({ do: "agent-done" }); assert.equal((await x.view()).agent!.is, true); await x.restart(); assert.equal((await x.view()).agent!.is, true);
+  const none = { is: false, said: false, manifest: null }, said = { is: true, said: true, manifest: null }; assert.deepEqual((await x.view()).agent, none); await assert.rejects(x.s.act({ do: "agent-not-done" }), /nothing to take back/);
+  // The person's word, which can be taken back: it is never told as something Slack said.
+  await x.s.act({ do: "agent-done" }); assert.deepEqual((await x.view()).agent, said); await x.restart(); assert.deepEqual((await x.view()).agent, said);
+  await x.s.act({ do: "agent-not-done" }); assert.deepEqual((await x.view()).agent, none);
+});
+test("a no to the agent part is never taken for an address that Slack didn't find, however it is worded", async t => {
+  const x = await rig(t); await x.claimed(); x.slack.fail("apps.manifest.create", { error: "invalid_manifest", errors: [{ message: "agent_view needs a verified workspace", pointer: "/features" }, { message: "URL didn't respond", pointer: "/settings/event_subscriptions/request_url" }] });
+  await x.s.act({ do: "quick-app", key: STRONG }); assert.equal(await x.step(), "allow"); assert.equal((await x.view()).share.quick!.plain, true);
+});
+test("the workspace doesn't take the agent's permission at Allow: the next link asks without it, and what Slack gave is what counts", async t => {
+  const x = await rig(t); await x.claimed(); await x.s.act({ do: "quick-app", key: STRONG }); const scope = async () => (await x.allow()).searchParams.get("scope")!;
+  assert.match(await scope(), /assistant:write/); await x.press({ error: "unapproved_scope" }); await until("said", async () => (await x.view()).share.quick?.wrong);
+  assert.match((await x.view()).share.quick!.wrong!, /asks for less now/); assert.doesNotMatch(await scope(), /assistant/); assert.equal((await x.view()).share.quick!.plain, true);
+  x.slack.scopes.splice(x.slack.scopes.indexOf("assistant:write"), 1); await x.press(); await until("done", async () => (await x.view()).share.state === "done"); assert.equal((await x.view()).agent!.is, false);
 });
 test("Slack takes neither: the next try after a wait begins without the agent part, and another key with it again", async t => {
   const x = await rig(t); await x.claimed(); const made = () => x.slack.calls.filter(c => c.method === "apps.manifest.create").map(c => String(c.body.manifest).includes("agent_view"));

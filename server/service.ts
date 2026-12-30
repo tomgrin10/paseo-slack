@@ -728,7 +728,7 @@ export class SlackService {
       connected: on, state: on ? t.state : "off", reason: t.reason, lastError: t.lastError, others: this.others >= 2,
       team: on || i.relay ? i.team?.name ?? null : null, app: on ? i.app : null, dmUrl: on || i.relay ? dmUrl(i.team?.id, i.app) ?? (i.relay ? botDmUrl(i.team?.id, this.link.bot()) : null) : null,
       pages: { app: manifestPage(b.appId ?? i.app), appLevelTokens: pages.appLevelTokens, oauth: pages.oauth, install: pages.install, appHome: pages.appHome },
-      name, manifest: manifestText(name, wantsMenu, null, !on || isAgent), agent: mine ? { is: isAgent, manifest: i.relay || isAgent ? null : manifestText(name, hasMenu) } : null, createLink: createLink(name, wantsMenu),
+      name, manifest: manifestText(name, wantsMenu, null, !on || isAgent), agent: mine ? { is: isAgent, said: !!i.relay && sh.agentSaid, manifest: i.relay || isAgent ? null : manifestText(name, hasMenu) } : null, createLink: createLink(name, wantsMenu),
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
         why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
       code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, answersCount: this.theirs(i.relay) && c?.kind === "plugin" ? !!p?.counts : null, menu: there(p?.menu ?? null), offers: list,
@@ -882,7 +882,8 @@ export class SlackService {
       case "invite-name": return this.door.called(a.name);
       case "thrown-seen": this.link.threwSeen(); return;
       case "check": if ((await this.line.info()).relay) { if (this.link.status().state !== "connected") await this.connect(); return; } if (await this.line.connected()) { await this.line.refreshScopes().catch(() => undefined); if (this.socket.status().state !== "connected") { await this.connect(); this.socket.wake(); } } return;
-      case "agent-done": if (!await this.share.there()) throw new Error("Slack says it itself for this app: press Look again."); return this.share.isAgent(true);
+      case "agent-done": if (!await this.share.there()) throw new Error("Slack says it itself for this app: press Look again."); return (await this.share.view()).agent ? undefined : this.share.isAgent(true, true);
+      case "agent-not-done": if (!(await this.share.view()).agentSaid) throw new Error("Nobody said that this app is an agent, so there is nothing to take back."); return this.share.isAgent(false);
       case "disconnect": return this.disconnect();
     }
   }

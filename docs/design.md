@@ -194,11 +194,11 @@ Slack's Stop button can be used one day without a new permission. Neither does a
 `app_context_changed`, which tells what the person is looking at in Slack, isn't asked for.
 
 - **When Slack refuses it**, the app is made without the agent part, and one sentence says so. "Set it up for me" does that by itself, once
-  (`server/relay/make-app.ts`); by hand a press on "Make it without the agent part" changes the text.
+  (`server/relay/make-app.ts`); when it refuses only the permission at Allow, the next link asks without it. By hand a press on "Make it without the agent part" changes the text.
 - **An app from before** stays as it is. "Make it an agent" in Settings has the steps and says first that Slack doesn't let you take it back, and that it
   needs one new permission, so a new install. An app of one's own gets its whole new text to paste, and what its token may do says when it is done.
   For a team's app the text isn't offered: the relay's address in it isn't kept once the owner is in, and a text without it would cut everybody off.
-  The steps use Slack's own switch instead, and the person says when it is done (`agent-done`), because its new token doesn't come here.
+  The steps use Slack's own switch instead, and the person says when it is done (`agent-done`), because its new token doesn't come here. The page then says whose word that is, and shows the steps again on a press (`agent-not-done`).
 
 Known limits: all of it was tried only with the stand-in for Slack. The names on Slack's page for a team's app are from Slack's documentation.
 

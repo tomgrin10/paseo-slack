@@ -35,7 +35,11 @@ export async function formCall(base: string, method: string, args: Record<string
 }
 const text = (v: unknown, most: number): string | null => typeof v === "string" && v.length > 0 && v.length <= most ? v : null;
 /** Slack looks at the address once, while it makes the app. */
-const aboutAddress = (a: Said): boolean => a.error === "invalid_manifest" && Array.isArray(a.errors) && a.errors.some((e: any) => /request_url|url_verif|respond|verif/i.test(`${e?.pointer} ${e?.message}`));
+const aboutAddress = (a: Said): boolean => {
+  const said = a.error === "invalid_manifest" && Array.isArray(a.errors) ? a.errors.map((e: any) => `${e?.pointer} ${e?.message}`) : [];
+  // What names the agent part is about that, whatever else it says ("needs a verified workspace").
+  return !said.some(s => /agent_?view|agent_tasks|assistant/i.test(s)) && said.some(s => /request_url|url_verif|respond|verif/i.test(s));
+};
 
 export class AppMaker {
   private readonly base: string; private readonly now: () => number; private readonly keepMs: number;

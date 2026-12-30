@@ -130,6 +130,8 @@ export class Quick {
     if (!app || app.allowed || !to || !app.states.some(s => s.until > this.now() && sameText(s.state, state))) return;
     const { link, share } = this.o, left: OwnApp = { ...app, states: app.states.filter(s => s.state !== state) };
     await share.setApp(left); this.ready = false; this.wrong = null;
+    // The next link asks without it: pressing the same one again would end the same way.
+    if (!b.code && app.agent && /^(invalid|unapproved)_scope(_requested)?$/.test(b.error ?? "")) { await share.setApp({ ...left, agent: false }); throw new MakeError("Slack didn't allow what the app asks for. Press Open Slack once more: it asks for less now."); }
     if (!b.code) throw new MakeError(b.error === "access_denied" ? "Allow wasn't pressed in Slack. Open Slack and press it there." : `Slack sent you back without an answer${b.error && KNOWN.has(b.error) ? ` (${b.error})` : ""}. Try once more.`);
     const { bot, team } = await tradeCode({ base: this.o.base, client: app.client, clientSecret: app.clientSecret, code: b.code, back: this.backOf(to.host), app: app.id, user: app.user, team: app.team });
     const auth = await this.o.check(bot);

@@ -9,10 +9,14 @@ import { Pad, Section, type P } from "./places";
 export function MakeAgent({ kit, v, act }: P) {
   const { theme, compact, t } = kit, a = v.agent;
   if (!a) return null;
+  if (a.said) return <Section kit={kit} title="Make it an agent"><SettingsCard testID="slack-agent-said"><Pad kit={kit}>
+    <Text style={t.body}>You said that this app is an agent now. If Slack doesn't show it yet, reload Slack.</Text>
+    <View style={row}><Button theme={theme} compact={compact} title="Show the steps again" {...act.on("slack-agent-not-done", { do: "agent-not-done" })} testID="slack-agent-not-done" /></View>
+  </Pad></SettingsCard></Section>;
   if (a.is) return <Section kit={kit} title="Make it an agent"><SettingsCard testID="slack-agent-is"><Pad kit={kit}><Text style={t.body}>This app is an agent in Slack. If Slack doesn't show it yet, reload Slack.</Text></Pad></SettingsCard></Section>;
   const page = <View style={row}><Button theme={theme} compact={compact} icon="ExternalLink" title="Open the app's page" onPress={() => open(v.pages.app)} testID="slack-agent-page" /></View>;
   return <Section kit={kit} title="Make it an agent"><SettingsCard testID="slack-agent"><Pad kit={kit}>
-    <Text style={t.body}>Slack then marks the app as an agent and lists it with your other agents. Your chat with it stays, and so does who answers.</Text>
+    <Text style={t.body}>Slack then marks the app as an agent and lists it with your other agents. On a free Slack plan it may not show. Your chat with it stays, and so does who answers.</Text>
     <Warning kit={kit} testID="slack-agent-once" words={`Slack doesn't let you take this back.${v.relay ? " It changes for everybody in your team." : ""} It asks for one new permission, and a workspace admin may have to approve it. Until then the app works as it does now.`} />
     <Step kit={kit} n={1} first title="Change the app at Slack" state="now">
       {a.manifest

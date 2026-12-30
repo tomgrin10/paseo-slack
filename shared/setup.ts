@@ -86,7 +86,7 @@ export const setupView = z.object({
   /** The menu needs one more permission that this app doesn't have yet. */
   menuNeeds: z.boolean(),
   /** Whether the app is an agent in Slack. For a team's app that is the person's word, when Slack didn't say it here. `manifest`: the new text that makes one's own app an agent. Null: the app is somebody else's, or nobody is in it yet. */
-  agent: z.object({ is: z.boolean(), manifest: z.string().nullable() }).nullable(),
+  agent: z.object({ is: z.boolean(), /** Only the person says so: Slack didn't. */ said: z.boolean(), manifest: z.string().nullable() }).nullable(),
   /** The app is from before the Home tab, and it is switched off there. */ homeOff: z.boolean(),
   waiting: z.object({ count: z.number(), oldest: z.number().nullable(), /** Set aside: whoever gets the messages is there and refuses them. */ refused: z.number(),
     /** Who the oldest waits for, and who refused the first, when that is whoever is in its thread and not the chosen one. */ who: z.string().nullable(), refuser: z.string().nullable() }),
@@ -128,6 +128,7 @@ export const actInput = z.discriminatedUnion("do", [
   z.object({ do: z.literal("thrown-seen") }),
   /** A team's app: the person switched it to an agent at Slack. Their own app says so itself. */
   z.object({ do: z.literal("agent-done") }),
+  /** They didn't after all: the steps are there again. */ z.object({ do: z.literal("agent-not-done") }),
   z.object({ do: z.literal("disconnect") }),
   // A team's app. `join`: the line somebody sent. The next three are only a person's: no agent tool has them.
   z.object({ do: z.literal("join"), line: z.string().max(4000) }),
