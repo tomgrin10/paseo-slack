@@ -226,6 +226,17 @@ test("Go back in the first setup, and once the relay answers there is nothing to
   await a.current.act({ do: "quick-start" }); await until("claim", async () => (await a.view()).share.quick?.step === "claim"); await a.current.act({ do: "quick-claimed", yes: true }); await until("key", async () => (await a.view()).share.quick?.step === "key");
   const { script } = cf; await assert.rejects(a.do("back"), /ready already/); v = await a.view(); assert.deepEqual([v.share.quick?.step, v.left, cf.script], ["key", [], script]);
 });
+test("Go back from a relay that is gone since the hour is over: a late answer about it says nothing about the next one", async t => {
+  // A dead address takes a moment to say so.
+  const dead = () => ({ send() {}, close() {}, addEventListener: (k: string, f: () => void) => { if (k === "error") setTimeout(f, 250); } });
+  let ahead = 0; const home = await mkdtemp(join(tmpdir(), "paseo-slack-late-")), cf = await fakeCloudflare(), slack = await fakeSlack(), a = new Apps({ paseoHome: home, base: slack.base, cloudflare: cf.base, computer: "dev-box", now: () => Date.now() + ahead, agents: new FakeAgents(), call: async () => ({ status: "absent", reason: "not-installed" }) as never, lock: { pollMs: 5 }, open: u => (cf.quiet ? dead() : new WebSocket(cf.here(u))) as never });
+  t.after(async () => { await a.stop(); await cf.close(); await slack.close(); await rm(home, { recursive: true, force: true }); }); await a.start();
+  const { share } = a.current, step = (s: string) => until(`the step ${s}`, async () => (await a.view()).share.quick?.step === s), claim = async () => { await a.current.act({ do: "quick-start" }); await step("claim"); }; share["o"].goneMs = 0;
+  await claim(); cf.quiet = true; await a.current.act({ do: "quick-claimed", yes: true });
+  ahead = cf.stays; await until("it is asked whether it was kept", async () => { await share.view(); return share["proving"]; });
+  await a.do("back"); assert.equal(share["proving"], true, "the answer comes after that"); await until("it came", () => !share["proving"]); assert.equal(share["missing"], null);
+  cf.quiet = false; cf.stays *= 2; await claim(); await a.current.act({ do: "quick-claimed", yes: true }); await step("key"); assert.equal((await a.view()).share.gone, false);
+});
 test("the app in use is removed: whoever is in it is taken out first, and the links to what stays are kept", async t => {
   const x = await rig(t), s = x.a.current, asked: string[] = [], mate = (device: string, name: string) => ({ device, name, user: DANA.user, owner: false, connected: true }), all = [{ device: "0".repeat(32), name: "dev-box", user: OWNER.user, owner: true, connected: true }, mate("1".repeat(32), "studio"), mate("2".repeat(32), "attic")];
   s.link.people = async () => ({ people: all, asking: [], version: "9" }); s.link.remove = async d => { asked.push(d); if (d.startsWith("2")) throw new Error("closed"); };

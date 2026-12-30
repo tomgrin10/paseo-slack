@@ -176,8 +176,9 @@ export class Share {
 
   /** After the hour: one answer, and it was really kept. */
   private prove(f: File): void {
-    this.proving = true; this.proved = Date.now();
-    void this.look(f).then(async yes => { this.missing = yes ? null : this.missing ?? Date.now(); if (yes) await this.change(({ unproven: _over, ...rest }) => rest); }).catch(() => undefined).finally(() => { this.proving = false; });
+    this.proving = true; this.proved = Date.now(); const at = this.began;
+    // Began anew meanwhile, maybe with another relay: that look says nothing about it.
+    void this.look(f).then(async yes => { if (at !== this.began) return; this.missing = yes ? null : this.missing ?? Date.now(); if (yes) await this.change(({ unproven: _over, ...rest }) => rest); }).catch(() => undefined).finally(() => { this.proving = false; });
   }
   private proving = false; private proved = 0; /** Since when it hasn't answered after the hour. */ private missing: number | null = null; /** Counts how often the waiting began. */ private began = 0;
   private async look(f: File): Promise<boolean> {
