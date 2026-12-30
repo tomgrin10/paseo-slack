@@ -259,8 +259,17 @@ export class SlackService {
    * Never over somebody else's, and not while another plugin is connected to the app or couldn't be asked: the next message tries again.
    */
   private async writeDown(app: string): Promise<void> {
-    try { if ((await this.owner.read(app)).state === "none" && !await this.move.holds(app)) await this.owner.claim(app); }
-    catch (error) { this.o.log?.(`who has the app wasn't written down: ${(error as Error)?.name}`); }
+    try {
+      // The question to another plugin can take seconds, and this computer may have left meanwhile.
+      if ((await this.owner.read(app)).state !== "none" || await this.move.holds(app) || this.link.info()?.app !== app) return;
+      await (this.writing = this.owner.claimFree(app));
+    } catch (error) { this.o.log?.(`who has the app wasn't written down: ${(error as Error)?.name}`); }
+  }
+  private writing: Promise<unknown> = Promise.resolve();
+  /** Not here any more. An app that another plugin gave stays written down: that is how it can have it back. */
+  private async crossOut(app: string): Promise<void> {
+    try { await this.writing.catch(() => undefined); if (!await this.move.brought(app)) await this.owner.release(app); }
+    catch (error) { this.o.log?.(`the record of who has the app stays: ${(error as Error)?.name}`); }
   }
   /** Whose this computer is there, as the rest of the plugin knows its person. */
   private sync(): Promise<void> {
@@ -268,6 +277,7 @@ export class SlackService {
       const t = this.link.info();
       // Without the Allow there is no app to write to yet, and maybe not even a workspace.
       if (!t || !t.team || this.link.noSecretYet() || (await this.share.view()).app?.allowed === undefined && await this.quickUnderWay()) return;
+      const was = await this.line.info(); if (was.relay && was.app && was.app !== t.app) await this.crossOut(was.app);
       for (const id of await this.line.useTeam(t, await this.firstChat(), (await this.o.beside?.carry())?.menu ?? null)) { await this.inbox.forget(id); await this.agentChat.forget(id); await this.threads.forget(id); }
       if (!t.app) return;
       if (t.user) await this.writeDown(t.app);
@@ -832,8 +842,8 @@ export class SlackService {
     this.quick.forget();
     await this.move.idle();
     const { app, relay } = await this.line.info();
-    if (relay && app && !await this.move.brought(app)) await this.owner.release(app).catch(error => this.o.log?.(`the record of who has the app stays: ${(error as Error)?.name}`));
-    await this.link.forget(); await this.door.forget(); await this.joiner.forget();
+    await this.link.forget(); if (relay && app) await this.crossOut(app);
+    await this.door.forget(); await this.joiner.forget();
     await this.socket.stop();
     await this.line.clear(true);
     await this.inbox.stop(); await this.inbox.forget();

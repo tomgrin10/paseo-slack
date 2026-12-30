@@ -194,3 +194,29 @@ test("an app that another plugin has, or may have, is never written down as this
   await x.r.post(x.r.message("Two")); assert.deepEqual(await has(), { state: "settled", owner: "follow-up" });
   await x.s.act({ do: "disconnect" }); assert.deepEqual(await has(), { state: "settled", owner: "follow-up" });
 });
+const absent = { status: "absent", reason: "not-installed" };
+/** Dana is in, there is no record, and the question to Follow-up hangs until `go`. */
+async function hanging(t: TestContext) {
+  let hang = false, asked = 0, go!: () => void; const held = new Promise<void>(r => { go = r; });
+  const x = await dana(t, { call: async (_p: string, rpc: string) => { if (rpc === "follow.slack-handover" && hang) { asked++; await held; } return absent as never; } });
+  await x.join(); await rm(join(x.home, "plugin-data", "slack-line"), { recursive: true });
+  hang = true; void x.r.post(x.r.message("Hello")).catch(() => undefined); await until("asked", () => asked > 0);
+  return { x, go: () => { hang = false; go(); }, has: () => x.s.owner.read(x.r.line.app) };
+}
+test("left while Follow-up was still being asked: no record stays", async t => {
+  const { x, go, has } = await hanging(t);
+  await x.s.act({ do: "disconnect" }); go(); await new Promise(r => setTimeout(r, 300));
+  assert.deepEqual(await has(), { state: "none" });
+});
+test("somebody else wrote theirs while Follow-up was being asked: it stays theirs", async t => {
+  const { x, go, has } = await hanging(t);
+  await new LineOwner({ directory: join(x.home, "plugin-data", "slack-line"), me: "follow-up" }).claim(x.r.line.app); go(); await new Promise(r => setTimeout(r, 300));
+  assert.deepEqual(await has(), { state: "settled", owner: "follow-up" });
+});
+test("removed by the owner, then in another team's app: the old one's record goes", async t => {
+  const x = await dana(t); await x.join(); const me = ((await x.owner.people()) as any).people.find((p: any) => p.user === "U0DANA0007");
+  await x.owner.remove(me.device); await until("told", async () => await x.state() === "removed");
+  await x.s.act({ do: "join", line: writeLine({ ...x.r.line, app: "A0OTHERAPP1", door: "another-door-entirely", name: "Other", home: HOME }) });
+  assert.equal(x.s.link.info()!.app, "A0OTHERAPP1");
+  assert.deepEqual(await x.s.owner.read(x.r.line.app), { state: "none" });
+});

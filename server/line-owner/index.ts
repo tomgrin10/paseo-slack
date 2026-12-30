@@ -73,6 +73,9 @@ export class LineOwner {
   /** The app is this plugin's, with nothing to try: a first setup, when nobody else has it. */
   async claim(app: string): Promise<void> { await this.write({ version: 1, app: appId(app), owner: this.me, trial: null, at: this.now() }); }
 
+  /** The same, only while there is no record: whoever wrote one meanwhile keeps it. */
+  async claimFree(app: string): Promise<boolean> { return createFileOnce(this.record(app), JSON.stringify({ version: 1, app: appId(app), owner: this.me, trial: null, at: this.now() } satisfies RecordFile)); }
+
   /** Nobody on this computer has the app any more. Somebody else's record stays, and one that is being tried too. */
   async release(app: string): Promise<void> {
     const o = await this.read(app);
