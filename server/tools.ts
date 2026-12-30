@@ -188,10 +188,10 @@ export function slackTools(of: SlackService | Apps) {
             if (!await service.joinFile(i.lineFile!, !!i.confirm)) return ask("This computer is in that app already, and the line has another key. From then on it takes only messages signed with the new key. Do this only if the admin of this app said they changed it.");
             return done();
           case "invite": {
-            if (i.name?.trim() && (await service.setup()).share.invite) await service.act({ do: "invite-name", name: i.name });
+            if (i.name?.trim() && (await service.setup()).share.invite) await service.nameForLink(i.name);
             const link = await service.inviteLink(), { share } = await service.setup();
             if (!link && share.invite && !share.from) return no(`The link says whose app it is, so it needs the user's name. Ask them how their team knows them, and call do: invite again with name.`);
-            return link ? { text: `The link to join the user's team app: ${link}\nWhoever gets it opens it, or pastes it in their own Paseo, in ${WHERE}. It holds no key, so it can go into a channel. The user lets each of them in, in ${WHERE}.`, structuredContent: { done: true, link } }
+            return link ? { text: `The link to join the user's team app: ${link}\nWhoever gets it opens it, or pastes it in their own Paseo, in ${WHERE}. It holds no key, so it can go into a channel. The user lets each of them in, in ${WHERE}. The link says that it is from ${share.from!.name}.${share.from!.sure ? "" : ` Nobody confirmed that name: ask the user whether their team knows them by it. do: invite with name changes it, and so does the user in ${WHERE}.`}`, structuredContent: { done: true, link } }
               : no(`There is no link for this app. ${(await service.setup()).relay?.owner ? `The user copies the line for the team in ${WHERE}, and sends it to people directly.` : "Only the admin of a team's app can invite others."}`);
           }
           case "invite-new":

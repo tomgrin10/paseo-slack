@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { homeView, type Answers } from "../shared/home.ts";
+import { homeView, type Answers, type Admin } from "../shared/home.ts";
 import { readJson, writeFileAtomic } from "./files-atomic.ts";
 import { SlackError } from "./slack-api.ts";
 
@@ -9,7 +9,7 @@ type File = { version: 1; app: string; user: string; hash: string };
 export type HomeOptions = {
   file: string; server: () => Promise<string | null>;
   /** Whose Home it is and who answers them. Null: nobody is connected. Throws when Paseo can't be asked. */
-  now: () => Promise<{ app: string; user: string; answers: Answers; admin?: { name: string } | "you" | null } | null>;
+  now: () => Promise<{ app: string; user: string; answers: Answers; admin?: Admin | null } | null>;
   publish: (user: string, view: Record<string, unknown>) => Promise<unknown>;
   retryMs?: number[]; clock?: () => number; log?: (line: string) => void;
 };

@@ -10,14 +10,14 @@ import { Secret, useSend } from "./send";
 import type { Page } from "./settings";
 
 /** Joining a team's app with a link, and inviting with one (docs/relay.md, "A link instead of the line"). */
-export const TRUST = "The admin of this app can read what you write to it, and can write to your agents in your name. Join only if you would let them use your computer.";
+export const TRUST = "The admin of this app, the person who set it up, can read what you write to it, and can write to your agents in your name. Join only if you would let them use your computer.";
 const WHERE_TO_ASK = "in person, by phone or in your own chat with them, not in the chat with this app";
 
 /** What two people compare. */
 const Same = ({ kit, code, testID }: { kit: Kit; code: string; testID: string }) => <Text selectable accessibilityLabel={code.split("").join(" ")} testID={testID} style={{ ...codeText(kit), fontSize: 24, lineHeight: 32, letterSpacing: 4, fontWeight: "700" }}>{code}</Text>;
 /** Who runs the app: only the link says that. Of the account Slack says no more than that it signed in, and its name is whatever its person chose. */
 const Runs = ({ kit, j }: { kit: Kit; j: JoinView }) => <View style={{ gap: 6 }}>
-  <Text style={kit.t.body} testID="slack-invite-from">{j.from ? `The link says that ${j.from} is the admin of this app in ${j.team}. Paseo can't check that, so make sure you got the link from them.` : `The link doesn't say who the admin of this app in ${j.team} is. Go on only if you know who sent it to you.`}</Text>
+  <Text style={kit.t.body} testID="slack-invite-from">{j.from ? `The link says that ${j.from} is the admin of this app in ${j.team}. Paseo can't check that, so make sure you got the link from them.` : `The link doesn't say who the admin of this app in ${j.team} is. Go on only if you know who runs it. Ask whoever sent you the link.`}</Text>
   {j.by && <Text style={kit.t.meta} testID="slack-invite-by">Slack says that this account signed in to the app: {j.by.name}. Names can be chosen freely. <Link kit={kit} title="See the account in Slack" url={j.by.url} /></Text>}
 </View>;
 

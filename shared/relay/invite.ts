@@ -11,6 +11,11 @@ export type Invite = { url: string; relayKey: string; door: string; owner: Publi
 const APP = /^A[A-Z0-9]{6,20}$/, TEAM = /^T[A-Z0-9]{6,20}$/, KEY = /^[\w-]{40,50}\.[\w-]{40,50}$/, HEX = /^[0-9a-f]{32}$/;
 /** A name from somewhere else: one short line, without signs nobody sees and without markup. */
 export const plain = (n: unknown, most = 60): string => String(n ?? "").replace(/\s+/g, " ").replace(/[\p{C}<>&*_~`@"]/gu, "").replace(/ +/g, " ").trim().slice(0, most);
+/** What somebody else chose, where the app says it in Slack: short, for quotes, and without anything that Slack would make a link of. */
+export const tame = (n: unknown, most = 30): string => {
+  const all = [...plain(String(n ?? "").normalize("NFKC"), 200).replace(/[“”„‟«»]/g, "").split(" ").filter(w => !/:\/\/|^www\.|[\p{L}\p{N}][.。．｡][\p{L}\p{N}]/iu.test(w)).join(" ")];
+  return all.length > most ? `${all.slice(0, most - 1).join("").trim()}…` : all.join("");
+};
 /** Somebody's name as it stands in a link. Empty for none, and for the word that stood there when nobody was asked. */
 export const nameOf = (n: unknown): string => { const name = plain(n); return name === "Somebody" ? "" : name; };
 export const writeInvite = (i: Invite): string => `${JOIN_PAGE}#${toBase64(utf8(JSON.stringify([1, i.url, i.relayKey, i.door, i.owner.sign, i.owner.box, i.app, i.team, i.name, i.from, i.word]))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;

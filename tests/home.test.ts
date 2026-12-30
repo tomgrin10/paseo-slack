@@ -97,7 +97,7 @@ test("on a shared app each computer writes its own person's Home and nobody else
 });
 test("a team's app names its admin in the Home tab, as plain text", () => {
   const last = (admin: Parameters<typeof homeView>[2]) => (homeView({ name: "Site", agent: "a" }, SERVER, admin) as any).blocks.at(-1);
-  assert.deepEqual(last({ name: "Dana" }), { type: "context", elements: [{ type: "plain_text", text: "Dana is the admin of this app.", emoji: false }] }); assert.equal(last("you").elements[0].text, "You're the admin of this app."); assert.equal(last(null).type, "actions"); assert.equal((homeView(null, SERVER, "you") as any).blocks.length, 2);
+  assert.deepEqual(last({ name: "Dana", signed: false }), { type: "context", elements: [{ type: "plain_text", text: "The link you joined with says that Dana is the admin of this app.", emoji: false }] }); assert.equal(last({ name: "Dana", signed: true }).elements[0].text, "Signed in as its admin: Dana."); assert.equal(last("you").elements[0].text, "You're the admin of this app."); assert.equal(last(null).type, "actions"); assert.equal((homeView(null, SERVER, "you") as any).blocks.length, 2);
 });
 test("the public page takes two kinds of address, and runs nothing but its own few lines", async () => {
   const page = await readFile("pages/open/index.html", "utf8"), csp = /Content-Security-Policy" content="([^"]+)"/.exec(page)![1]!, mark = (tag: string) => createHash("sha256").update(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(page)![1]!).digest("base64");

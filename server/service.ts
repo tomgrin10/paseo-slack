@@ -31,7 +31,7 @@ import { readEnvelope, readHistory, type Known } from "./events.ts";
 import { addressOf, homeOf, SlackError, type SlackAuth } from "./slack-api.ts";
 import type { PluginCallResult } from "./call-plugin/index.ts";
 import type { PostedRow } from "../shared/chat.ts";
-import { openButton, settingsLink, type Answers } from "../shared/home.ts";
+import { adminWords, openButton, settingsLink, type Admin, type Answers } from "../shared/home.ts";
 import { MENU_TAKERS, menuAnswerSchema, PLUGIN_ID, type ChatDelivery, savedSchema, type MenuCall } from "../shared/contract.ts";
 import type { SendInput } from "./out.ts";
 import { relayPeople, type ActInput, type PasteAnswer, type RelayView, type SetupView } from "../shared/setup.ts";
@@ -332,8 +332,8 @@ export class SlackService {
   private async helloWords(to: Target | null): Promise<string> {
     const chat = await this.chatOf(to), beside = !!this.o.beside;
     // Both apps have the same name in Slack.
-    const admin = await this.admin(), theirs = !!admin && admin !== "you";
-    return `${theirs ? `You're in. ${admin.name} is the admin of this app.` : "Connected."} ${beside ? "I'm your new Paseo app, and the one from before is quiet now. " : ""}${chat ? `${beside ? "From now on write" : "Write"} to me here and ${chat} answers.` : "Now open Paseo, Settings, Slack, and choose who gets your messages."}`;
+    const admin = await this.admin();
+    return `${admin && admin !== "you" ? `You're in. ${adminWords(admin)}` : "Connected."} ${beside ? "I'm your new Paseo app, and the one from before is quiet now. " : ""}${chat ? `${beside ? "From now on write" : "Write"} to me here and ${chat} answers.` : "Now open Paseo, Settings, Slack, and choose who gets your messages."}`;
   }
   /** How many others are in this app, when it is run from here. Null: nobody could say. */
   async teammates(): Promise<number | null> {
@@ -691,9 +691,9 @@ export class SlackService {
   }
   private async appName(): Promise<string | null> { return (await this.line.info()).name ?? await (this.suggested ??= this.o.suggestName?.() ?? Promise.resolve(null)); }
   /** Who runs the team's app. Null: it is one's own, or nobody said a name. */
-  private async admin(): Promise<{ name: string } | "you" | null> { if (!(await this.line.info()).relay) return null; if (this.link.status().owner) return "you"; const name = await this.joiner.admin(); return name ? { name } : null; }
+  private async admin(): Promise<Admin | null> { return !(await this.line.info()).relay ? null : this.link.status().owner ? "you" : this.joiner.admin(); }
   /** For the app's Home tab. Throws when Paseo can't be asked: then it stays as it is. */
-  private async whoAnswers(): Promise<{ app: string; user: string; answers: Answers; admin: { name: string } | "you" | null } | null> {
+  private async whoAnswers(): Promise<{ app: string; user: string; answers: Answers; admin: Admin | null } | null> {
     if (this.stopped || !await this.lock.held() || !await this.line.connected()) return null;
     const { app } = await this.line.info(), p = await this.line.person(), c = p?.chat ?? null;
     if (!app || !p) return null;
@@ -725,6 +725,8 @@ export class SlackService {
   }
   async shareKeyFile(secret: string): Promise<void> { return this.shareKey(await this.line.secret(secret, /^[0-9a-f]{32}$/i, "The signing secret")); }
   /** What to send somebody who joins: it holds no key. Null: this app was made by hand, and the line is the way. */
+  /** An agent says what the owner is called. */
+  nameForLink(name: string): Promise<void> { return this.door.called(name, true); }
   async inviteLink(): Promise<string | null> { return (await this.setup()).share.invite ? this.door.invite(await this.ownerName()) : null; }
   private async ownerName(): Promise<string> { return await (this.named ??= (this.o.ownerName ?? this.o.suggestName)?.() ?? Promise.resolve(null)) ?? ""; }
   /** For an agent: the same as in Settings, out of files with attached secrets. */
