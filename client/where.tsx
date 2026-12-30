@@ -72,13 +72,14 @@ export function OwnAccount({ short = false, ...p }: Page & { short?: boolean }) 
   </>;
 }
 
-/** For whoever runs the relay: where it is. Nothing while there is none, or while it isn't kept yet. */
-export function RunsIn({ kit, v }: Pick<Page, "kit" | "v">) {
+/** For whoever runs the relay: where it is, and how it gets into another account (server/apps.ts). Nothing while there is none, or while it isn't kept yet. `can`: a new app can be set up beside this one. */
+export function RunsIn({ kit, v, can }: Pick<Page, "kit" | "v"> & { can: boolean }) {
   const { t, theme, compact } = kit, at = v.share.runsIn;
   if (!at) return null;
   return <View testID="slack-runs-in" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
     <View style={{ flex: 1, minWidth: 180, gap: 2 }}><Text style={t.label}>{at.name ? `Runs in ${at.name}` : "Runs in your Cloudflare account"}</Text>
-      <Text style={t.meta}>{`The relay is in ${at.name ? "this Cloudflare account" : "the account you kept it in"}. Whoever manages it could read what your team writes to the app.`}</Text></View>
+      <Text style={t.meta}>{`The relay is in ${at.name ? "this Cloudflare account" : "the account you kept it in"}. Whoever manages it could read what your team writes to the app.`}</Text>
+      {can && <Text style={t.meta} testID="slack-runs-in-other">Do you want it in another account? Press Set up a new app beside this one, further down. This one goes on until the new one works. Then send your team new links.</Text>}</View>
     <Button theme={theme} compact={compact} icon="ExternalLink" title="Open Cloudflare" onPress={() => open(at.page)} testID="slack-runs-in-open" />
   </View>;
 }

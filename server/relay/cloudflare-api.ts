@@ -88,7 +88,7 @@ export async function place(o: { token: string; account: string | null; own?: bo
   const call = api(o.token, o.base ?? cloudflareBase(), "", [o.env.ADDRESS, o.env.DOOR, o.env.KEY, (JSON.parse(o.env.KEY) as { d?: string }).d ?? ""], o.own ? TEMPORARY_TOKEN : CLOUDFLARE_TOKEN);
   const accounts = o.own ? [{ id: o.account!, name: "" }] : (must(await call("GET", "/accounts?per_page=50")) as unknown[] ?? []).flatMap(a => { const { id, name } = (a ?? {}) as Partial<Account>; return typeof id === "string" && ID.test(id) ? [{ id, name: String(name ?? id).slice(0, 100) }] : []; });
   const mine = o.account ? accounts.filter(a => a.id === o.account) : accounts;
-  if (!accounts.length) throw new CloudflareError("This token sees no Cloudflare account.", "Create it with the link above, and leave all accounts selected.");
+  if (!accounts.length) throw new CloudflareError("This token sees no Cloudflare account.", "Create it with the link above, and choose the account it goes to.");
   if (mine.length !== 1) throw new CloudflareError("This token is for several accounts.", "Choose the one the relay goes to. The token can change every Worker in all of them, which is more than the relay needs. Better: delete it, and make one for only that account.", accounts);
   const at = `/accounts/${mine[0]!.id}/workers`;
   // The account's own part of every address there. One that was made for this has none yet. In any other it names everything there, now and later: only the person can say that.

@@ -28,4 +28,9 @@ export async function whereShots({ slack, cf, act, setup, until, check, shot, ke
   await act({ do: "quick-app", key: STRONG }); let link = ""; await until("the link", async () => { link = (await setup()).share.quick?.allow ?? ""; return link; });
   slack.strong.codes.set("mine", { user: OWNER.user }); await fetch(cf.here(`https://${cf.script}.${cf.sub}.workers.dev/back?state=${new URL(link).searchParams.get("state")}&code=mine`));
   await until("in", async () => (await setup()).relay?.state === "connected"); await shot("where-runs-in", "slack-runs-in", ["slack-runs-in"], undefined, true);
+  // Into another account: a new app beside this one.
+  check("the page says how it gets into another account", await until("the sentence", () => box(first, "slack-runs-in-other").isVisible().catch(() => false)));
+  await box(first, "slack-beside-begin").click(); await until("begun", async () => (await setup()).beside.next);
+  await shot("where-beside", null, ["slack-now", "slack-where-own"], async (page, id) => { if (page !== first) await page.reload(); await id("slack-where-own").waitFor(); }, true);
+  await shot("where-beside-own", null, ["slack-now", "slack-cf-token"], async (page, id) => { if (page !== first) await page.reload(); await id("slack-where-own").click(); await id("slack-cf-token").waitFor(); }, true);
 }

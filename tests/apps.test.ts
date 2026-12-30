@@ -11,7 +11,7 @@ import { slackTools } from "../server/tools.ts";
 import { slackSignature, utf8 } from "../shared/relay/protocol.ts";
 import type { ActInput, PageView, SetupView } from "../shared/setup.ts";
 import { FakeAgents } from "./support/fake-agents.ts";
-import { fakeCloudflare } from "./support/fake-cloudflare.ts";
+import { fakeCloudflare, TOKEN } from "./support/fake-cloudflare.ts";
 import { dmEvent, fakeSlack, SIGNING, STRONG } from "./support/fake-slack.ts";
 import { DANA, OWNER } from "./support/team.ts";
 import { until } from "./support/until.ts";
@@ -78,6 +78,17 @@ test("a new app beside the one that runs: that one goes on until the person is i
   assert.deepEqual(w.beside.other, { people: 0, newer: false, team: "Acme Example", page: "https://api.slack.com/apps/A0ACME0042", relay: { name: x.before.script!, page: "https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/workers-and-pages" }, gone: false }); assert.equal(w.beside.can, false);
   await assert.rejects(x.a.do("begin"), /two apps already/);
   await x.restart(); await until("the new one after a restart", async () => (await x.a.view()).state === "connected"); assert.equal(host(await x.a.view()), host(w)); assert.ok((await x.a.view()).beside.other);
+});
+test("into another Cloudflare account: a new app beside the one that runs, with a token of an account they have; the relay from before isn't touched", async t => {
+  const x = await rig(t), script = x.before.script; await x.post(x.before, "The first one"); await until("it answers", () => x.got("The first one").length === 1); const kept = await x.kept(); x.cf.accounts[0]!.name = "Second"; x.cf.sub = "second-example"; assert.deepEqual((await x.a.view()).share.runsIn?.name, null, "one that was made without a token doesn't know its account's name");
+  await x.a.do("begin"); await x.a.actNext({ do: "share", token: TOKEN, short: true }); const step = (s: string) => until(`the step ${s}`, async () => (await x.a.view()).beside.next?.share.quick?.step === s);
+  await step("key"); await x.post(x.before, "Written meanwhile"); await until("the one from before still answers", () => x.got("Written meanwhile").length === 1);
+  x.slack.strong.ended = false; await x.a.actNext({ do: "quick-app", key: STRONG }); let url = ""; await until("the link to Allow", async () => !!(url = (await x.a.view()).beside.next?.share.quick?.allow ?? "")); x.slack.strong.codes.set("second", { user: OWNER.user });
+  assert.equal((await fetch(x.cf.here(`https://${x.cf.script}.second-example.workers.dev/back?${new URLSearchParams({ state: new URL(url).searchParams.get("state")!, code: "second" })}`))).status, 200); await x.switched();
+  const w = await x.a.view(); assert.deepEqual([host(w), w.share.runsIn?.name, w.chat?.agent, w.state], [`${x.cf.script}.second-example.workers.dev`, "Second", "agent-one", "connected"]); assert.ok(w.share.invite, "a new link for the team");
+  await x.post(x.cf, "To the new one"); await until("the new one answers", () => x.got("To the new one").length === 1);
+  assert.equal(x.before.script, script, "the relay from before still runs, for whoever hasn't come along"); assert.deepEqual(await x.kept(), kept); for (const l of [JSON.stringify(w), ...x.logs]) assert.equal(l.includes(TOKEN), false);
+  await x.a.do("other"); await until("back again", async () => (await x.a.view()).state === "connected"); await x.post(x.before, "Once more"); await until("the one from before answers", () => x.got("Once more").length === 1);
 });
 test("going back, and forward again: each time one answers and the other keeps what it had; then the old one is forgotten", async t => {
   const x = await rig(t); await x.a.do("begin"); await x.next(); await x.switched(); const theNew = host(await x.a.view());
