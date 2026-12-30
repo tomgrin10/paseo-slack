@@ -1,4 +1,4 @@
-// Vendored from paseo-plugin-kit v0.5.0 (other-plugins/other-plugins.mjs). Do not edit; change the kit and run `paseo-kit vendor other-plugins <dir>`.
+// Vendored from paseo-plugin-kit v0.5.1-beta.10 (other-plugins/other-plugins.mjs). Do not edit; change the kit and run `paseo-kit vendor other-plugins <dir>`.
 // The "Other plugins" README section, generated from plugins.mjs so every plugin shows the same list.
 // A plugin vendors this folder (`paseo-kit vendor other-plugins scripts/other-plugins`) and runs the copy:
 //   node scripts/other-plugins/other-plugins.mjs [--check] [--plugin-dir <dir>] [--readme <file>]
