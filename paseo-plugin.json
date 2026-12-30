@@ -7,9 +7,11 @@
     "paseo": ">=0.21.0"
   },
   "media": [
-    "docs/media/chat.png",
-    "docs/media/messages.png",
-    "docs/media/setup.png",
-    "docs/media/team.png"
+    "docs/media/slack-hero.png",
+    "docs/media/slack-talk.gif",
+    "docs/media/slack-messages.png",
+    "docs/media/slack-page.png",
+    "docs/media/slack-setup.png",
+    "docs/media/slack-team.png"
   ]
 }

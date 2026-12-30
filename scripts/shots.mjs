@@ -10,6 +10,7 @@
 // With --invite, of joining with a link, on both sides (scripts/shots-invite.mjs).
 // With --shared <folder> (a built Follow-up), of one shared app and Follow-up as the one who gets the messages (scripts/shots-shared.mjs). --slack <folder>: this plugin from there instead, such as an older one.
 // With --keys, both setups and everything on the page with the keyboard alone (scripts/shots-keys.mjs).
+// With --readme, of what the README shows (scripts/shots-readme.mjs). Then: node scripts/readme-scene.mjs <dir>.
 // Needs PLAYWRIGHT_CORE (a playwright-core folder), CHROMIUM (a browser binary) and the Paseo CLI (0.21 or newer) on PATH.
 // Its Paseo has a temporary home, a port of its own and one agent provider, which only repeats (tests/support/echo-agent.mjs). Follow-up is a stand-in built here from
 // tests/support/fake-follow-up.ts: the real one has no handover yet. All names, ids and keys are invented.
@@ -28,6 +29,7 @@ import { whereShots } from "./shots-where.mjs";
 import { inviteShots } from "./shots-invite.mjs";
 import { sharedShots } from "./shots-shared.mjs";
 import { keysRun } from "./shots-keys.mjs";
+import { readmeShots } from "./shots-readme.mjs";
 import { fakeCloudflare } from "../tests/support/fake-cloudflare.ts";
 import { FAKE_APP, FAKE_DEVELOPER, FAKE_DM, FAKE_TEAM, dmEvent, fakeSlack, pressPayload } from "../tests/support/fake-slack.ts";
 
@@ -35,10 +37,10 @@ const exec = promisify(execFile), sleep = ms => new Promise(r => setTimeout(r, m
 const arg = name => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
 /** `--two-hosts`: a second computer, made up and away, is in the list too. Then Paseo puts the page into a card with the computer's name, and its own cards lose their frames. */
 const twoHosts = process.argv.includes("--two-hosts");
-/** `--sharp`: the desktop pictures at twice the size, for docs/media. */
+/** `--sharp`: the desktop pictures at twice the size and less wide, for docs/media. */
 const sharp = process.argv.includes("--sharp") ? 2 : 1;
 const out = resolve(arg("--out") ?? "shots"), secret = process.argv.includes("--password") ? "an-invented-password" : null, only = secret ? [] : arg("--only")?.split(",") ?? null;
-const chat = process.argv.includes("--chat") || process.argv.includes("--shared"), guide = process.argv.includes("--guide"), quick = process.argv.includes("--quick"), invite = process.argv.includes("--invite"), where = process.argv.includes("--where"), shared = arg("--shared"), byKeys = process.argv.includes("--keys"), beside = [shared, ...arg("--with")?.split(",") ?? []].filter(Boolean).map(d => resolve(d));
+const readme = process.argv.includes("--readme"), chat = readme || process.argv.includes("--chat") || process.argv.includes("--shared"), guide = process.argv.includes("--guide"), quick = process.argv.includes("--quick"), invite = process.argv.includes("--invite"), where = process.argv.includes("--where"), shared = arg("--shared"), byKeys = process.argv.includes("--keys"), beside = [shared, ...arg("--with")?.split(",") ?? []].filter(Boolean).map(d => resolve(d));
 const every = process.argv.includes("--all"), repo = resolve(import.meta.dirname, "..");
 await fs.mkdir(out, { recursive: true });
 const root = await fs.mkdtemp(join(tmpdir(), "paseo-slack-shots-")), home = join(root, "paseo"), user = join(root, "user");
@@ -127,7 +129,7 @@ try {
   await fs.writeFile(fonts, `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><selectfont><rejectfont><pattern><patelt name="family"><string>WenQuanYi Zen Hei</string></patelt></pattern></rejectfont></selectfont></fontconfig>`);
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--no-sandbox"], env: { ...process.env, FONTCONFIG_FILE: fonts } });
   const pages = [];
-  for (const [name, viewport, colorScheme, scale] of [["1440-light", { width: 1440, height: 1000 }, "light", sharp], ["1440-dark", { width: 1440, height: 1000 }, "dark", sharp], ["phone-dark", { width: 390, height: 844 }, "dark", 2], ["2560-light", { width: 2560, height: 1300 }, "light", 1], ["2560-dark", { width: 2560, height: 1300 }, "dark", 1], ["phone-light", { width: 390, height: 844 }, "light", 2]]) {
+  for (const [name, viewport, colorScheme, scale] of [["1440-light", { width: sharp > 1 ? 1180 : 1440, height: 1000 }, "light", sharp], ["1440-dark", { width: sharp > 1 ? 1180 : 1440, height: 1000 }, "dark", sharp], ["phone-dark", { width: 390, height: 844 }, "dark", 2], ["2560-light", { width: 2560, height: 1300 }, "light", 1], ["2560-dark", { width: 2560, height: 1300 }, "dark", 1], ["phone-light", { width: 390, height: 844 }, "light", 2]]) {
     const context = await browser.newContext({ viewport, colorScheme, deviceScaleFactor: scale, reducedMotion: "reduce" });
     // Never a page outside this computer.
     await context.route(u => !["127.0.0.1", "localhost"].includes(u.hostname), r => r.abort());
@@ -170,6 +172,7 @@ try {
 
   states: {
   if (shared) { await sharedShots({ at, out, slack, cf, cli, call, act, setup, until, sleep, check, shot, keys, client, root, home, pages, port, results }); break states; }
+  if (readme) { await readmeShots({ slack, call, act, setup, until, sleep, check, results, browser, pages, plain, url, client, cli, root, home, port, out, exec }); break states; }
   if (chat) { await chatShots({ slack, call, act, setup, until, sleep, check, results, pages, client, cli, root, home, port, out, exec }); break states; }
   if (quick) { await quickShots({ at, out, slack, cf, act, setup, until, check, shot, keys, call, home, pages, cli, root, exec }); break states; }
   if (where) { await whereShots({ at, slack, cf, act, setup, until, check, shot, keys, pages }); break states; }

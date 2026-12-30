@@ -16,7 +16,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=4 --experimental-strip-types tests/*.test.ts",
-    "verify": "npm run typecheck && npm test"
+    "verify": "npm run typecheck && npm test && npm run readme:other-plugins -- --check",
+    "readme:other-plugins": "node scripts/other-plugins/other-plugins.mjs"
   },
   "allowScripts": {
     "workerd": false

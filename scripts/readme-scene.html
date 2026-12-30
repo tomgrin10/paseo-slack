@@ -1,0 +1,27 @@
+<!doctype html><meta charset=utf8><style>
+*{box-sizing:border-box;margin:0}body{width:880px;height:620px;overflow:hidden;font-family:"Liberation Sans",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+#s{position:relative;width:880px;height:620px;background:var(--bg)}
+.light{--bg:#eceff1;--edge:#d5dade;--phone:#fff;--ink:#16191d;--mute:#5f6871;--mine:#e4e7ea;--frame:#20262e;--g:#1f8a5b;--sh:0 14px 34px #1b26321f}
+.dark{--bg:#0e1114;--edge:#2b3138;--phone:#171b20;--ink:#eef1f4;--mute:#98a2ad;--mine:#2a3038;--frame:#3a424c;--g:#3ecf8e;--sh:0 14px 34px #0008}
+h2{position:absolute;top:22px;font-size:15px;color:var(--mute);font-weight:700}
+#p{position:absolute;left:304px;top:54px;width:548px;height:534px;border-radius:12px;overflow:hidden;border:1px solid var(--edge);box-shadow:var(--sh)}
+#p img{position:absolute;left:-326px;top:-36px;width:880px;height:700px}
+#f{position:absolute;left:28px;top:54px;width:256px;height:534px;border-radius:36px;border:7px solid var(--frame);background:var(--phone);box-shadow:var(--sh);display:flex;flex-direction:column;overflow:hidden}
+#f .top{height:36px;display:flex;justify-content:center;padding-top:9px;flex:none}#f .top i{width:58px;height:6px;border-radius:3px;background:var(--frame);opacity:.55}
+#m{flex:1;display:flex;flex-direction:column;justify-content:flex-end;gap:10px;padding:0 13px 22px;overflow:hidden}
+.b{font-size:14.5px;line-height:20px;color:var(--ink);flex:none}.me{align-self:flex-end;max-width:94%;background:var(--mine);border-radius:16px 16px 5px 16px;padding:9px 12px}.me img{display:block;width:100%;border-radius:8px;margin-top:8px}
+.it{align-self:stretch;border-left:2px solid var(--edge);margin-left:6px;padding:1px 0 1px 12px}.it b{display:block;font-size:12px;line-height:17px;color:var(--mute)}
+.k{display:flex;gap:8px;margin-top:9px}.k span{border:1px solid var(--mute);border-radius:8px;padding:5px 12px;font-size:13.5px;font-weight:700}.k .on{background:var(--g);border-color:var(--g);color:#fff}.dark .k .on{color:#0e1114}
+#t{position:absolute;width:38px;height:38px;border-radius:50%;background:#7d8894;opacity:0;margin:-19px 0 0 -19px}
+</style><div id=s><h2 style="left:36px">In Slack</h2><h2 style="left:308px">In Paseo</h2><div id=p></div><div id=f><div class=top><i></i></div><div id=m></div></div><div id=t></div></div><script>
+// A drawn phone beside the real chat (the pictures of shots.mjs --readme). All of it is a function of the time t in seconds.
+const Q=new URLSearchParams(location.search),theme=Q.get("theme"),out=Q.get("out");document.getElementById("s").className=theme;
+const PRESS=9.4,phone=[["me","Are the new shoes in the shop?",-1],["it","Yes, since this morning. All sizes are there, and the photos too.",-1],["me","Why does this dip on Tuesday?",.6,`<img src="${out}/chart.png">`],["it","Orders stopped for two hours on Tuesday while the payment page was down.",3.6],["me","Put the new price page up",6],["it","Where should it go first?",7.9,"<div class=k><span id=k>Staging</span><span>Live</span></div>"],["it","Then staging it is. It is up in a minute.",11.2]];
+const paseo=[["c0",0],["c1",1.3],["c2",2.8],["c3",6.7],["c4",7.4],["c5",9.9],["c6",10.7]];
+const $=i=>document.getElementById(i);for(const[n]of paseo){const i=new Image;i.src=`${out}/${n}-chat-${theme}.png`;i.id=n;$("p").append(i)}
+for(const[w,x,,more]of phone){const d=document.createElement("div");d.className="b "+w;d.innerHTML=(w==="it"?"<b>Shop site</b>":"")+x+(more??"");$("m").append(d)}
+window.render=t=>{for(const[n,a]of paseo)$(n).style.opacity=a?Math.max(0,Math.min(1,(t-a)/.2)):1;
+[...$("m").children].forEach((d,i)=>{const a=phone[i][2],k=Math.max(0,Math.min(1,(t-a)/.2));d.style.display=t>=a?"":"none";d.style.opacity=k;d.style.transform=`translateY(${(1-k)*10}px)`});
+$("k").className=t>=PRESS?"on":"";const r=$("k").getBoundingClientRect(),u=Math.abs(t-PRESS);$("t").style.left=r.x+r.width/2+"px";$("t").style.top=r.y+r.height/2+"px";$("t").style.opacity=t>PRESS-.5&&t<PRESS+.35?.55:0;$("t").style.transform=`scale(${1.35-Math.max(0,1-u*3)*.45})`};
+Promise.all([...document.images].map(i=>i.decode())).then(()=>{render(+(Q.get("t")||0));window.ready=true})
+</script>
