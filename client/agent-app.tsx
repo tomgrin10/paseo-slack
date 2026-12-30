@@ -23,7 +23,7 @@ export function MakeAgent({ kit, v, act }: P) {
         ? <><Text style={t.meta}>On the app's page choose App Manifest in the list. Replace what is there with this, and save.</Text>{page}<Manifest kit={kit} text={a.manifest} hint="The app's new text" /></>
         : <><Lines kit={kit} lines={["On the app's page choose Agents in the list, and switch it on. If Slack wants a description, write what the app is for.", "Choose App Home in the list. Under Show Tabs, switch off Tasks Tab, if it is there: Paseo doesn't use it."]} />{page}</>}
     </Step>
-    <Step kit={kit} n={2} title="Install it again" hint={`Slack asks for this when you save.${v.relay ? "" : " If it shows a new bot token then, paste it in Paseo's Slack settings, under Something doesn't work."}`} state="now">
+    <Step kit={kit} n={2} title="Install it again" hint={`Slack asks for this after the change.${v.relay ? "" : " If it shows a new bot token then, paste it in Paseo's Slack settings, under Something doesn't work."}`} state="now">
       <View style={row}><Link kit={kit} title="Open Install App" url={v.pages.install} /></View>
     </Step>
     <View style={row}>{v.relay ? <Button theme={theme} compact={compact} title="I did both" {...act.on("slack-agent-done", { do: "agent-done" })} testID="slack-agent-done" /> : <Button theme={theme} compact={compact} title="Look again" {...act.on("slack-agent-check", { do: "check" })} testID="slack-agent-check" />}

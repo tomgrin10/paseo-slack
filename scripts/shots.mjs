@@ -248,8 +248,12 @@ try {
   await shot("who", "slack-rows", ["slack-who"], at("slack-go-who"), true);
   // An app from before is no agent in Slack yet: what to do, and what the page says once Slack has the permission.
   await shot("make-agent", "slack-rows", ["slack-agent", "slack-agent-once"], at("slack-go-agent"), true);
-  slack.scopes.push("assistant:write"); await act({ do: "check" }); await until("an agent", async () => (await setup()).agent?.is);
-  await shot("is-agent", "slack-rows", ["slack-agent-is"], at("slack-go-agent"));
+  // The row is gone once it is one, so the page has to be open in every size before Slack has the permission.
+  let ready = 0; await shot("is-agent", "slack-rows", ["slack-agent-is"], async (page, id) => {
+    await id("slack-go-agent").click(); await id("slack-agent-check").waitFor(); ready++; await until("every page is open", () => ready >= 3, 60_000);
+    if (!slack.scopes.includes("assistant:write")) slack.scopes.push("assistant:write"); await id("slack-agent-check").click(); await id("slack-agent-is").waitFor();
+  });
+  if (!slack.scopes.includes("assistant:write")) slack.scopes.push("assistant:write"); await act({ do: "check" }); check("an agent has no row for it any more", (await setup()).agent?.is);
   await shot("help", "slack-rows", ["slack-help-now", "slack-help-steps", "slack-tokens"], at("slack-go-help"), true);
   await shot("drop", "slack-rows", ["slack-drop"], at("slack-go-drop"), true);
   await shot("drop-mine", "slack-rows", ["slack-drop-now"], at("slack-go-drop", "slack-drop-now-go"), true);
