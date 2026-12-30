@@ -79,6 +79,16 @@ export async function sharedShots({ out, slack, cf, act, setup, until, sleep, ch
       await sleep(1_000); check(`${name}, before their answers count: a typed yes doesn't answer it`, await kept());
       return { title, workspaceId, question, m, kept };
     };
+    /** The Assistant passes the person's answer on to the agent that asked. What reached that agent, and what became of its question. */
+    const passOn = async (who, name, words) => {
+      const title = `Ship ${words} for ${name}?`, { workspaceId, question } = await follow("follow.ask-question", { agentId: asker, title, question: `${title} The colours are ready.`, options: [{ letter: "A", label: "Ship it" }, { letter: "B", label: "Changes first" }], recommend: "A" });
+      await until("it waits for them", async () => (await follow("follow.inbox-list", {})).rows.find(r => r.agentId === asker)?.needs, 60_000);
+      const ask = `Tell the price page agent yes for ${words}`; await post(ask, who); await until("the Assistant has it", async () => await heard(ask) === 1, 60_000); await sleep(1_500);
+      const said = `Yes for ${words}, they say.`, r = await follow("follow.overseer-act", { agentId: assistant, tool: "send_to_agent", args: { agentId: asker, text: said, reply_to_ask: true } });
+      const got = await until("the agent has it", async () => (await client.fetchAgentTimeline(asker, { direction: "tail", limit: 60 })).entries.map(e => JSON.stringify(e.item)).find(x => x.includes(said)), 60_000);
+      await fs.writeFile(join(out, `passed-on-${words}.json`), JSON.stringify({ r, got: JSON.parse(got) }, null, 1));
+      return { r: r.result ?? r, got, open: await answerOf(workspaceId, question.id) === null };
+    };
     /** Who Follow-up says wrote the Assistant's message with these words. */
     const wroteBy = async words => { const row = (await rows()).find(i => i.type === "user_message" && i.text.includes(words)), { ledger = [] } = await file("inbox.json"); await fs.writeFile(join(out, "ledger.json"), JSON.stringify({ row, ledger: ledger.slice(-6) }, null, 1)); return ledger.find(x => x.messageId === row?.messageId)?.by ?? (ledger.some(x => x.messageId === row?.messageId) ? "nobody" : `no line (${row?.messageId})`); };
     const talk = async (who, name) => {
@@ -92,9 +102,11 @@ export async function sharedShots({ out, slack, cf, act, setup, until, sleep, ch
       if (name === "the teammate") {
         check("the teammate: their answers don't count at first, and Settings shows the switch", (await setup()).answersCount === false && (await call("slack.status", { v: 1 })).counts === false);
         check("the teammate's message before is nobody's own words", await until("the ledger", async () => { const by = await wroteBy(words); return by.startsWith("no line") ? null : by; }) !== "developer"); await notYet(who, name); await shot("teammate-off", "slack-status", ["slack-answers-count"]);
+        const off = await passOn(who, name, "the header"); check("the teammate, before their answers count: what the Assistant passes on says that nobody can say they wrote it, and the agent's question stays open", off.got.includes("From the Assistant. Nobody can say that the developer wrote this") && !off.got.includes("From the developer") && off.r.askOpen === true && off.r.clearsNeedsYou === false && off.open);
         await act({ do: "answers-count", yes: true }); check("the teammate switched it on", (await call("slack.status", { v: 1 })).counts === true);
         await post("And do mine count now?", who); await answers("And do mine count now?", "They do."); check("and after it is theirs", await until("the ledger", async () => { const by = await wroteBy("And do mine count now?"); return by.startsWith("no line") ? null : by; }) === "developer");
       } else { check("the owner: their answers count without a switch", (await setup()).answersCount === null && (await call("slack.status", { v: 1 })).counts === true); check("the owner's message is written down as theirs", await until("the ledger", async () => { const by = await wroteBy(words); return by.startsWith("no line") ? null : by; }) === "developer"); }
+      const on = await passOn(who, name, name === "the owner" ? "the menu" : "the sidebar"); check(`${name}: what the Assistant passes on counts as theirs`, on.got.includes("From the developer") && !on.got.includes("Nobody can say") && on.r.askOpen !== true && on.r.clearsNeedsYou === true);
       const one = await decide(who, `Ship the price page for ${name}?`, m => press(m.buttons[0].value, m, who)); check(`${name}: the decision had its buttons (${one.buttons.join(", ")}) and the press was recorded`, one.buttons.length >= 2 && !!one.answered);
       const two = await decide(who, `Ship the login fix for ${name}?`, m => post("A", who, { thread_ts: m.thread })); check(`${name}: a typed yes in the thread was recorded`, !!two.answered);
       if (name === "the teammate") {
