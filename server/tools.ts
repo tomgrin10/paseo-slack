@@ -57,7 +57,7 @@ function joins(j: NonNullable<SetupView["join"]>): string {
 }
 /** The user's own relay for a team. */
 function sharing(s: SetupView["share"]): string | null {
-  const why = s.trouble ? `${s.trouble.problem} ${s.trouble.fix}` : "", which = s.accounts.length ? ` Accounts: ${s.accounts.map(a => `${a.name} (${a.id})`).join("; ")}.` : "";
+  const why = s.trouble ? `${s.trouble.problem} ${s.trouble.fix}` : "", which = s.accounts.length ? ` Accounts: ${s.accounts.map(a => `${a.name} (${a.id})`).join("; ")}.` : s.naming ? ` The name would be ${s.naming.name}, for the account ${s.naming.account.name}. Ask the user. Only after their yes: do: share again, with workersName: ${s.naming.name} and account: ${s.naming.account.id}.` : "";
   if (s.quick) return quickly(s.quick, s);
   switch (s.state) {
     case "none": return why ? `The relay for the team wasn't made. ${why}${which}` : null;
@@ -119,7 +119,7 @@ export function describe(v: SetupView & Partial<Pick<PageView, "beside">>): stri
   return lines.filter(Boolean).join("\n");
 }
 /** What an agent gets as data: the page without the long manifest, links to make an app, and the code itself. */
-const data = ({ manifest: _m, createLink: _c, code, relay, share, join, ...v }: SetupView & Partial<Pick<PageView, "beside">>) => ({ ...v, ...(v.beside ? { beside: { other: v.beside.other, can: v.beside.can, next: v.beside.next && { state: v.beside.next.share.state, step: v.beside.next.share.quick?.step ?? null, host: v.beside.next.share.host } } } : {}), share: { state: share.state, step: share.quick?.step ?? null, keyLeft: share.keyLeft, host: share.host, invite: share.invite, runBy: share.runBy, crowded: share.crowded, unheard: share.unheard, tokenLink: share.tokenLink, tokensPage: share.tokensPage, update: share.update, late: share.late, slack: share.slack, trouble: share.trouble, accounts: share.accounts }, join: join && { ...join, link: join.link && "shown in Settings", code: join.code && "shown in Settings" }, relay: relay && { ...relay, code: relay.code && "shown in Settings", team: relay.team && { ...relay.team, asking: relay.team.asking.map(({ link, ...a }) => ({ ...a, person: link?.person ?? null })) } }, code: code && { state: code.state, expiresAt: code.expiresAt } });
+const data = ({ manifest: _m, createLink: _c, code, relay, share, join, ...v }: SetupView & Partial<Pick<PageView, "beside">>) => ({ ...v, ...(v.beside ? { beside: { other: v.beside.other, can: v.beside.can, next: v.beside.next && { state: v.beside.next.share.state, step: v.beside.next.share.quick?.step ?? null, host: v.beside.next.share.host } } } : {}), share: { state: share.state, step: share.quick?.step ?? null, keyLeft: share.keyLeft, host: share.host, invite: share.invite, runBy: share.runBy, crowded: share.crowded, unheard: share.unheard, tokenLink: share.tokenLink, tokensPage: share.tokensPage, update: share.update, late: share.late, slack: share.slack, trouble: share.trouble, accounts: share.accounts, naming: share.naming, runsIn: share.runsIn }, join: join && { ...join, link: join.link && "shown in Settings", code: join.code && "shown in Settings" }, relay: relay && { ...relay, code: relay.code && "shown in Settings", team: relay.team && { ...relay.team, asking: relay.team.asking.map(({ link, ...a }) => ({ ...a, person: link?.person ?? null })) } }, code: code && { state: code.state, expiresAt: code.expiresAt } });
 
 const LEAVES = "This takes this computer out of the team's Slack app and forgets who it answers. Messages that still wait to be passed on are dropped. To come back, the user needs a link or the line for the team, and another OK.";
 /** What can't simply be pressed again: told first, done with `confirm`. */
@@ -148,6 +148,7 @@ export function slackTools(of: SlackService | Apps) {
       lineFile: z.string().optional().describe("For join: the path of the attached secret with the line for the team (paseo-slack-team:). Never read the file."),
       tokenFile: z.string().optional().describe("For share, share-update and share-stop: the path of the attached secret with a Cloudflare token. The user makes it with `share.tokenLink`."),
       account: z.string().max(40).optional().describe("For share, when the token is for several Cloudflare accounts: the id of one"),
+      workersName: z.string().max(40).optional().describe("For share, when the account has no workers.dev name yet: the name you were told, only after the user said yes to it. It names everything in that account"),
       secretFile: z.string().optional().describe("For share-app and share-key: the path of the attached secret with the app's signing secret. For share-app the bot token goes into botKeyFile."),
       device: z.string().max(100).optional().describe("For remove: the computer's id, as look lists it"),
       confirm: z.boolean().optional().describe("The user agreed. For app-other, app-keep, move, move-back, let-go, disconnect, invite-new, remove, share, share-key, share-update and share-stop, for join with a changed key, and for chat when somebody else gets the messages now"),
@@ -202,7 +203,7 @@ export function slackTools(of: SlackService | Apps) {
             const v = await service.setup();
             if (!i.tokenFile) return no(`Easiest: the user opens ${WHERE}, Share one app with my team, and presses Set it up. That needs no token. Or they open ${v.share.tokenLink} , create the token and attach it as a secret.`);
             if (!i.confirm) return ask("This puts a small program, the relay, on the user's Cloudflare account. It will hold one Slack app for the whole team, and whoever runs it can read what people write to that app, and the messages they use its menu on.");
-            await service.shareFile(i.tokenFile, i.account);
+            await service.shareFile(i.tokenFile, i.account, i.workersName);
             const { share } = await service.setup(); return share.trouble ? no(sharing(share)!) : done(tokenOver(share));
           }
           case "share-app":

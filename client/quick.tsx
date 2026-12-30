@@ -7,9 +7,10 @@ import { Button } from "./kit";
 import { Busy, Card, Lines, Link, open, row, Step, Warning, type Kit } from "./parts";
 import { Secret, useSend } from "./send";
 import type { Page } from "./settings";
+import { choosing, WhereItRuns } from "./where";
 
 /** One app for a team with a press at Cloudflare, one key from Slack and a press there (server/relay/quick.ts). */
-const TERMS = "https://www.cloudflare.com/terms/", PRIVACY = "https://www.cloudflare.com/privacypolicy/", APPS = "https://api.slack.com/apps";
+const APPS = "https://api.slack.com/apps";
 
 /** Whether this has been on the page for longer than it should take. */
 export function useLong(on: boolean, ms: number): boolean {
@@ -28,13 +29,13 @@ function Wait({ kit, words, usual, late }: { kit: Kit; words: string; usual: str
 }
 
 export function Quick({ hello, onHand, now, ...p }: Page & { /** The new app beside another: what to do now. */ now: string | null; /** The code, when Slack didn't say who they are. */ hello: ReactNode; onHand: () => void }) {
-  const { kit, v } = p, { t, theme, compact } = kit, q = v.share.quick, step = q?.step ?? "none", at = ["none", "making", "claim", "starting"].includes(step) ? 1 : step === "key" ? 2 : step === "allow" ? 3 : 4;
+  const [own, setOwn] = useState(p.v.share.own), { kit, v } = p, { t, theme, compact } = kit, q = v.share.quick, step = q?.step ?? "none", at = ["none", "making", "claim", "starting"].includes(step) ? 1 : step === "key" ? 2 : step === "allow" ? 3 : 4;
   const s = (n: number) => n < at ? "done" as const : n === at ? "now" as const : "later" as const;
   return <>
     <SettingsSection title={now ? "Your new Slack app" : "Share one app with your team"}><Card kit={kit} testID="slack-quick">
-      {now && <Now kit={kit} words={now} />}
+      {now && <Now kit={kit} words={step === "none" && own ? ownWords(v.share) : now} />}
       {step === "none" && <Text style={t.body}>Your team writes to one Slack app, and each message goes to the Paseo of whoever wrote it. As its owner you can read what your team writes to the app, and the messages they use its menu on.</Text>}
-      <Step kit={kit} n={1} first={step !== "none" && !now} title="Put the relay on Cloudflare" state={s(1)} testID="slack-quick-1">{at === 1 && <Relay {...p} />}</Step>
+      <Step kit={kit} n={1} first={step !== "none" && !now} title="Put the relay on Cloudflare" state={s(1)} testID="slack-quick-1">{at === 1 && (choosing(v) ? <WhereItRuns {...p} onOwn={setOwn} /> : <Relay {...p} />)}</Step>
       <Step kit={kit} n={2} title="Get a key from Slack" state={s(2)} testID="slack-quick-2">{at === 2 && <Key {...p} />}</Step>
       <Step kit={kit} n={3} title="Allow the app in Slack" state={s(3)} testID="slack-quick-3">{at === 3 && <Allow {...p} />}</Step>
       {at === 4 && <Step kit={kit} n={4} title="Say hello" state="now" testID="slack-quick-4">{hello}</Step>}
@@ -45,6 +46,7 @@ export function Quick({ hello, onHand, now, ...p }: Page & { /** The new app bes
   </>;
 }
 
+const ownWords = (s: Page["v"]["share"]) => s.naming ? "Say whether that account may get this name." : s.accounts.length ? "Choose the account." : "Paste a Cloudflare token below.";
 /** One line above the steps: what to do now. Whoever comes back later doesn't know where they were. */
 export const Now = ({ kit, words }: { kit: Kit; words: string }) => <View testID="slack-now" style={{ gap: 2 }}><Text style={kit.t.meta}>Do this now</Text><Text style={{ ...kit.t.label, fontSize: 15, lineHeight: 21 }}>{words}</Text></View>;
 const NOTHING = "Nothing. The next step opens by itself.";
@@ -57,7 +59,7 @@ export function nowWords(v: Page["v"], short: boolean, /** Of the hour to claim 
     case "key": return q.again ? "Press Try again." : "Get a key from Slack and paste it below.";
     case "allow": return q.busy || !q.allow ? NOTHING : "Open Slack and press Allow there.";
   }
-  return s === "none" ? short ? "Press Set it up." : "Paste a Cloudflare token below." : s === "making" || s === "starting" ? NOTHING : "Make the app in Slack, install it, and paste its keys below.";
+  return s === "none" ? short ? "Press Set it up, or use an account you have." : "Paste a Cloudflare token below." : s === "making" || s === "starting" ? NOTHING : "Make the app in Slack, install it, and paste its keys below.";
 }
 
 function Relay({ kit, v, act }: Page) {
@@ -79,12 +81,7 @@ function Relay({ kit, v, act }: Page) {
       </View>
     </>;
   }
-  return <>
-    <Text style={t.body}>The relay is a small program that passes the messages on. It runs at Cloudflare, for free. You don't need an account yet, and there is nothing to install.</Text>
-    {share.trouble && <Warning kit={kit} tone="danger" testID="slack-quick-trouble" words={`${share.trouble.problem} ${share.trouble.fix}`} />}
-    <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Set it up" {...act.on("slack-quick-start", { do: "quick-start" })} testID="slack-quick-start" /></View>
-    <Text style={t.meta}>By pressing it you accept Cloudflare's <Link kit={kit} title="Terms" url={TERMS} /> and <Link kit={kit} title="Privacy Policy" url={PRIVACY} />.</Text>
-  </>;
+  return null;
 }
 
 function Key(p: Page) {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
@@ -12,6 +12,7 @@ import { AsksWithLink, InviteLink, TheirOk, TRUST, WhoYouAre } from "./invite";
 import { KeyLeft, Now, nowWords, Quick, useMinutes } from "./quick";
 import { Back, Secret, useSend } from "./send";
 import type { Page } from "./settings";
+import { OwnAccount } from "./where";
 
 /** One Slack app for a whole team, behind a relay (docs/relay.md): joining somebody's, or sharing one. */
 export const joining = (v: SetupView): boolean => v.relay?.state === "joining" || v.relay?.state === "is-this-you";
@@ -138,28 +139,12 @@ const TokenLines = ({ kit, v }: { kit: Kit; v: SetupView }) => <>
 /** The plugin keeps no token, but Cloudflare does, and without a date it never ends. `now`: it was used. */
 const TokenOver = ({ kit, v, now = false }: { kit: Kit; v: SetupView; now?: boolean }) => <Text style={kit.t.meta} testID="slack-token-over">{now ? "The token isn't needed any more. If it doesn't end by itself, " : "The token is used once and not kept here. If it doesn't end by itself, "}<Link kit={kit} title="delete it at Cloudflare" url={v.share.tokensPage} />.</Text>;
 function Place(p: Page) {
-  const { kit, v } = p, { theme, compact, t } = kit, { share } = v, [token, setToken] = useState(""), s = useSend(p), sent = useRef("");
-  useEffect(() => () => { sent.current = ""; }, []);
-  // The box is empty as soon as the token is on its way. It stays here only for the next question: which account.
-  const go = async (account?: string) => { const x = token.trim() || sent.current; if (!x || s.busy) return; if (await s.send({ do: "share", token: x, ...(account ? { account } : {}) }, account ? `slack-cf-account-${account}` : "slack-cf-go")) { sent.current = x; setToken(""); } };
-  if (share.state === "making") return <Busy kit={kit} words="Putting the relay there" />;
+  const { kit, v } = p, { theme, compact, t } = kit, { share } = v;
+  if (share.state === "none" || share.state === "making") return <OwnAccount {...p} />;
   if (share.state === "starting" && share.answered) return <View style={{ gap: 6 }}><Busy kit={kit} words="It answers. One more minute, so Slack finds it too" /><Text style={t.meta}>Slack looks for it once, when you make the app. Then the next step opens by itself.</Text></View>;
   if (share.state === "starting") return <View style={{ gap: 6 }}><Busy kit={kit} words="It is there. Waiting for its address to answer" />
     {share.late ? <Warning kit={kit} testID="slack-share-late" words={`This takes longer than usual. ${share.late.problem} ${share.late.fix}`} /> : <Text style={t.meta}>That usually takes 1 to 2 minutes, because the address is new. Then the next step opens by itself. You can leave this page.</Text>}</View>;
-  const wrong = s.wrong ?? (share.trouble && !share.accounts.length ? `${share.trouble.problem} ${share.trouble.fix}` : null);
-  return <>
-    <Text style={t.meta}>No Cloudflare account yet? You make one on the same page. The relay is small enough for its free plan.</Text>
-    <TokenLines kit={kit} v={v} />
-    <Secret kit={kit} label="Cloudflare token" shape="Paste it here" value={token} onChange={x => { setToken(x); s.clear(); }} onSubmit={() => void go()} busy={s.busy} wrong={!!wrong} testID="slack-cf-token" />
-    {wrong && !s.busy && <Warning kit={kit} tone="danger" testID="slack-share-trouble" words={wrong} />}
-    {share.accounts.length > 0 && <View testID="slack-cf-accounts" style={{ gap: 8 }}>
-      <Text style={t.label}>Which account gets the relay?</Text>
-      {!sent.current && !token.trim() && <Text style={t.meta}>Paste the token again, then choose.</Text>}
-      <View style={row}>{share.accounts.map(a => <Button key={a.id} theme={theme} compact={compact} title={a.name} {...s.on(`slack-cf-account-${a.id}`, !sent.current && !token.trim())} onPress={() => void go(a.id)} />)}</View>
-    </View>}
-    {!share.accounts.length && <View style={row}><Button theme={theme} compact={compact} kind={token.trim() ? "primary" : "secondary"} title="Put the relay on Cloudflare" {...s.on("slack-cf-go", !token.trim())} onPress={() => void go()} /></View>}
-    <TokenOver kit={kit} v={v} />
-  </>;
+  return null;
 }
 function AppKeys({ onDone, ...p }: Page & { onDone: () => void }) {
   const { kit, v } = p, { theme, compact, t } = kit, [secret, setSecret] = useState(""), [bot, setBot] = useState(""), s = useSend(p), ready = !!secret.trim() && !!bot.trim();

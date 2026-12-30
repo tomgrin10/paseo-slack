@@ -16,6 +16,7 @@ import { Picture } from "./picture";
 import { pressed } from "./press";
 import { InviteAgain } from "./invite";
 import { Gone, KeyLeft } from "./quick";
+import { RunsIn } from "./where";
 import { Join, joining, NewLine, outWords, People, Share, StopSharing, thrownWords, UpdateRelay } from "./team";
 
 const KEY = ["slack", "setup"];
@@ -181,6 +182,7 @@ function Connected({ beside, ...p }: Page & { beside: Beside }) {
     {v.share.gone && <Gone kit={kit} />}
     {v.share.keyLeft && !(r?.owner && r.state === "connected") && <View style={{ marginBottom: 20 }}><KeyLeft {...p} /></View>}
     {v.share.unheard && v.chat && <FirstMessage {...p} />}
+    {r?.owner && v.share.runsIn && <SettingsSection title="The relay"><Card kit={kit} testID="slack-relay-where"><RunsIn kit={kit} v={v} /></Card></SettingsSection>}
     {r?.owner && <UpdateRelay {...p} />}
     {v.person && <SettingsSection title="What arrives from Slack"><View style={{ gap: 12 }}>
       <SettingsCard><Stack on={compact} value={picking ? "" : v.chat?.label ?? ""}><SettingsSelect testID="slack-chat" label="Your messages go to" hint={v.chat ? "It answers in the same thread. If you change this, a thread stays with whoever is in it." : "Whoever you pick answers in the same thread. What you write is kept until then."} value={picking ? PICK : agent ? AGENT : plugin?.plugin ?? NOBODY} options={whoGets} disabled={act.doing !== null} onValueChange={choose} /></Stack></SettingsCard>

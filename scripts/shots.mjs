@@ -4,6 +4,7 @@
 // With --password this Paseo asks for one (daemon.auth.password). The plugin isn't told it, and no pictures are taken.
 // With --chat it takes pictures of messages in a chat instead (scripts/shots-chat.mjs), with the plugins in --with <folder,folder> beside this one.
 // With --team it takes pictures of one app for a team instead: sharing one and joining one (scripts/shots-team.mjs), with a stand-in for Cloudflare.
+// With --where, of the relay in a Cloudflare account they have (scripts/shots-where.mjs).
 // With --quick, of the same without a token: a press at Cloudflare and one key from Slack (scripts/shots-quick.mjs).
 // With --invite, of joining with a link, on both sides (scripts/shots-invite.mjs).
 // With --shared <folder> (a built Follow-up), of one shared app and Follow-up as the one who gets the messages (scripts/shots-shared.mjs). --slack <folder>: this plugin from there instead, such as an older one.
@@ -21,6 +22,7 @@ import { promisify } from "node:util";
 import { chatShots } from "./shots-chat.mjs";
 import { teamShots } from "./shots-team.mjs";
 import { quickShots } from "./shots-quick.mjs";
+import { whereShots } from "./shots-where.mjs";
 import { inviteShots } from "./shots-invite.mjs";
 import { sharedShots } from "./shots-shared.mjs";
 import { fakeCloudflare } from "../tests/support/fake-cloudflare.ts";
@@ -29,14 +31,14 @@ import { FAKE_APP, FAKE_DEVELOPER, FAKE_DM, FAKE_TEAM, dmEvent, fakeSlack, press
 const exec = promisify(execFile), sleep = ms => new Promise(r => setTimeout(r, ms));
 const arg = name => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
 const out = resolve(arg("--out") ?? "shots"), secret = process.argv.includes("--password") ? "an-invented-password" : null, only = secret ? [] : arg("--only")?.split(",") ?? null;
-const chat = process.argv.includes("--chat") || process.argv.includes("--shared"), guide = process.argv.includes("--guide"), quick = process.argv.includes("--quick"), invite = process.argv.includes("--invite"), shared = arg("--shared"), beside = [shared, ...arg("--with")?.split(",") ?? []].filter(Boolean).map(d => resolve(d));
+const chat = process.argv.includes("--chat") || process.argv.includes("--shared"), guide = process.argv.includes("--guide"), quick = process.argv.includes("--quick"), invite = process.argv.includes("--invite"), where = process.argv.includes("--where"), shared = arg("--shared"), beside = [shared, ...arg("--with")?.split(",") ?? []].filter(Boolean).map(d => resolve(d));
 const repo = resolve(import.meta.dirname, "..");
 await fs.mkdir(out, { recursive: true });
 const root = await fs.mkdtemp(join(tmpdir(), "paseo-slack-shots-")), home = join(root, "paseo"), user = join(root, "user");
 await fs.mkdir(home, { recursive: true }); await fs.mkdir(user, { recursive: true });
 const port = await new Promise(done => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => done(p)); }); });
 const paseo = realpathSync(process.env.PATH.split(delimiter).map(d => join(d, "paseo")).find(p => { try { return realpathSync(p); } catch { return false; } }));
-const slack = await fakeSlack(), team = process.argv.includes("--team") || quick || invite || !!shared, cf = team ? await fakeCloudflare() : null;
+const slack = await fakeSlack(), team = process.argv.includes("--team") || quick || invite || where || !!shared, cf = team ? await fakeCloudflare() : null;
 const hashed = secret && (() => { const load = createRequire(paseo); return createRequire(load.resolve("@getpaseo/server"))("bcryptjs").hashSync(secret, 12); })();
 await fs.writeFile(join(user, ".gitconfig"), "[user]\n\tname = Dana Example\n");
 await fs.writeFile(join(root, "host.cjs"), 'const os = require("node:os"); os.hostname = () => "dev-box"; require("node:module").syncBuiltinESMExports();\n');
@@ -128,7 +130,7 @@ try {
   /** One state in several sizes at once, the setup's own in all six. `marks`: what to look at. `before`: what a person does on the page first. */
   const shot = async (name, wait, marks, before, all = false) => {
     // The short way goes on from the pages of the states before, so with --only they are opened too, in one size.
-    const skip = !!only && !only.includes(name); if (skip && !quick && !invite) return;
+    const skip = !!only && !only.includes(name); if (skip && !quick && !invite && !where) return;
     await Promise.all(pages.slice(0, skip ? 1 : all ? 6 : 3).map(async ({ name: size, page, scale }) => {
       const id = i => page.getByTestId(i).filter({ visible: true }).first();
       try {
@@ -156,6 +158,7 @@ try {
   if (shared) { await sharedShots({ out, slack, cf, cli, call, act, setup, until, sleep, check, shot, keys, client, root, home, pages, port, results }); break states; }
   if (chat) { await chatShots({ slack, call, act, setup, until, sleep, check, results, pages, client, cli, root, home, port, out, exec }); break states; }
   if (quick) { await quickShots({ out, slack, cf, act, setup, until, check, shot, keys, call, home, pages, cli, root, exec }); break states; }
+  if (where) { await whereShots({ slack, cf, act, setup, until, check, shot, keys, pages }); break states; }
   if (invite) { await inviteShots({ out, slack, cf, act, setup, until, check, shot, keys, call, home, pages, cli, root }); break states; }
   if (team) { await teamShots({ out, slack, cf, act, setup, until, sleep, check, shot, keys, client, cli, root, home, exec, pages, still: freeze }); break states; }
   // A new app.

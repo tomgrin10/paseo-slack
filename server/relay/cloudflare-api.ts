@@ -24,10 +24,13 @@ export const CLOUDFLARE_TOKEN = /^[\w-]{20,300}$/;
 export const TEMPORARY_TOKEN = /^[\x21-\x7e]{20,1000}$/;
 
 export type Account = { id: string; name: string };
+export type Naming = { name: string; account: Account };
+/** Only what was proposed here can be agreed to. */
+export const WORKERS_NAME = /^paseo-[0-9a-f]{8}$/;
 /** In plain words, for the page. */
 export class CloudflareError extends Error {
-  readonly fix: string; readonly accounts: Account[];
-  constructor(problem: string, fix: string, accounts: Account[] = []) { super(problem); this.fix = fix; this.accounts = accounts; }
+  readonly fix: string; readonly accounts: Account[]; /** The account has no workers.dev name: this one, only if the person says so. */ readonly naming: Naming | null;
+  constructor(problem: string, fix: string, accounts: Account[] = [], naming: Naming | null = null) { super(problem); this.fix = fix; this.accounts = accounts; this.naming = naming; }
 }
 /** Only a test's own machine can stand in for Cloudflare. */
 export function cloudflareBase(env = process.env.PASEO_SLACK_CLOUDFLARE): string {
@@ -78,31 +81,42 @@ function upload(bindings: Record<string, unknown>[], more: Record<string, unknow
   for (const m of RELAY_MODULES) body.set(m.name, new NewBlob([m.text], { type: "application/javascript+module" }), m.name);
   return body;
 }
-export type Placed = { account: string; script: string; host: string };
+export type Placed = { account: string; script: string; host: string; /** What the account is called. Only a token can say it. */ name?: string };
 
-/** `own`: the account was made for this and is `account`, so nothing is asked about others. */
-export async function place(o: { token: string; account: string | null; own?: boolean; env: RelayEnv; base?: string }): Promise<Placed> {
+/** `own`: the account was made for this and is `account`, so nothing is asked about others. `naming`: the person agreed that an account without a workers.dev name gets this one. */
+export async function place(o: { token: string; account: string | null; own?: boolean; naming?: string | null; env: RelayEnv; base?: string }): Promise<Placed> {
   const call = api(o.token, o.base ?? cloudflareBase(), "", [o.env.ADDRESS, o.env.DOOR, o.env.KEY, (JSON.parse(o.env.KEY) as { d?: string }).d ?? ""], o.own ? TEMPORARY_TOKEN : CLOUDFLARE_TOKEN);
   const accounts = o.own ? [{ id: o.account!, name: "" }] : (must(await call("GET", "/accounts?per_page=50")) as unknown[] ?? []).flatMap(a => { const { id, name } = (a ?? {}) as Partial<Account>; return typeof id === "string" && ID.test(id) ? [{ id, name: String(name ?? id).slice(0, 100) }] : []; });
   const mine = o.account ? accounts.filter(a => a.id === o.account) : accounts;
   if (!accounts.length) throw new CloudflareError("This token sees no Cloudflare account.", "Create it with the link above, and leave all accounts selected.");
-  if (mine.length !== 1) throw new CloudflareError("This token is for several accounts.", "Choose the one the relay goes to.", accounts);
+  if (mine.length !== 1) throw new CloudflareError("This token is for several accounts.", "Choose the one the relay goes to. The token can change every Worker in all of them, which is more than the relay needs. Better: delete it, and make one for only that account.", accounts);
   const at = `/accounts/${mine[0]!.id}/workers`;
-  // The account's own part of every address there. A new account has none yet.
+  // The account's own part of every address there. One that was made for this has none yet. In any other it names everything there, now and later: only the person can say that.
   let sub = (await call("GET", `${at}/subdomain`)).result?.subdomain as unknown;
-  if (!sub) sub = must(await call("PUT", `${at}/subdomain`, { subdomain: `paseo-${random(4)}` }))?.subdomain;
+  if (!sub) {
+    const agreed = o.own ? `paseo-${random(4)}` : o.naming && WORKERS_NAME.test(o.naming) ? o.naming : null;
+    if (!agreed) throw new CloudflareError("This account has no workers.dev name yet.", "It is one name for the whole account: it will stand in the address of every program that is put there. Nothing was changed.", [], { name: `paseo-${random(4)}`, account: mine[0]! });
+    sub = must(await call("PUT", `${at}/subdomain`, { subdomain: agreed }))?.subdomain;
+  }
   if (typeof sub !== "string" || !LABEL.test(sub)) throw new CloudflareError("Cloudflare gave no address for the relay.", "Open Workers & Pages on Cloudflare's page once, then try again.");
   const script = `slack-relay-${random(4)}`, body = upload(Object.entries(o.env).map(([name, text]) => ({ type: "secret_text", name, text })), { migrations: { new_tag: "v1", new_sqlite_classes: ["RelayObject"] } });
   try {
     must(await call("PUT", `${at}/scripts/${script}`, body));
     // No preview addresses: each would be one more door.
-    must(await call("POST", `${at}/scripts/${script}/subdomain`, { enabled: true, previews_enabled: false }));
+    const on = await call("POST", `${at}/scripts/${script}/subdomain`, { enabled: true, previews_enabled: false });
+    if (!on.ok) throw new CloudflareError(`Cloudflare gave the relay no address: ${on.words}`, o.own ? "Try again." : "Try again. If it is a company's account, it may not allow workers.dev addresses. Then use a new free account.");
   } catch (error) {
     // It may be there all the same. Half a relay helps nobody.
     await call("DELETE", `${at}/scripts/${script}?force=true`).catch(() => undefined);
     throw error;
   }
-  return { account: mine[0]!.id, script, host: `${script}.${sub}.workers.dev` };
+  return { account: mine[0]!.id, script, host: `${script}.${sub}.workers.dev`, ...(mine[0]!.name ? { name: mine[0]!.name } : {}) };
+}
+/** Where the person sees it, and can delete it. */
+export const workerPage = (at: Pick<Placed, "account">): string => `https://dash.cloudflare.com/${at.account}/workers-and-pages`;
+/** What the account is called now. Null: the token doesn't say, and nothing depends on it. */
+export async function accountName(o: { token: string; account: string; base?: string }): Promise<string | null> {
+  try { const a = ((await api(o.token, o.base ?? cloudflareBase())("GET", "/accounts?per_page=50")).result as Partial<Account>[] ?? []).find(a => a?.id === o.account); return typeof a?.name === "string" && a.name ? a.name.slice(0, 100) : null; } catch { return null; }
 }
 /**
  * This plugin's version of the relay in the place of the one that is there. What it keeps stays, and so does what it was given:

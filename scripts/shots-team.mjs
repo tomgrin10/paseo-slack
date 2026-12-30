@@ -44,6 +44,7 @@ export async function teamShots({ out, slack, cf, act, setup, until, sleep, chec
     await shot("join-wrong", "slack-steps", ["slack-join-wrong"], async (page, id) => { await joinPage(page, id); await id("slack-line").fill("https://acme-example.slack.com"); await id("slack-join-go").click(); await id("slack-join-wrong").waitFor(); });
 
     // Sharing one.
+    cf.sub = "acme-example";
     await shot("share-1", "slack-steps", ["slack-share-1"], sharePage, true);
     await shot("share-refused", "slack-steps", ["slack-share-trouble"], async (page, id) => { await sharePage(page, id); await id("slack-cf-token").fill(`wrong_${"x".repeat(34)}`); await id("slack-cf-go").click(); await id("slack-share-trouble").waitFor(); });
     cf.accounts.push({ id: OTHER, name: "Dana's own account" }); cf.version = "0.0ldc0de";
@@ -55,7 +56,7 @@ export async function teamShots({ out, slack, cf, act, setup, until, sleep, chec
       await id("slack-cf-accounts").waitFor();
     });
     { // One of them chooses: the token is still there for it, and nowhere else.
-      const page = pages[0].page, left = await box(page, "slack-cf-token").inputValue(); check("the token's box is empty once it is sent", left === "");
+      const page = pages[0].page, left = await page.getByTestId("slack-cf-token").filter({ visible: true }).count(); check("the token's box is gone once it is sent", left === 0);
       const row = page.getByTestId(/^slack-cf-account-/).filter({ visible: true }), now = await held(page, "share-accounts-pressed", box(page, `slack-cf-account-${ACCOUNT}`), row);
       check(`only the pressed account turns, the other one waits (${now})`, now.join() === "turns,waits");
     }

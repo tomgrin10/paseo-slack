@@ -50,6 +50,9 @@ export const shareView = z.object({
   /** Others can join with a link. Else the line is the way. */ invite: z.boolean(), /** The owner's name, as the link says it. `sure`: they wrote it, or Slack said it. Null: there is no link until they say it. */ from: z.object({ name: z.string(), sure: z.boolean() }).nullable(), /** The owner's Slack account signed in to this app: whoever gets a link sees it. */ runBy: z.string().nullable(), /** So many ask with the link that others may not get through. */ crowded: z.boolean(),
   /** done: nothing came from Slack yet, and nobody knows whether it arrives. */ unheard: z.boolean(),
   state: z.enum(["none", "making", "starting", "app", "done"]), tokenLink: z.string(), /** Where a token is deleted again. */ tokensPage: z.string(), host: z.string().nullable(), trouble: words.nullable(),
+  /** Which account at Cloudflare it is in, for whoever runs it. name: null when Cloudflare never said it. */ runsIn: z.object({ name: z.string().nullable(), page: z.string() }).nullable(),
+  /** The last try was with a token, for the short steps. */ own: z.boolean(),
+  /** The account has no workers.dev name. It is one for everything there, so nothing is done until the person says yes to this one. */ naming: z.object({ name: z.string(), account: z.object({ id: z.string(), name: z.string() }) }).nullable(),
   /** To choose from, when the token is for several. */ accounts: z.array(z.object({ id: z.string(), name: z.string() })),
   /** The app's link and settings, with the address Slack posts to in it: whoever has that and the signing secret can write as anybody. */
   createLink: z.string().nullable(), manifest: z.string().nullable(), /** The page to install the app on by hand, when Slack made it here. */ install: z.string().nullable(),
@@ -131,7 +134,9 @@ export const actInput = z.discriminatedUnion("do", [
   z.object({ do: z.literal("invite-name"), name: z.string().max(80) }),
   z.object({ do: z.literal("approve"), device: z.string().max(100), user: z.string().max(40), /** The code that was on the screen, for somebody with a link. */ code: z.string().max(20).nullable().optional() }),
   // One's own relay. Tokens and keys go where they are needed and are kept nowhere here, but for the signing secret.
-  z.object({ do: z.literal("share"), token: z.string().max(400), account: z.string().max(40).optional() }),
+  z.object({ do: z.literal("share"), token: z.string().max(400), account: z.string().max(40).optional(), /** The person said yes to this workers.dev name. */ naming: z.string().max(40).optional(), /** Then Slack makes the app with a key, instead of the person by hand. */ short: z.boolean().optional() }),
+  /** No to which account, or to the name. */
+  z.object({ do: z.literal("share-leave") }),
   // The same without a token. All five only by a person on the page: the first accepts Cloudflare's terms, and the key can change every app they have.
   z.object({ do: z.literal("quick-start") }),
   z.object({ do: z.literal("quick-claimed"), yes: z.boolean() }),

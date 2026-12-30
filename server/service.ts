@@ -703,7 +703,7 @@ export class SlackService {
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
         why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
       code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, answersCount: this.theirs(i.relay) && c?.kind === "plugin" ? !!p?.counts : null, menu: there(p?.menu ?? null), offers: list,
-      join, relay, share: { quick, invite, from: invite ? await this.door.from(await this.ownerName()) : null, runBy: await this.door.who(), crowded: this.door.crowded(), keyLeft: await this.quick.keyLeft(), gone: sh.gone, unheard: sh.unheard, install: sh.app && appPages(sh.app.id).install, state: sh.state, tokenLink: TOKEN_LINK, tokensPage: TOKENS_PAGE, host: sh.host, late: sh.late, answered: sh.answered, slack: this.fromSlack(sh.heard), quiet: sh.state === "app" && relay?.state === "joining" && !!this.link.codeAt() && (this.o.now ?? Date.now)() - this.link.codeAt()! > QUIET_MS, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], createLink: sh.address && createLink(name, true, sh.address), manifest: sh.address && manifestText(name, true, sh.address), update: await this.share.newer(this.asking.version) }, homeOff: on && !!p && this.homeTab.off() && (!i.relay || !!relay?.owner), menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
+      join, relay, share: { quick, invite, from: invite ? await this.door.from(await this.ownerName()) : null, runBy: await this.door.who(), crowded: this.door.crowded(), keyLeft: await this.quick.keyLeft(), gone: sh.gone, unheard: sh.unheard, install: sh.app && appPages(sh.app.id).install, state: sh.state, tokenLink: TOKEN_LINK, tokensPage: TOKENS_PAGE, host: sh.host, late: sh.late, answered: sh.answered, slack: this.fromSlack(sh.heard), quiet: sh.state === "app" && relay?.state === "joining" && !!this.link.codeAt() && (this.o.now ?? Date.now)() - this.link.codeAt()! > QUIET_MS, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], naming: sh.trouble?.naming ?? null, own: this.own, runsIn: sh.runsIn, createLink: sh.address && createLink(name, true, sh.address), manifest: sh.address && manifestText(name, true, sh.address), update: await this.share.newer(this.asking.version) }, homeOff: on && !!p && this.homeTab.off() && (!i.relay || !!relay?.owner), menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
     };
   }
   private async joining(): Promise<SetupView["join"]> {
@@ -754,7 +754,7 @@ export class SlackService {
   async inviteLink(): Promise<string | null> { return (await this.setup()).share.invite ? this.door.invite(await this.ownerName()) : null; }
   private async ownerName(): Promise<string> { return await (this.named ??= (this.o.ownerName ?? this.o.suggestName)?.() ?? Promise.resolve(null)) ?? ""; }
   /** For an agent: the same as in Settings, out of files with attached secrets. */
-  async shareFile(token: string, account?: string): Promise<void> { await this.act({ do: "share", token: await this.line.secret(token, CLOUDFLARE_TOKEN, "The Cloudflare token"), ...(account ? { account } : {}) }); await this.share.idle(); }
+  async shareFile(token: string, account?: string, naming?: string): Promise<void> { await this.act({ do: "share", token: await this.line.secret(token, CLOUDFLARE_TOKEN, "The Cloudflare token"), ...(account ? { account } : {}), ...(naming ? { naming } : {}) }); await this.share.idle(); }
   async shareAppFiles(secret: string | null, bot: string): Promise<void> { return this.shareApp(secret && await this.line.secret(secret, /^[0-9a-f]{32}$/i, "The signing secret"), await this.line.secret(bot, BOT_TOKEN_SHAPE, SLACK_BOT_TOKEN)); }
   async shareUpdateFile(token: string): Promise<void> { return this.shareUpdate(await this.line.secret(token, CLOUDFLARE_TOKEN, "The Cloudflare token")); }
   async shareStopFile(token: string | null): Promise<void> { return this.shareStop(token && await this.line.secret(token, CLOUDFLARE_TOKEN, "The Cloudflare token")); }
@@ -833,8 +833,9 @@ export class SlackService {
       case "move-back": return this.move.back();
       case "join": return this.join(a.line);
       case "that-is-me": await this.link.thatIsMe(a.yes); return this.sync();
-      case "share": await this.free(); this.quickly = false; await this.share.make(a.token.trim(), a.account ?? null); void this.during(this.share.idle()); return;
-      case "quick-start": await this.free(); this.quickly = true; await this.share.makeQuick(); void this.during(this.share.idle()); return;
+      case "share": await this.free(); this.quickly = this.own = !!a.short; await this.share.make(a.token.trim(), a.account ?? null, { short: a.short, naming: a.naming }); void this.during(this.share.idle()); return;
+      case "share-leave": this.share.leave(); return;
+      case "quick-start": await this.free(); this.quickly = true; this.own = false; await this.share.makeQuick(); void this.during(this.share.idle()); return;
       case "quick-claimed": if (!a.yes) this.quick.forget(); return this.share.claimed(a.yes);
       case "quick-app": return this.quick.makeApp(a.key);
       case "quick-again": return this.quick.makeApp(null);
@@ -856,7 +857,7 @@ export class SlackService {
     }
   }
   /** Which of the two ways the relay is being made now. */
-  private quickly = false;
+  /** How the relay is being made: with the short steps, and with a token of an account the person had. */ private quickly = false; private own = false;
   private async disconnect(): Promise<void> {
     if (await this.share.there()) throw new Error(OWNERS);
     await this.homeTab.clear();

@@ -4,6 +4,7 @@ import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readJson, writeFileAtomic } from "./files-atomic.ts";
+import { workerPage } from "./relay/cloudflare-api.ts";
 import { SlackService, type ServiceOptions } from "./service.ts";
 import { WorkerLock } from "./worker-lock.ts";
 import type { ActInput, AppsDo, OtherView, PageView } from "../shared/setup.ts";
@@ -175,7 +176,7 @@ export class Apps {
   private async otherView(): Promise<OtherView | null> {
     if (!this.other) return null;
     const { app, team } = await this.other.line.info(), at = await this.other.share.there();
-    return { gone: !!this.file.gone, people: at ? this.file.people ?? null : 0, newer: !!this.file.back, team: team?.name ?? null, page: `https://api.slack.com/apps${app ? `/${app}` : ""}`, relay: at && { name: at.script, page: `https://dash.cloudflare.com/${at.account}/workers-and-pages` } };
+    return { gone: !!this.file.gone, people: at ? this.file.people ?? null : 0, newer: !!this.file.back, team: team?.name ?? null, page: `https://api.slack.com/apps${app ? `/${app}` : ""}`, relay: at && { name: at.script, page: workerPage(at) } };
   }
   /** For the one that is being set up. */
   async actNext(a: ActInput): Promise<void> { if (!this.next) throw new Error("No new app is being set up."); return this.next.act(a); }

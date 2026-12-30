@@ -273,6 +273,14 @@ A new address took one to two minutes to answer on the real Cloudflare. The page
 asks the relay's own page why (`reach.ts`): no name yet, no certificate yet, blocked by the network, too many requests, or only
 slow; and says what to do.
 
+**Which account.** A new free one (above), or one the person has (`client/where.tsx`). With a token, the steps after it are the
+same short ones, and nothing has to be kept. The page says first that whoever manages that account can change the relay, so can
+read and write as its owner could; that the free requests are shared both ways; and that the account's name is in the address.
+A token that sees several accounts is said to be wider than needed, and the person chooses. An account without a workers.dev
+name never gets one by itself, because it names everything there, now and later: the page shows the one it would take, and
+nothing is sent before the yes; only a name of that shape is taken. The account's name is kept, and the page says "Runs in
+<name>". From a relay made without a token Cloudflare never said it, so then the page only links there.
+
 **Slack has to find it too.** Slack asks a new address once, when the app is made, and may not know it yet although this
 computer does. Then Event Subscriptions says that the URL didn't respond, and no event ever comes. So Paseo waits until the
 address has answered for a minute, step 3 begins with Verified and Retry, and the relay keeps when Slack last asked for the

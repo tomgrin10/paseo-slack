@@ -12,7 +12,7 @@ import { SlackService } from "../server/service.ts";
 import { slackTools } from "../server/tools.ts";
 import { backState, isBack, readLine, slackSignature, utf8 } from "../shared/relay/protocol.ts";
 import { FakeAgents } from "./support/fake-agents.ts";
-import { CLAIM, fakeCloudflare, TEMPORARY, TOKEN } from "./support/fake-cloudflare.ts";
+import { ACCOUNT, OTHER, CLAIM, fakeCloudflare, TEMPORARY, TOKEN } from "./support/fake-cloudflare.ts";
 import { CLIENT, CLIENT_SECRET, dmEvent, FAKE_APP, FAKE_TEAM, fakeSlack, SIGNING, STRONG } from "./support/fake-slack.ts";
 import { DANA, OWNER } from "./support/team.ts";
 import { HOUR, KEY_FOR, rig, type Rig } from "./support/quick.ts";
@@ -68,6 +68,15 @@ test("from one press to a teammate's line: relay, kept at Cloudflare, the app, A
   for (const s of [CLAIM, TEMPORARY, x.slack.botToken, x.cf.env.ADDRESS!]) assert.equal(files.includes(s), false, s.slice(0, 8));
   assert.ok(files.includes(CLIENT_SECRET), "kept for whoever joins later"); assert.equal(x.cf.env.KEY!.includes(SIGNING) || JSON.stringify(x.cf.slack.said).includes(SIGNING), false);
   await x.s.act({ do: "quick-key-gone" }); assert.equal((await x.view()).share.keyLeft, null);
+});
+test("in an account they have: a token instead of the claim, then the same key and the same Allow, and the token is nowhere", async t => {
+  const x = await rig(t); x.cf.sub = "acme-example"; x.cf.accounts.push({ id: OTHER, name: "Second" });
+  await x.s.act({ do: "share", token: TOKEN, short: true }); await x.s.share.idle(); const asked = (await x.view()).share; assert.deepEqual([asked.quick, asked.own, asked.accounts.length], [null, true, 2]);
+  await x.s.act({ do: "share", token: TOKEN, short: true, account: ACCOUNT }); await x.is("key");
+  assert.equal(x.cf.calls.some(c => c.includes("provisioning")), false, "no account is made"); assert.equal((await x.view()).share.runsIn!.name, "Acme Example"); assert.equal(await x.s.share.claimLink(), null);
+  await x.restart(); await x.is("key"); await x.s.act({ do: "quick-app", key: STRONG }); await x.is("allow"); await x.press(); await until("done", async () => (await x.view()).share.state === "done");
+  const w = await x.view(); assert.deepEqual([w.share.quick, w.relay!.owner, w.person?.user, w.share.runsIn!.name, w.share.gone], [null, true, OWNER.user, "Acme Example", false]);
+  assert.equal(((await x.files()) + x.shown + x.logs.join()).includes(TOKEN), false);
 });
 test("no agent tool starts it, says it is kept, takes the key, or has the links", async t => {
   const x = await rig(t), tool = slackTools(x.s)[0]! as any, look = async () => JSON.stringify(await tool.execute({ do: "look" }, { agent: { id: "a" } }));
@@ -208,6 +217,6 @@ test("Cloudflare refuses while the relay is put there: said, nothing is left, an
   for (const method of ["GET", "PUT", "POST"]) await t.test(method, async t => {
     const x = await rig(t); x.cf.failAfter = [method, 403]; await x.s.act({ do: "quick-start" }); await x.s.share.idle(); const v = await x.view();
     assert.equal(v.share.state, "none"); assert.ok(v.share.trouble!.problem.length > 10 && v.share.trouble!.fix.length > 5, JSON.stringify(v.share.trouble)); assert.equal(JSON.stringify(v.share.trouble).includes(TEMPORARY), false); assert.equal(x.cf.script, null);
-    x.cf.temporary = false; await x.s.act({ do: "share", token: TOKEN }); await until("the address", async () => !!(await x.view()).share.createLink);
+    x.cf.temporary = false; x.cf.sub = "acme-example"; await x.s.act({ do: "share", token: TOKEN }); await until("the address", async () => !!(await x.view()).share.createLink);
   });
 });
