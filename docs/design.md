@@ -200,8 +200,7 @@ Slack's Stop button can be used one day without a new permission. Neither does a
   For a team's app the text isn't offered: the relay's address in it isn't kept once the owner is in, and a text without it would cut everybody off.
   The steps use Slack's own switch instead, and the person says when it is done (`agent-done`), because its new token doesn't come here.
 
-Known limits: all of it was tried only with the stand-in for Slack. The names on Slack's page for a team's app are from Slack's documentation. Slack may
-list agents in other places too, such as a phone's own share list; whether this app shows up there wasn't tried, so no text here promises it.
+Known limits: all of it was tried only with the stand-in for Slack. The names on Slack's page for a team's app are from Slack's documentation.
 
 ## Keys and people
 

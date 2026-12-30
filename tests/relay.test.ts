@@ -37,9 +37,9 @@ test("a person's words reach their computer only, and the answer their chat only
 });
 
 test("what Slack tells an agent's app besides messages is answered, kept nowhere and wakes nobody", async () => {
-  const { t, l, got, thrown } = await dana(), now = String(Math.floor(t.clock.now / 1000));
-  const event = (e: Record<string, unknown>) => { const whole = JSON.parse(t.message("x")); return JSON.stringify({ ...whole, event_id: `Ev${String(e.type).toUpperCase()}`, event: { user: DANA.user, channel: DANA.dm, event_ts: `${now}.000900`, ...e } }); };
-  for (const body of [event({ type: "app_home_opened", tab: "messages" }), event({ type: "app_home_opened", tab: "home" }), event({ type: "agent_session_stopped", thread_ts: `${now}.000100` })]) {
+  const { t, l, got, thrown } = await dana();
+  const event = (e: Record<string, unknown>) => { const whole = JSON.parse(t.message("x")); return JSON.stringify({ ...whole, event_id: `Ev${String(e.type).toUpperCase()}`, event: { user: DANA.user, channel: DANA.dm, event_ts: t.ts(), ...e } }); };
+  for (const body of [event({ type: "app_home_opened", tab: "messages" }), event({ type: "app_home_opened", tab: "home" }), event({ type: "agent_session_stopped", thread_ts: t.ts() })]) {
     assert.equal((await t.post(body)).status, 200); assert.equal((await t.store.list("item:")).size, 0);
   }
   await t.post(t.message("after them")); await until("the message", () => got.length === 1);

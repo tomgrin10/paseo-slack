@@ -164,7 +164,7 @@ test("an app from before stays what it is until the person makes it an agent at 
   assert.match((await look()).text, /Make it an agent/); assert.equal((await look()).structuredContent.agentInSlack, false); await assert.rejects(s.act({ do: "agent-done" }), /Look again/);
   slack.scopes.push("assistant:write"); await s.act({ do: "check" }); assert.deepEqual((await s.setup()).agent, { is: true, manifest: null }); assert.match((await s.setup()).manifest, /agent_view/); assert.doesNotMatch((await look()).text, /Make it an agent/);
   for (const event of [{ type: "app_home_opened", user: FAKE_DEVELOPER, channel: "D0ACME0001", tab: "messages" }, { type: "agent_session_stopped", user: FAKE_DEVELOPER, channel: "D0ACME0001", thread_ts: "1.000001", streaming_message_ts: [] }]) slack.push("events_api", { type: "event_callback", team_id: FAKE_TEAM.id, event });
-  await new Promise(r => setTimeout(r, 100)); assert.equal((await s.setup()).waiting.count, 0);
+  slack.say("after them"); await until("the message waits", async () => (await s.setup()).waiting.count > 0); assert.equal((await s.setup()).waiting.count, 1, "only the words of the person");
 });
 test("a menu's plugin that started before this one was there is asked for its offer, once, only when it runs and Slack is connected", async t => {
   const there = new Set<string>(), { s, connect, rpcs, calls } = await computer(t, { running: async () => there });
