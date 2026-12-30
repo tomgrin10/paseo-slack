@@ -80,7 +80,7 @@ export class Share {
     void (this.o.why ?? whyNot)(relayFront(host, this.o.base)).then(late => { if (this.file?.host === host) this.late = late; }, () => undefined);
   }
   /** One relay per computer. Answers at once; `view` shows how it goes on. */
-  async make(token: string, account: string | null, o: { /** Then on with the short steps. */ short?: boolean; /** The workers.dev name the person agreed to. */ naming?: string | null } = {}): Promise<void> { return this.begin(async () => ({ token, account, naming: o.naming, ...(o.short ? { more: { quick: true as const } } : {}) })); }
+  async make(token: string, account: string | null, o: { /** Then on with the short steps. */ short?: boolean; /** The workers.dev name the person agreed to. Only the one that was just proposed counts, and only for its account. */ naming?: string | null } = {}): Promise<void> { const asked = this.trouble?.naming, naming = asked && asked.name === o.naming ? asked : null; return this.begin(async () => ({ token, account, naming, ...(o.short ? { more: { quick: true as const } } : {}) })); }
   /** The person said no to a question. */
   leave(): void { if (!this.making) this.trouble = null; }
   /** The same without a token: an account Cloudflare makes for this, which the person then keeps. They accepted its terms. */
@@ -106,7 +106,7 @@ export class Share {
   async setApp(app: OwnApp): Promise<void> { if (!(await this.change(f => f.setup ? { ...f, app } : f))?.setup) throw new Error("There is no relay from here."); }
   /** Not that app after all: another one can be made for the same relay. */
   async noApp(): Promise<void> { await this.change(({ app: _app, ...rest }) => rest); }
-  private async begin(where: () => Promise<{ token: string; account: string | null; own?: boolean; naming?: string | null; more?: Partial<File> }>): Promise<void> {
+  private async begin(where: () => Promise<{ token: string; account: string | null; own?: boolean; naming?: Naming | null; more?: Partial<File> }>): Promise<void> {
     if (this.making) return;
     if (await this.read()) throw new Error("There is a relay already.");
     this.trouble = null;

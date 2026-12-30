@@ -24,7 +24,7 @@ export async function fakeCloudflare() {
   const server = createServer(async (r, s) => {
     const all: Buffer[] = []; for await (const b of r) all.push(b as Buffer);
     const [path = "", query] = String(r.url).split("?"), body = Buffer.concat(all);
-    const say = (status: number, result: unknown, message = "") => { s.writeHead(status, { "content-type": "application/json" }); s.end(JSON.stringify({ success: status < 400, result, errors: message ? [{ code: 1, message }] : [] })); };
+    const say = (status: number, result: unknown, message = "", code = 1) => { s.writeHead(status, { "content-type": "application/json" }); s.end(JSON.stringify({ success: status < 400, result, errors: message ? [{ code, message }] : [] })); };
     x.calls.push(`${r.method} ${path.replace(/^\/accounts\/[^/]+/, "")}`);
     if (path.startsWith("/provisioning/previews")) {
       if (x.fail?.[0] === r.method) { const [, status] = x.fail; x.fail = null; return say(status, null, "no"); }
@@ -40,7 +40,7 @@ export async function fakeCloudflare() {
     if (x.fail?.[0] === r.method) { const [, status] = x.fail; x.fail = null; return say(status, null, `no ${x.quote || TOKEN}`); }
     if (x.failAfter?.[0] === r.method) { const [, status] = x.failAfter; x.failAfter = null; return say(status, null, "no"); }
     if (path === "/accounts") return say(200, x.accounts);
-    if (path === `/accounts/${ACCOUNT}/workers/subdomain`) { if (r.method === "PUT") x.sub = JSON.parse(String(body)).subdomain; return x.sub ? say(200, { subdomain: x.sub }) : say(404, null, "none yet"); }
+    if (path === `/accounts/${ACCOUNT}/workers/subdomain`) { if (r.method === "PUT") x.sub = JSON.parse(String(body)).subdomain; return x.sub ? say(200, { subdomain: x.sub }) : say(404, null, "none yet", 10007); }
     const m = /^\/accounts\/([^/]+)\/workers\/scripts\/([^/]+)(\/subdomain|\/settings)?$/.exec(path);
     if (!m || m[1] !== ACCOUNT) return say(404, null, "not found");
     if (m[3] === "/settings") return m[2] === x.script ? say(200, { bindings: x.metadata.bindings.map((b: any) => ({ type: b.type === "inherit" ? "secret_text" : b.type, name: b.name })) }) : say(404, null, "not found");

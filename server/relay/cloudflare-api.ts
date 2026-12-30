@@ -25,8 +25,8 @@ export const TEMPORARY_TOKEN = /^[\x21-\x7e]{20,1000}$/;
 
 export type Account = { id: string; name: string };
 export type Naming = { name: string; account: Account };
-/** Only what was proposed here can be agreed to. */
-export const WORKERS_NAME = /^paseo-[0-9a-f]{8}$/;
+/** Cloudflare's own word for "this account has no workers.dev name". Its wrangler goes by the same number. */
+const NO_NAME = 10007;
 /** In plain words, for the page. */
 export class CloudflareError extends Error {
   readonly fix: string; readonly accounts: Account[]; /** The account has no workers.dev name: this one, only if the person says so. */ readonly naming: Naming | null;
@@ -49,7 +49,7 @@ export const relayFront = (host: string, base = cloudflareBase()): string => bas
 /** As Node has them: the types here are React Native's. */
 type Form = { set(name: string, value: unknown, file?: string): void };
 const { FormData: NewForm, Blob: NewBlob, AbortSignal: Signal } = globalThis as unknown as { FormData: new () => Form; Blob: new (parts: string[], o: { type: string }) => unknown; AbortSignal: { timeout(ms: number): AbortSignal } };
-type Said = { status: number; ok: boolean; result: any; words: string };
+type Said = { status: number; ok: boolean; result: any; words: string; /** Cloudflare's number for what went wrong. */ code: unknown };
 /** `secret`: what was uploaded, should Cloudflare's own words ever quote it. */
 function api(token: string, base: string, where = "", secret: string[] = [], shape = CLOUDFLARE_TOKEN) {
   if (!shape.test(token)) throw new CloudflareError("That isn't a Cloudflare token.", "Copy the token Cloudflare shows after Create Token. It is shown only once.");
@@ -57,12 +57,12 @@ function api(token: string, base: string, where = "", secret: string[] = [], sha
     const form = body instanceof NewForm;
     let r: Response;
     try { r = await fetch(`${base}${path}`, { method, headers: { authorization: `Bearer ${token}`, "user-agent": "paseo-slack", ...(body && !form ? { "content-type": "application/json" } : {}) }, body: body === undefined ? undefined : form ? body as never : JSON.stringify(body), signal: Signal.timeout(TIMEOUT_MS) }); } catch { throw new CloudflareError("Cloudflare can't be reached.", "Try again in a moment."); }
-    const said = await r.json().catch(() => null) as { success?: boolean; result?: unknown; errors?: { message?: unknown }[] } | null;
+    const said = await r.json().catch(() => null) as { success?: boolean; result?: unknown; errors?: { message?: unknown; code?: unknown }[] } | null;
     const words = redactAll(String(said?.errors?.[0]?.message ?? `HTTP ${r.status}`), [token, ...secret]).replace(/\p{C}/gu, "").slice(0, 200);
     if (r.status === 401) throw new CloudflareError("Cloudflare doesn't accept this token.", "Create a new one with the link above and paste it.");
     if (r.status === 403) throw new CloudflareError("This token may not do that.", `Create it with the link above${where}, which has the right permissions filled in.`);
     if (r.status === 429 || r.status >= 500) throw new CloudflareError("Cloudflare is busy or has a problem.", "Try again in a moment.");
-    return { status: r.status, ok: r.ok && said?.success !== false, result: said?.result ?? null, words };
+    return { status: r.status, ok: r.ok && said?.success !== false, result: said?.result ?? null, words, code: said?.errors?.[0]?.code };
   };
 }
 const must = (s: Said): any => { if (!s.ok) throw new CloudflareError(`Cloudflare refused it: ${s.words}`, "Try again. If it stays, check the account on Cloudflare's page."); return s.result; };
@@ -83,8 +83,8 @@ function upload(bindings: Record<string, unknown>[], more: Record<string, unknow
 }
 export type Placed = { account: string; script: string; host: string; /** What the account is called. Only a token can say it. */ name?: string };
 
-/** `own`: the account was made for this and is `account`, so nothing is asked about others. `naming`: the person agreed that an account without a workers.dev name gets this one. */
-export async function place(o: { token: string; account: string | null; own?: boolean; naming?: string | null; env: RelayEnv; base?: string }): Promise<Placed> {
+/** `own`: the account was made for this and is `account`, so nothing is asked about others. `naming`: what was proposed here and the person agreed to: that account, if it has no workers.dev name, gets this one. */
+export async function place(o: { token: string; account: string | null; own?: boolean; naming?: Naming | null; env: RelayEnv; base?: string }): Promise<Placed> {
   const call = api(o.token, o.base ?? cloudflareBase(), "", [o.env.ADDRESS, o.env.DOOR, o.env.KEY, (JSON.parse(o.env.KEY) as { d?: string }).d ?? ""], o.own ? TEMPORARY_TOKEN : CLOUDFLARE_TOKEN);
   const accounts = o.own ? [{ id: o.account!, name: "" }] : (must(await call("GET", "/accounts?per_page=50")) as unknown[] ?? []).flatMap(a => { const { id, name } = (a ?? {}) as Partial<Account>; return typeof id === "string" && ID.test(id) ? [{ id, name: String(name ?? id).slice(0, 100) }] : []; });
   const mine = o.account ? accounts.filter(a => a.id === o.account) : accounts;
@@ -92,9 +92,11 @@ export async function place(o: { token: string; account: string | null; own?: bo
   if (mine.length !== 1) throw new CloudflareError("This token is for several accounts.", "Choose the one the relay goes to. The token can change every Worker in all of them, which is more than the relay needs. Better: delete it, and make one for only that account.", accounts);
   const at = `/accounts/${mine[0]!.id}/workers`;
   // The account's own part of every address there. One that was made for this has none yet. In any other it names everything there, now and later: only the person can say that.
-  let sub = (await call("GET", `${at}/subdomain`)).result?.subdomain as unknown;
+  const has = await call("GET", `${at}/subdomain`); let sub = has.result?.subdomain as unknown;
   if (!sub) {
-    const agreed = o.own ? `paseo-${random(4)}` : o.naming && WORKERS_NAME.test(o.naming) ? o.naming : null;
+    // A new name in the place of one that is there breaks every address in the account. So only a clear answer says that there is none.
+    if (!o.own && has.code !== NO_NAME && !(has.ok && has.result)) throw new CloudflareError("Cloudflare didn't say whether this account has a workers.dev name.", "Nothing was changed. Try again in a moment.");
+    const agreed = o.own ? `paseo-${random(4)}` : o.naming?.account.id === mine[0]!.id ? o.naming.name : null;
     if (!agreed) throw new CloudflareError("This account has no workers.dev name yet.", "It is one name for the whole account: it will stand in the address of every program that is put there. Nothing was changed.", [], { name: `paseo-${random(4)}`, account: mine[0]! });
     sub = must(await call("PUT", `${at}/subdomain`, { subdomain: agreed }))?.subdomain;
   }

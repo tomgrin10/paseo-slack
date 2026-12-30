@@ -162,13 +162,30 @@ test("an account without a workers.dev name never gets one by itself: the person
   const x = await owner(t), share = async (more: object = {}) => { await x.s.act({ do: "share", token: TOKEN, ...more }); await x.s.share.idle(); return x.share(); }, puts = () => x.cf.calls.filter(c => c.startsWith("PUT")).length; x.cf.sub = null;
   const asked = await share(); assert.match(asked.trouble!.problem, /no workers\.dev name/); assert.deepEqual([asked.state, asked.naming!.account, puts(), x.cf.sub], ["none", { id: ACCOUNT, name: "Acme Example" }, 0, null]);
   const { name } = asked.naming!; assert.match(name, /^paseo-[0-9a-f]{8}$/);
-  // Only a name of ours, never one that somebody else puts there.
-  for (const naming of ["acme-example", "paseo-", `${name}.evil`, "PASEO-00000000", ""]) assert.ok((await share({ naming })).naming, naming); assert.equal(puts(), 0);
+  // Only the name that was just proposed, never one that somebody else puts there.
+  for (const naming of ["paseo-deadbeef", "acme-example", "paseo-", `${name}.evil`, "PASEO-00000000", ""]) assert.ok((await share({ naming })).naming, naming); assert.equal(puts(), 0);
   await x.s.act({ do: "share-leave" }); const over = await x.share(); assert.deepEqual([over.naming, over.trouble, over.accounts, over.state], [null, null, [], "none"]);
   // An agent is told to ask, and has to bring the very name.
   const tool = (i: object) => (slackTools(x.s)[0]! as any).execute({ do: "share", ...i }, { agent: { id: "a" } }), tokenFile = join(x.s.home, "secrets", "cf"); await mkdir(join(x.s.home, "secrets"), { recursive: true }); await writeFile(tokenFile, TOKEN);
   const told = await tool({ tokenFile, confirm: true }), its = /paseo-[0-9a-f]{8}/.exec(told.text)![0]; assert.match(told.text, /whole account.*Ask the user/s); assert.deepEqual([told.structuredContent.done === true, puts()], [false, 0]);
   await tool({ tokenFile, confirm: true, account: ACCOUNT, workersName: its }); assert.equal(x.cf.sub, its); await until("made", async () => (await x.share()).state === "app"); assert.equal((await x.share()).host!.endsWith(`.${its}.workers.dev`), true);
+});
+test("only the proposed name for the proposed account, once: not another account's, not before the question, not after No, not after a restart", async t => {
+  const x = await owner(t), share = async (s: SlackService, more: object = {}) => { await s.act({ do: "share", token: TOKEN, ...more }); await s.share.idle(); return (await s.setup()).share; }, puts = () => x.cf.calls.filter(c => c.startsWith("PUT")).length; x.cf.sub = null; x.cf.accounts.push({ id: OTHER, name: "Second" });
+  assert.ok((await share(x.s, { account: ACCOUNT, naming: "paseo-deadbeef" })).naming);
+  let { name } = (await x.share()).naming!; const before = x.cf.calls.length; await share(x.s, { account: OTHER, naming: name }); assert.ok(x.cf.calls.length > before); assert.equal(puts(), 0);
+  name = (await share(x.s, { account: ACCOUNT })).naming!.name; await x.s.act({ do: "share-leave" }); const anew = (await share(x.s, { account: ACCOUNT, naming: name })).naming!; assert.notEqual(anew.name, name); assert.equal(puts(), 0);
+  await x.s.stop(); x.s = await x.paseo("dev-box", x.s.home); const again = (await share(x.s, { account: ACCOUNT, naming: anew.name })).naming!; assert.notEqual(again.name, anew.name); assert.deepEqual([puts(), x.cf.sub], [0, null]);
+  await share(x.s, { account: ACCOUNT, naming: again.name }); assert.equal(x.cf.sub, again.name);
+});
+for (const [what, status, body] of [["a refusal", 400, { success: false, result: null, errors: [{ code: 1, message: "odd" }] }], ["not found, for another reason", 404, { success: false, result: null, errors: [{ code: 7003, message: "no route" }] }], ["no success", 200, { success: false, result: null, errors: [{ code: 1, message: "odd" }] }], ["nothing", 200, { success: true, result: null, errors: [] }], ["no JSON", 200, null]] as const)
+test(`an account whose name Cloudflare doesn't tell is not one without a name: ${what}`, async t => {
+  const x = await owner(t), real = globalThis.fetch, share = async (more: object = {}) => { await x.s.act({ do: "share", token: TOKEN, ...more }); await x.s.share.idle(); return x.share(); }; let odd = true; t.after(() => { globalThis.fetch = real; });
+  globalThis.fetch = (async (u: string, o?: RequestInit) => odd && (o?.method ?? "GET") === "GET" && String(u).endsWith("/workers/subdomain") ? new Response(body ? JSON.stringify(body) : "<html>", { status }) : real(u, o)) as never;
+  const v = await share(); assert.deepEqual([v.naming, v.state], [null, "none"]); assert.match(v.trouble!.problem, /didn't say whether/); assert.match(v.trouble!.fix, /Nothing was changed\. Try again/);
+  // The same after the yes: it was asked about while there was none.
+  odd = false; x.cf.sub = null; const { name } = (await share()).naming!; odd = true; x.cf.sub = "acme-example"; const after = await share({ account: ACCOUNT, naming: name });
+  assert.match(after.trouble!.problem, /didn't say whether/); assert.deepEqual([x.cf.sub, x.cf.calls.some(c => c.startsWith("PUT"))], ["acme-example", false]);
 });
 test("a name the account has already is never changed, whatever was said yes to", async t => {
   const x = await owner(t); await x.s.act({ do: "share", token: TOKEN, account: ACCOUNT, naming: "paseo-01234567" }); await x.s.share.idle(); assert.equal(x.cf.sub, "acme-example"); assert.equal(x.cf.calls.some(c => c === "PUT /workers/subdomain"), false);
