@@ -263,7 +263,7 @@ test("the team's line or its key in a message: no agent gets it, and the chat sa
   const x = await dana(t); await x.join(); await x.s.act({ do: "chat", plugin: null, agent: "agent-one" });
   const said = () => x.r.slack.posts.filter(p => /has your team's line or its key in it/.test(p.text));
   await x.r.post(x.r.message(`is this it? ${x.line}`)); await until("said", () => said().length === 1); await x.r.post(x.r.message(`secret ${SECRET}`)); await until("again", () => said().length === 2);
-  assert.match(said()[0]!.text, /ask whoever runs this app to change the key/); assert.doesNotMatch(JSON.stringify([said(), x.logs]), new RegExp(`${SECRET}|paseo-slack-team:`));
+  assert.match(said()[0]!.text, /ask the admin of this app to change the key/); assert.doesNotMatch(JSON.stringify([said(), x.logs]), new RegExp(`${SECRET}|paseo-slack-team:`));
   await x.r.post(x.r.message("What does paseo-slack-team: mean?")); await until("the agent has that one", () => x.agents.sent.length === 1); assert.match(x.agents.sent[0]!.text, /What does/);
 });
 test("the menu used on a message with the key in it: no plugin gets it, and the chat says to change the key", async t => {

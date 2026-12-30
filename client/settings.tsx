@@ -136,7 +136,7 @@ function Status({ kit, v }: { kit: Kit; v: SetupView }) {
 const REASON: Record<string, string> = { ratelimited: "Slack is limiting requests.", rate_limited: "Slack is limiting requests.", server_error: "Slack is having trouble.", network: "Slack can't be reached from this computer.", closed: "The connection closed.", no_hello: "Slack didn't open the connection." };
 function stateOf(v: SetupView): { words: string; tone: "ok" | "wait" | "bad" } {
   const team = v.team ?? "Slack", r = v.relay;
-  if (r && r.state !== "connected") return r.state === "waiting-for-ok" ? { words: `Almost in ${team}. Whoever runs the app has to let you in, in Paseo's Slack settings.`, tone: "wait" }
+  if (r && r.state !== "connected") return r.state === "waiting-for-ok" ? { words: `Almost in ${team}. The admin of this app has to let you in, in Paseo's Slack settings.`, tone: "wait" }
     : outWords(r) ? { words: outWords(r)!, tone: "bad" } : { words: `Reconnecting to your team's relay. ${r.lastError ?? ""}`.trim(), tone: "bad" };
   switch (v.state) {
     case "connected": return { words: v.person ? `Connected to ${team}. It answers only you.` : `Connected to ${team}. One step is left.`, tone: v.person ? "ok" : "wait" };
@@ -184,7 +184,7 @@ function Connected({ beside, ...p }: Page & { beside: Beside }) {
     {r?.owner && <UpdateRelay {...p} />}
     {v.person && <SettingsSection title="What arrives from Slack"><View style={{ gap: 12 }}>
       <SettingsCard><Stack on={compact} value={picking ? "" : v.chat?.label ?? ""}><SettingsSelect testID="slack-chat" label="Your messages go to" hint={v.chat ? "It answers in the same thread. If you change this, a thread stays with whoever is in it." : "Whoever you pick answers in the same thread. What you write is kept until then."} value={picking ? PICK : agent ? AGENT : plugin?.plugin ?? NOBODY} options={whoGets} disabled={act.doing !== null} onValueChange={choose} /></Stack></SettingsCard>
-      {member && v.chat?.free && !picking && <Warning kit={kit} testID="slack-asks-nothing" words={`${v.chat.label} runs commands without asking you first. On a shared app, pick a mode for it that asks: whoever runs the app could write to it in your name.`} />}
+      {member && v.chat?.free && !picking && <Warning kit={kit} testID="slack-asks-nothing" words={`${v.chat.label} runs commands without asking you first. On a shared app, pick a mode for it that asks: the admin of this app could write to it in your name.`} />}
       {v.answersCount !== null && !picking && <SettingsCard><SettingsSwitch testID="slack-answers-count" label="My answers in Slack count"
         hint={v.answersCount ? "A button or a yes in Slack decides, as in Paseo. The admin of this app could also answer in your name while this is on." : "Now a decision or a merge waits until you press it in Paseo. If you switch this on, the admin of this app could also answer in your name."}
         value={v.answersCount} disabled={act.doing !== null} onValueChange={yes => act.run({ do: "answers-count", yes })} /></SettingsCard>}
@@ -251,7 +251,7 @@ function Details({ refused, ...p }: Page & { refused: boolean }) {
       {!refused && !v.relay && <Keys kit={kit} v={v} onView={p.onView} />}
       {v.person && !v.relay && part("Someone else", "The app answers one person. With a new code, whoever sends it takes your place.", <Button theme={theme} compact={compact} title="Get a new code" {...act.on("slack-other-person", { do: "code" })} testID="slack-other-person" />)}
       {m.state === "moved" && part(`Back to ${m.name}`, `${m.why ? `${m.why} ` : ""}This app came from ${m.name}. It can have it again. Your chat in Slack stays.`, <Button theme={theme} compact={compact} title={`Use Slack in ${m.name} again`} {...act.on("slack-move-back", { do: "move-back" })} testID="slack-move-back" />)}
-      {v.relay && <View style={{ gap: 8 }}><View style={{ gap: 2 }}><Text style={t.label}>A new line for your team</Text><Text style={t.meta}>Did whoever runs the app send you a new line? Paste it here. You stay in, and nothing else changes.</Text></View><NewLine {...p} /></View>}
+      {v.relay && <View style={{ gap: 8 }}><View style={{ gap: 2 }}><Text style={t.label}>A new line for your team</Text><Text style={t.meta}>Did the admin of this app send you a new line? Paste it here. You stay in, and nothing else changes.</Text></View><NewLine {...p} /></View>}
       {part(v.relay ? "Leave" : "Disconnect", v.relay ? "Forgets your team's app and who you are. What still waits is dropped. You can join again." : "Deletes both tokens here and forgets who you are. What still waits is dropped. The app itself stays in Slack.", sure
         ? <><Button theme={theme} compact={compact} kind="primary" title={v.relay ? "Yes, leave" : "Yes, disconnect"} {...act.on("slack-disconnect-yes", { do: "disconnect" })} testID="slack-disconnect-yes" /><Button theme={theme} compact={compact} title={v.relay ? "Stay" : "Keep it"} disabled={act.doing !== null} onPress={() => setSure(false)} /></>
         : <Button theme={theme} compact={compact} icon="Unplug" title={v.relay ? "Leave" : "Disconnect"} onPress={() => setSure(true)} testID="slack-disconnect" />)}

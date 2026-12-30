@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { readJson, writeFileAtomic } from "../files-atomic.ts";
 import { SlackError } from "../slack-api.ts";
 import { random, sameText, sha256, type PublicKeys, type Sealed } from "../../shared/relay/protocol.ts";
-import { codeOf, numberOf, ownerNumber, proofOf, readInvite, readLetter, writeInvite, writeLetter, type Invite, type Team, type ToJoiner, type ToOwner } from "../../shared/relay/invite.ts";
+import { codeOf, nameOf, numberOf, ownerNumber, proofOf, readInvite, readLetter, writeInvite, writeLetter, type Invite, type Team, type ToJoiner, type ToOwner, tame } from "../../shared/relay/invite.ts";
 import { readSigned, signInLink } from "./signed.ts";
 import type { RelayLink } from "./link.ts";
 
@@ -13,7 +13,7 @@ import type { RelayLink } from "./link.ts";
  * no signing secret here. What the relay says counts for nothing; the letters are the owner's, by the keys in the link.
  */
 type Asking = { id: string; a: string; r: string; b?: string; go?: { state: string; until: number; client: string }; /** The account that signed in to the app with the owner's keys, as Slack signed it. Whoever it is chose the name. */ by?: { user: string; name: string }; wrong?: string; /** Who pressed Allow, as Slack signed it. */ me?: { user: string; name: string } };
-type File = { version: 1; invite: Omit<Invite, "word"> & { /** Gone once this computer is in. */ word: string | null }; /** Somebody has to press first: an agent brought the link. */ waits: boolean; keys: PublicKeys | null; asking: Asking | null; /** The number of the last secret from the owner: never an older one again. */ n: number };
+type File = { version: 1; invite: Omit<Invite, "word"> & { /** Gone once this computer is in. */ word: string | null }; /** Whose account signed in as the one who runs it, as Slack signed it: known since this computer was let in. */ by?: { user: string; name: string }; /** Somebody has to press first: an agent brought the link. */ waits: boolean; keys: PublicKeys | null; asking: Asking | null; /** The number of the last secret from the owner: never an older one again. */ n: number };
 export type Joining = {
   /** press: waits for the person. asking: the owner's computer is asked. away: it is off. allow: `link` goes to Slack. checking: they were there. code: to be compared. */
   step: "press" | "asking" | "away" | "allow" | "code"; from: string; team: string; /** Of this link: the press says which one the person saw. */ mark: string; by: { user: string; name: string } | null; link: string | null; wrong: string | null; /** It can be tried again with the same link. */ again: boolean; me: { user: string; name: string } | null; code: string | null;
@@ -28,7 +28,13 @@ export class Joiner {
   private readonly o: JoinerOptions; private readonly path: string; private readonly now: () => number;
   private file: File | null | undefined; private sent = { what: "", at: 0 }; private away = false; private line: Promise<unknown> = Promise.resolve();
   constructor(o: JoinerOptions) { this.o = o; this.now = o.now ?? Date.now; this.path = join(o.directory, "invite.json"); }
-  private async read(): Promise<File | null> { return this.file === undefined ? this.file = await readJson<File>(this.path) : this.file; }
+  private async read(): Promise<File | null> {
+    if (this.file !== undefined) return this.file;
+    const f = await readJson<File>(this.path);
+    return this.file = f && { ...f, invite: { ...f.invite, from: nameOf(f.invite.from) } };
+  }
+  /** Who runs the app this computer is in. `signed`: the account that Slack says signed in as that; else it is only the link's word. Null: nobody says a name, or this computer came with a line. */
+  async admin(): Promise<{ name: string; signed: boolean } | null> { const f = await this.read(), by = tame(f?.by?.name), name = by || tame(f?.invite.from); return name ? { name, signed: !!by } : null; }
   private async save(f: File): Promise<void> { await writeFileAtomic(this.path, JSON.stringify(f)); this.file = f; }
   async forget(): Promise<void> { await this.line.catch(() => undefined); await rm(this.path, { force: true }); this.file = null; this.away = false; this.sent = { what: "", at: 0 }; }
   /** One change after the other. */
@@ -113,7 +119,7 @@ export class Joiner {
     if (!Number.isSafeInteger(w.n) || w.n <= f.n || w.app !== f.invite.app || w.team !== f.invite.team || w.user !== this.o.link.info()?.user || !/^[0-9a-f]{32}$/.test(w.secret)) return;
     const first = f.n === 0;
     await this.o.link.useSecret(w.secret);
-    await this.save({ ...f, n: w.n, asking: null, invite: { ...f.invite, word: null } });
+    await this.save({ ...f, n: w.n, asking: null, ...(f.asking?.by ? { by: f.asking.by } : {}), invite: { ...f.invite, from: f.invite.from || nameOf(f.asking?.by?.name), word: null } });
     this.o.onSecret?.(first);
   }
 

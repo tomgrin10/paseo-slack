@@ -47,7 +47,7 @@ it under "Join it", press "Join with Slack" and then Allow. Both of you see the 
 This part is new. Its known limits:
 
 - Most of it was tried only with stand-ins for Slack and Cloudflare. A workspace may ask an admin before somebody can sign in or an app is installed.
-- The computer of whoever runs the app has to be on while somebody joins. After that it doesn't.
+- The computer of the admin of the app has to be on while somebody joins. After that it doesn't.
 - Nobody can check for you who runs an app. Make sure who sent you the link.
 - Cloudflare's free plan ends a day at 100,000 requests. Slack brings the messages again later.
 
@@ -80,7 +80,7 @@ already, it can move here with one press, and back, once your Follow-up can hand
   a team's app always asks for it.
 - With an app of your own it connects out to Slack, and nothing goes to any other service. Nothing on your computer is opened to the
   internet, with a team's app neither.
-- **With a team's app** the messages, answers and files go through the relay, on the Cloudflare account of whoever runs the app. They
+- **With a team's app** the messages, answers and files go through the relay, on the Cloudflare account of the admin of the app. They
   can read what you write to the app, the answers, the files, and any message you use the app's menu on, and can write to your agents
   in your name. Join only if you would let them use your computer. Your Paseo
   checks itself that a message is really from Slack ([docs/relay.md](docs/relay.md)).

@@ -20,8 +20,8 @@ export const outWords = (r: RelayView): string | null => r.state === "removed" ?
   : r.state === "refused" ? r.lastError === "replaced" ? "Another Paseo is connected as this computer. Did you copy its files?" : "This app doesn't know this computer any more. If your team has a new link or line, leave and join with that one." : null;
 export function thrownWords(r: RelayView): string {
   const one = r.thrownAway === 1;
-  if (r.why === "signature" && !r.owner) return `${one ? "A message" : `${r.thrownAway} messages`} came that ${one ? "doesn't" : "don't"} fit your team's line, so ${one ? "it wasn't" : "they weren't"} passed on. The key was probably changed. Ask whoever runs the app for the new line and paste it here.`;
-  return `${one ? "1 message was" : `${r.thrownAway} messages were`} thrown away: ${r.why === "signature" || r.why === "damaged" || r.why === "question" ? `${one ? "it" : "the last one"} wasn't from Slack, or was changed on the way. ${r.owner && r.why === "signature" ? "Did you change the signing secret in Slack? Then paste the new one below, under Change the key." : r.owner ? "If this goes on, stop the relay and make a new one." : "Ask whoever runs the app about it."}` : `${one ? "it" : "the last one"} was too old, or not meant for you.`}`;
+  if (r.why === "signature" && !r.owner) return `${one ? "A message" : `${r.thrownAway} messages`} came that ${one ? "doesn't" : "don't"} fit your team's line, so ${one ? "it wasn't" : "they weren't"} passed on. The key was probably changed. Ask the admin of this app for the new line and paste it here.`;
+  return `${one ? "1 message was" : `${r.thrownAway} messages were`} thrown away: ${r.why === "signature" || r.why === "damaged" || r.why === "question" ? `${one ? "it" : "the last one"} wasn't from Slack, or was changed on the way. ${r.owner && r.why === "signature" ? "Did you change the signing secret in Slack? Then paste the new one below, under Change the key." : r.owner ? "If this goes on, stop the relay and make a new one." : "Ask the admin of this app about it."}` : `${one ? "it" : "the last one"} was too old, or not meant for you.`}`;
 }
 
 /** The owner's, while the code doesn't come: what the relay knows, and the one thing to do. */
@@ -57,7 +57,7 @@ function SayHello(p: Page) {
   </View>;
 }
 
-/** Somebody sent a link, or a line. With a link Slack says who this is, with a line a code does. Then whoever runs the app says yes. */
+/** Somebody sent a link, or a line. With a link Slack says who this is, with a line a code does. Then the admin of this app says yes. */
 export function Join({ onBack, ...p }: Page & { onBack: () => void }) {
   const { kit, v, act } = p, { theme, compact, t } = kit, [line, setLine] = useState(""), s = useSend(p), j = v.join, at = j ? j.step === "code" && !j.wrong ? 3 : 2 : v.relay ? 2 : 1;
   const join = async (x = line.trim()) => { if (x && !s.busy && await s.send({ do: "join", line: x }, "slack-join-go")) setLine(""); };
@@ -65,7 +65,7 @@ export function Join({ onBack, ...p }: Page & { onBack: () => void }) {
   const typed = (x: string) => { setLine(x); s.clear(); if (readInvite(x)) void join(x.trim()); };
   return <>
     <SettingsSection title="Join your team's app"><Card kit={kit} testID="slack-join">
-      <Step kit={kit} n={1} first title="Paste the link you got" state={at === 1 ? "now" : "done"} testID="slack-join-1" hint={at === 1 ? "Whoever runs the app can copy it in their Paseo. You need no Slack admin and no keys. If they sent a line that begins with paseo-slack-team, paste that." : undefined}
+      <Step kit={kit} n={1} first title="Paste the link you got" state={at === 1 ? "now" : "done"} testID="slack-join-1" hint={at === 1 ? "The admin of this app can copy it in their Paseo. You need no Slack admin and no keys. If they sent a line that begins with paseo-slack-team, paste that." : undefined}
         right={at > 1 ? <Button theme={theme} compact={compact} small kind="ghost" title="Start over" {...act.on("slack-join-over", { do: "disconnect" })} testID="slack-join-over" /> : undefined}>{at === 1 && <>
           <Warning kit={kit} testID="slack-join-trust" words={TRUST} />
           <Secret kit={kit} label="The link" shape="https://…" value={line} onChange={typed} onSubmit={() => void join()} busy={s.busy} wrong={!!s.wrong} testID="slack-line" />
@@ -75,7 +75,7 @@ export function Join({ onBack, ...p }: Page & { onBack: () => void }) {
       <Step kit={kit} n={2} title={v.relay && !j ? "Say hello" : "Show that it's you"} state={at === 2 ? "now" : at > 2 ? "done" : "later"} testID="slack-join-2">{at === 2 && j ? <WhoYouAre {...p} j={j} /> : at === 2 && <>
         {v.relay!.thrownAway > 0 && v.relay!.why === "signature" && <Warning kit={kit} testID="slack-join-old-line" words="A message came that doesn't fit this line. If you just sent the code, ask for a new line: this one is probably old." />}
         <SayHello {...p} /></>}</Step>
-      <Step kit={kit} n={3} title="Get their OK" testID="slack-join-3" state={at === 3 ? "now" : "later"} hint={at === 3 ? undefined : "Whoever runs the app lets you in."}>{at === 3 && <TheirOk kit={kit} j={j!} />}</Step>
+      <Step kit={kit} n={3} title="Get their OK" testID="slack-join-3" state={at === 3 ? "now" : "later"} hint={at === 3 ? undefined : "The admin of this app lets you in."}>{at === 3 && <TheirOk kit={kit} j={j!} />}</Step>
     </Card></SettingsSection>
     {at === 1 && <Back kit={kit} onBack={onBack} />}
   </>;
