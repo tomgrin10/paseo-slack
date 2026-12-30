@@ -17,32 +17,32 @@ Then open **Settings, Plugins, Paseo for Slack**. It needs Paseo 0.21 or newer a
 
 ## Set it up
 
-Four steps, one open at a time:
+Choose **Just for me**. The page then shows one step at a time:
 
 1. **Make the app.** Slack opens with everything filled in. You pick the workspace and press Create.
 2. **Get the app-level token** and paste it.
 3. **Install it and get the bot token**, and paste that too.
 4. **Say hello.** You send the app a short code, so it knows which person it answers.
 
-Then choose who gets your messages. An agent can walk you through it as well, with the `slack_setup` tool.
+Then choose who gets your messages. An agent can walk you through the setup as well, with the `slack_setup` tool.
 
-![The setup in Settings: four steps, the second one open, with a drawing of Slack's page beside the box for the token](docs/media/setup.png)
+![The setup in Settings: step 2 of 4, with a drawing of Slack's page and the box for the token](docs/media/setup.png)
 
 ## One app for your team
 
 Instead of an app each, a team can share one. Each message goes to the Paseo of whoever wrote it.
 
-**One person sets it up**, under "Share one app with my team" in the same place:
+**One person sets it up**, under "For my team" in the same place:
 
-1. Press "Set it up". It puts a small program, the relay, on Cloudflare, where it runs for free. Then sign in there, or make an account, and keep it.
+1. Press "Set it up". It puts a small program, the relay, on Cloudflare, where it runs for free. Then sign in there, or make an account, and claim it.
 2. Get a key from Slack and paste it. Paseo makes the app with it, keeps it only in memory, and ends it afterwards.
    Settings then asks you to delete it at Slack, because the refresh key beside it goes on working.
 3. Press Allow in Slack.
 
 **Everybody else joins with a link.** The one who set it up copies it and sends it, also to a channel: there is no key in it. You paste
-it under "Join it", press "Join with Slack" and then Allow. Both of you see the same short code, and they let you in.
+it under "My team has an app already", press "Join with Slack" and then Allow. Both of you see the same short code, and they let you in.
 
-![Settings: the three steps for sharing one app with a team, the first one open](docs/media/team.png)
+![Settings: the first of three steps for one app for a team](docs/media/team.png)
 
 This part is new. Its known limits:
 
@@ -90,8 +90,9 @@ already, it can move here with one press, and back, once your Follow-up can hand
   that link, so the page's server never gets them. Slack has the link and the agent's name. Nobody can open anything with it
   whose Paseo isn't connected to your computer.
 - What you write goes to the agent you chose, and so to the provider it runs on, like anything you type in Paseo.
-- **Disconnect** in Settings deletes the tokens. With a team's app it is **Leave**, which takes your computer out of it, and for whoever
-  runs that app **Stop sharing**. The app itself you delete on Slack's page.
+- **Remove or start over** in Settings has everything that can be dropped: a setup you began, the app you use, your old app. Each asks
+  first, and says what goes here and what stays. With somebody else's app it is **Leave this app**, which takes your computer out of it.
+  The app at Slack and its relay at Cloudflare you delete there: Settings keeps both links until you say that it is done.
 
 ## More
 

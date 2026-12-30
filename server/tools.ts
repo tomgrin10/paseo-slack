@@ -111,7 +111,7 @@ export function describe(v: SetupView & Partial<Pick<PageView, "beside">>): stri
     v.menuNeeds ? `The message menu needs one more permission (${MENU_SCOPE}). The person adds it in Slack (steps in Settings, Slack), and a workspace admin may have to approve it. Everything else keeps working meanwhile.` : null,
     v.waiting.count ? `${v.waiting.count} waiting to be passed on${v.waiting.who ? ` (the oldest to ${v.waiting.who}, whose thread it is in)` : ""}, the oldest from ${at(v.waiting.oldest!)}.` : null,
     v.waiting.refused ? `${v.waiting.refused} ${v.waiting.refuser ?? v.chat?.label ?? "nobody"} refuses. They are kept and tried again now and then. do: chat with another choice passes them on, do: let-go drops them.` : null,
-    v.person && !v.relay ? `A picture for the app: the person makes and saves one in ${WHERE}, Give it a picture, and adds it on the app's page, ${v.pages.appLevelTokens}, under Display Information.` : null,
+    v.person && !v.relay ? `A picture for the app: the person makes and saves one in ${WHERE}, How it looks in Slack, and adds it on the app's page, ${v.pages.appLevelTokens}, under Display Information.` : null,
     v.connected && `Can be chosen: ${[...v.offers.map(o => `${o.plugin} (${[o.chat && "chat", o.menu && "menu"].filter(Boolean).join(", ")})`), "any agent (chat)"].join("; ")}.`,
     m.state === "none" ? null : m.state === "moved" ? `This app came from ${m.name} and can go back there with do: move-back.${m.why ? ` ${m.why}` : ""}`
       : m.state === "moving" ? `Moving here from ${m.name}.` : m.state === "returning" ? `Going back to ${m.name}.` : m.state === "failed" ? `The move from ${m.name} didn't work. ${m.why ?? ""}`.trim() : null,
@@ -174,7 +174,7 @@ export function slackTools(of: SlackService | Apps) {
             await service.act({ do: "menu", plugin: i.plugin }); return done();
           case "name": if (i.name === undefined) return no("Say the name."); await service.act({ do: "name", name: i.name }); return done("Saved. It shows on the next app made from here.");
           case "code":
-            if (!await service.firstCode()) return no(`Somebody is connected already. Only the user can change who the app answers, in ${WHERE}: Tokens, moving and disconnecting, Someone else.`);
+            if (!await service.firstCode()) return no(`Somebody is connected already. Only the user can change who the app answers, in ${WHERE}: Remove or start over, Let someone else use it.`);
             return done();
           case "keys": {
             if (!i.appKeyFile || !i.botKeyFile) return no("Both files are needed. Ask the user to attach the two keys as secrets.");
@@ -201,7 +201,7 @@ export function slackTools(of: SlackService | Apps) {
             await service.act({ do: "invite-new" }); return done("The links from before don't work any more. do: invite gives the new one.");
           case "share": {
             const v = await service.setup();
-            if (!i.tokenFile) return no(`Easiest: the user opens ${WHERE}, Share one app with my team, and presses Set it up. That needs no token. Or they open ${v.share.tokenLink} , create the token and attach it as a secret.`);
+            if (!i.tokenFile) return no(`Easiest: the user opens ${WHERE}, For my team, and presses Set it up. That needs no token. Or they open ${v.share.tokenLink} , create the token and attach it as a secret.`);
             if (!i.confirm) return ask("This puts a small program, the relay, on the user's Cloudflare account. It will hold one Slack app for the whole team, and whoever runs it can read what people write to that app, and the messages they use its menu on.");
             await service.shareFile(i.tokenFile, i.account, i.workersName);
             const { share } = await service.setup(); return share.trouble ? no(sharing(share)!) : done(tokenOver(share));

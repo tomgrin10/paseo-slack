@@ -113,6 +113,6 @@ export async function tradeCode(o: { base?: string; client: string; clientSecret
   if (!a.ok) throw new MakeError(a.error === "network" ? "Slack can't be reached from this computer. Press Allow once more in a moment." : a.error === "code_expired" || a.error === "invalid_code" || a.error === "code_already_used" ? "That Allow is over. Press it once more." : `Slack refused it (${a.error}). Press Allow once more.`);
   if (a.app_id !== o.app || typeof a.access_token !== "string" || !BOT_TOKEN_SHAPE.test(a.access_token)) throw new MakeError("That answer from Slack was for another app, so it doesn't count. Press Allow once more.");
   if (a.is_enterprise_install || !TEAM_ID.test(String(a.team?.id)) || o.team && a.team.id !== o.team) throw new MakeError("The app was put into another workspace. Press Allow once more and choose the one you made the key in.");
-  if (o.user && who !== o.user) throw new MakeError("Another Slack account pressed Allow, so it doesn't count. It has to be the one you made the key with. If that wasn't you, stop and delete the relay below.");
+  if (o.user && who !== o.user) throw new MakeError("Another Slack account pressed Allow, so it doesn't count. It has to be the one you made the key with. If that wasn't you, stop this setup and delete the relay: the row below says how.");
   return { bot: a.access_token, team: a.team.id };
 }

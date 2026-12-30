@@ -127,9 +127,9 @@ export async function accountName(o: { token: string; account: string; base?: st
  */
 export async function renew(o: { token: string; account: string; script: string; base?: string }): Promise<void> {
   const call = api(o.token, o.base ?? cloudflareBase(), THERE), at = `/accounts/${o.account}/workers/scripts/${o.script}`, s = await call("GET", `${at}/settings`);
-  if (s.status === 404) throw new CloudflareError("The relay isn't there any more.", "Somebody deleted it on Cloudflare. Stop sharing below, then make a new one.");
+  if (s.status === 404) throw new CloudflareError("The relay isn't there any more.", "Somebody deleted it on Cloudflare. Remove the app here, then set up a new one.");
   const has = new Set((must(s)?.bindings as { name?: unknown }[] | undefined ?? []).map(b => b?.name));
-  if (GIVEN.some(name => !has.has(name))) throw new CloudflareError("The relay on Cloudflare was changed by somebody else.", "Stop sharing below, then make a new one.");
+  if (GIVEN.some(name => !has.has(name))) throw new CloudflareError("The relay on Cloudflare was changed by somebody else.", "Remove the app here, then set up a new one.");
   // At once: else Cloudflare lets the old one go on for some minutes. Everybody's connection closes and comes back by itself.
   must(await call("PUT", `${at}?bindings_inherit=strict`, upload(GIVEN.map(name => ({ type: "inherit", name })), { code_update_strategy: { mode: "immediate" } })));
 }

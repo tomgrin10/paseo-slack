@@ -45,9 +45,9 @@ export class Share {
   /** Every change goes by what is in the file at that moment, one after the other: nobody writes an older state back. Null: there is none any more. */
   private change(part: (f: File) => File): Promise<File | null> { return this.one(async () => { const f = await this.read(); if (!f) return null; const next = part(f); if (next !== f) await this.save(next); return next; }); }
   private async save(f: File): Promise<void> { await writeFileAtomic(this.path, JSON.stringify(f)); this.file = f; }
-  async there(): Promise<{ host: string; account: string; script: string; url: string; door: string; relayKey: string; keys: Keys | null } | null> {
+  async there(): Promise<{ host: string; account: string; script: string; url: string; door: string; relayKey: string; keys: Keys | null; /** The app that Slack made for it here. */ app: string | null } | null> {
     const f = await this.read();
-    return f && { host: f.host, account: f.account, script: f.script, url: `wss://${f.host}/paseo/${f.door}`, door: f.door, relayKey: f.relayKey, keys: f.setup?.keys ?? null };
+    return f && { host: f.host, account: f.account, script: f.script, url: `wss://${f.host}/paseo/${f.door}`, door: f.door, relayKey: f.relayKey, keys: f.setup?.keys ?? null, app: f.app?.id ?? null };
   }
   /** `address`: where Slack posts to, while the app still has to be made. */
   async view(): Promise<{ /** Which account it is in. Null: none yet, or it isn't kept yet. `name`: null when Cloudflare never said it. */ runsIn: { name: string | null; page: string } | null; /** Null: the app is made by hand. */ quick: { claimed: boolean; until: number; claim: boolean } | null; app: OwnApp | null; unheard: boolean; /** Cloudflare's hour is over, and the relay doesn't answer since. */ gone: boolean; state: "none" | "making" | "starting" | "app" | "done"; host: string | null; address: string | null; trouble: Trouble | null; late: { problem: string; fix: string } | null; /** It answers, and Slack gets a little longer to find it. */ answered: boolean; /** What came from Slack so far. Null: the relay doesn't say. */ heard: Heard | null }> {
@@ -85,12 +85,26 @@ export class Share {
   leave(): void { if (!this.making) this.trouble = null; }
   /** The same without a token: an account Cloudflare makes for this, which the person then keeps. They accepted its terms. */
   async makeQuick(): Promise<void> {
-    const stop = this.stopping = new AbortController();
-    return this.begin(async () => { const t = await temporaryAccount({ base: this.o.base, signal: stop.signal, now: this.now }); return { token: t.token, account: t.account, own: true, more: { quick: true, temporary: { until: t.until, keep: { claim: t.claim, token: t.token } } } }; });
+    return this.begin(async stop => { const t = await temporaryAccount({ base: this.o.base, signal: stop, now: this.now }); return { token: t.token, account: t.account, own: true, more: { quick: true, temporary: { until: t.until, keep: { claim: t.claim, token: t.token } } } }; });
   }
   private stopping: AbortController | null = null;
   /** The plugin stops: nothing goes on counting. */
   async stop(): Promise<void> { this.stopping?.abort(); await this.making; }
+  private dropped = false;
+  /** It is there, or is being made. */
+  async begun(): Promise<boolean> { return !!this.making || !!await this.read(); }
+  /** Not after all, also while it is made: what is there already is taken down, as far as this computer may. What may still be there: only the person can delete that. */
+  async drop(): Promise<Pick<Placed, "account" | "script"> | null> {
+    let left: Pick<Placed, "account" | "script"> | null = null;
+    if (this.making) { this.dropped = true; this.leftover = null; this.stopping?.abort(); try { await this.making; } finally { this.dropped = false; } left = this.leftover; }
+    const f = await this.read();
+    if (f) left = f.temporary?.keep && await this.down({ token: f.temporary.keep.token, ...f }) ? null : f;
+    await this.remove(null);
+    return left && { account: left.account, script: left.script };
+  }
+  private leftover: Placed | null = null;
+  /** With the token of the account that Cloudflare made for it. */
+  private down(f: { token: string; account: string; script: string }, own = true): Promise<boolean> { return takeDown({ token: f.token, account: f.account, script: f.script, own, base: this.o.base }).then(() => true, () => false); }
   /** Only for the person's own page: whoever opens it can take the relay. */
   async claimLink(): Promise<string | null> { const f = await this.read(); return f?.temporary?.keep && f.temporary.until > this.now() ? f.temporary.keep.claim : null; }
   /** Yes: Cloudflare shows it in their account. No: it is thrown away. */
@@ -99,25 +113,27 @@ export class Share {
     if (!f?.temporary) return;
     // It may be gone by now, or go when the hour is over: the address has to answer anew, and once more after the hour.
     if (yes) { this.began++; this.since = null; this.looked = 0; await this.change(({ temporary, ...rest }) => temporary ? { ...rest, up: false, put: this.now(), unproven: temporary.until } : rest); return; }
-    if (f.temporary.keep) await takeDown({ token: f.temporary.keep.token, account: f.account, script: f.script, own: true, base: this.o.base }).catch(() => undefined);
+    if (f.temporary.keep) await this.down({ ...f, token: f.temporary.keep.token });
     await this.remove(null);
   }
   /** What changes of the app, while it is made. */
   async setApp(app: OwnApp): Promise<void> { if (!(await this.change(f => f.setup ? { ...f, app } : f))?.setup) throw new Error("There is no relay from here."); }
   /** Not that app after all: another one can be made for the same relay. */
   async noApp(): Promise<void> { await this.change(({ app: _app, ...rest }) => rest); }
-  private async begin(where: () => Promise<{ token: string; account: string | null; own?: boolean; naming?: Naming | null; more?: Partial<File> }>): Promise<void> {
+  private async begin(where: (stop: AbortSignal) => Promise<{ token: string; account: string | null; own?: boolean; naming?: Naming | null; more?: Partial<File> }>): Promise<void> {
     if (this.making) return;
     if (await this.read()) throw new Error("There is a relay already.");
     this.trouble = null;
+    const stop = this.stopping = new AbortController(), over = () => { if (this.dropped) throw new Error("Not after all."); };
     this.making = (async () => {
       const keys = await makeKeys(), key = (await makeKeys()).sign, address = random(32), door = random(16);
-      const { token, account, own, naming, more } = await where(); this.o.at?.("account");
+      const { token, account, own, naming, more } = await where(stop.signal); this.o.at?.("account"); over();
       const placed = await place({ token, account, own, naming, base: this.o.base, env: { ADDRESS: address, DOOR: door, KEY: JSON.stringify(key), OWNER: await deviceId(publicKeys(keys)) } });
       this.o.at?.("placed");
+      if (this.dropped) { if (!await this.down({ token, ...placed }, !!own)) this.leftover = placed; over(); }
       try { await this.one(() => this.save({ version: 1, ...placed, ...more, door, relayKey: publicKeys({ sign: key, box: key }).sign, up: false, setup: { address, keys }, code: CURRENT, put: this.now() })); } catch (error) { await takeDown({ token, ...placed, own, base: this.o.base }).catch(() => undefined); throw error; }
     })().catch((error: unknown) => {
-      this.trouble = error instanceof CloudflareError ? { problem: error.message, fix: error.fix, accounts: error.accounts, naming: error.naming } : { problem: "The relay couldn't be made.", fix: "Try again.", accounts: [], naming: null };
+      if (!this.dropped) this.trouble = error instanceof CloudflareError ? { problem: error.message, fix: error.fix, accounts: error.accounts, naming: error.naming } : { problem: "The relay couldn't be made.", fix: "Try again.", accounts: [], naming: null };
     }).finally(() => { this.making = null; });
   }
   /** This plugin's version in the place of the one that is there. */

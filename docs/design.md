@@ -145,26 +145,38 @@ set up, and which one is kept. Writing that file is the whole switch, so there i
 
 1. The new one is set up like any first app, and touches nothing of the one in use.
 2. Once its person is in, it takes over by itself, with the same agent, the same choice for the message menu and the same name.
-   The old one says in its chat that it is quiet now, clears its Home tab, stops, and then the file is written. If Paseo is stopped in between, the
+   The old one says in its chat that it isn't used now, clears its Home tab, stops, and then the file is written. If Paseo is stopped in between, the
    next start uses the old one until the file is written, and tries again.
 3. Before the switch the other people in the old app are counted. The page and `slack_setup` say how many are still in it. Their
    computers use its relay themselves, so it goes on working for them. They aren't told by themselves: invite them to the new one first,
    because once the old one is forgotten here nobody can let anybody in or put anybody out there.
 4. The old one is kept as it was, and doesn't run. "Go back to it" is the same switch the other way. What was written to it
    meanwhile waits at its relay for up to a day, or in the chat's history, and is read then.
-5. "The new one works" shows where the old app and its relay are deleted, and then forgets it here. That can't be undone.
+5. "Forget it" is there once a message has come to the new one. It forgets the old app here, which can't be undone. Where that app and its
+   relay are deleted stays on the page until the person says that it is done (`removed.json`).
 
 An answer the agent still owed in the old chat isn't posted there after the switch. It is in Paseo. Somebody who is in another
 person's team app leaves that one first.
 
 `key-left.json`, the reminder to delete a key at Slack, is in `plugin-data/slack` for all apps: the key is the person's, not an
-app's, and the reminder outlives the app it was used for.
+app's, and the reminder outlives the app it was used for. `removed.json` beside it has the links of apps that were removed here: the page at
+Slack, the relay's name and its page at Cloudflare, and no key.
+
+**Removing the app in use** (`remove` in `server/apps.ts`) needs no token. While its relay answers, the other people are taken out first. When
+one of them can't be, it stops and says who is still in, and a second press removes it anyway. Then a new app that is being set up, or the old
+one, is there by itself, or nothing is. **A setup can be stopped at any step**, also while the relay is being made: what is at Cloudflare
+of it is deleted while the plugin still has the token it was made with, and later only its links are left.
 
 `apps.lock` is held by one worker, like `worker.lock` of each app: during a reload the second one waits, and reads the file only then.
 
-## The setup page
+## The page in Settings
 
-Four steps in one card, one open at a time: make the app, the app-level token, install it and the bot token, say hello.
+The first page is short: how it is, with the one thing to do when something is wrong, what is still to do once, and a row for everything else.
+A row opens its place instead of the page, with a way back (`client/places.tsx`). In a browser the keyboard goes to the way back, and afterwards to
+the row it came from; when a step or a question takes a pressed button away, it goes on in what came instead. `scripts/shots.mjs --keys` goes
+through all of it without a mouse. There is one main button at most.
+
+While something is being set up, only the step they are at is shown. An app of one's own has four: make the app, the app-level token, install it and the bot token, say hello.
 Pressing Create opens Slack and step 2 at once; nothing here can know whether the app was made, so step 1 gets its tick
 with the first token. The app-level token comes first because it carries the app's id: from then on every button opens that
 app's own page. The bot token is copied from Install App, where Slack shows it after installing. A token pasted in the other

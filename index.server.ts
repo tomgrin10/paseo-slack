@@ -29,7 +29,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(pasteRpc, async ({ box, text }) => { const answer = await apps.current.paste(text, box); return { answer, view: await apps.view() }; });
   server.handle(actRpc, async input => { await apps.current.act(input); return apps.view(); });
   server.handle(actNextRpc, async input => { await apps.actNext(input); return apps.view(); });
-  server.handle(appsRpc, async input => { await apps.do(input.do); return apps.view(); });
+  server.handle(appsRpc, async input => { await apps.do(input.do, input); return apps.view(); });
 
   server.handle(claimLinkRpc, async () => ({ url: await (apps.next ?? apps.current).share.claimLink() }));
   server.handle(teamLineRpc, () => ({ line: apps.current.link.lineForTeam() }));

@@ -327,7 +327,7 @@ export class SlackService {
     if (why === "question" && thread) return this.sayAbout(thread, "That press doesn't count: the question above isn't as I sent it. Write your answer here in words instead.");
     if (why !== "signature" || this.oldKey) return;
     this.oldKey = true;
-    this.sayAbout(null, this.link.status().owner ? "A message came that doesn't fit this app's signing secret, so I didn't pass it on. Did you change it in Slack? Then paste the new one in Paseo, Settings, Slack, under Change the key." : "A message came that doesn't fit your team's line, so I didn't pass it on. The key was probably changed. Ask the admin of this app for the new line, paste it in Paseo, Settings, Slack, and send your message again.");
+    this.sayAbout(null, this.link.status().owner ? "A message came that doesn't fit this app's signing secret, so I didn't pass it on. Did you change it in Slack? Then paste the new one in Paseo, Settings, Slack, Your team, under Change the key." : "A message came that doesn't fit your team's line, so I didn't pass it on. The key was probably changed. Ask the admin of this app for the new line, paste it in Paseo, Settings, Slack, and send your message again.");
   }
   /** The same, for the message menu. */
   private async menuFromRelay(e: Envelope): Promise<Record<string, unknown> | void> {
@@ -353,14 +353,40 @@ export class SlackService {
     const chat = await this.chatOf(to), beside = !!this.o.beside;
     // Both apps have the same name in Slack.
     const admin = await this.admin();
-    return `${admin && admin !== "you" ? `You're in. ${adminWords(admin)}` : "Connected."} ${beside ? "I'm your new Paseo app, and the one from before is quiet now. " : ""}${chat ? `${beside ? "From now on write" : "Write"} to me here and ${chat} answers.` : "Now open Paseo, Settings, Slack, and choose who gets your messages."}`;
+    return `${admin && admin !== "you" ? `You're in. ${adminWords(admin)}` : "Connected."} ${beside ? "I'm your new Paseo app, and your old one isn't used now. " : ""}${chat ? `${beside ? "From now on write" : "Write"} to me here and ${chat} answers.` : "Now open Paseo, Settings, Slack, and choose who gets your messages."}`;
   }
   /** How many others are in this app, when it is run from here. Null: nobody could say. */
-  async teammates(): Promise<number | null> {
-    if (!this.link.status().owner) return 0;
-    let t: ReturnType<typeof setTimeout> | undefined;
-    const said = relayPeople.safeParse(await Promise.race([this.link.people().catch(() => null), new Promise<null>(r => { t = setTimeout(() => r(null), LINK_MS); })])); clearTimeout(t);
-    return said.success ? said.data.people.filter(p => !p.owner).length : null;
+  async teammates(): Promise<number | null> { return this.link.status().owner ? (await this.mates())?.length ?? null : 0; }
+  private async mates() { const said = relayPeople.safeParse(await inTime(this.link.people())); return said.success ? said.data.people.filter(p => !p.owner) : null; }
+  /** Before this app is removed: the others are taken out, so nobody goes on using it. An error says who is still in. So does one when the relay can't be asked: then they stay in until it is deleted, and the person says that this is all right. */
+  async takeOut(): Promise<void> {
+    if (!this.link.status().owner || !await this.line.person()) return;
+    if (this.link.status().state !== "connected") throw new Error("Paseo can't reach the relay now, so nobody was taken out and nothing was removed. Try again, or remove it anyway.");
+    const all = await this.mates();
+    if (!all) throw new Error("The relay didn't say who is in, so nobody was taken out and nothing was removed. Try again, or remove it anyway.");
+    const names = new Map((await this.door.list()).map(x => [x.device, x.person])), out: string[] = [], still: string[] = [];
+    await Promise.all(all.map(async p => { if (await inTime(this.link.remove(p.device).then(() => true))) out.push(p.device); else still.push(names.get(p.device) ?? p.name); }));
+    if (!still.length) return;
+    // It goes on being used, so the own list has only who is really in.
+    for (const device of out) if (names.has(device)) await inTime(this.door.remove(device, true));
+    this.asking.at = 0;
+    throw new Error(`${still.join(", ")} ${still.length === 1 ? "is" : "are"} still in it: the relay stopped answering. Here nothing was removed. Try again, or remove it anyway.`);
+  }
+  /** What stays of this app elsewhere when it is removed here: only the person can delete that. Null: it is somebody else's. */
+  async elsewhereToo(): Promise<{ app: string | null; relay: { account: string; script: string } | null } | null> {
+    const i = await this.line.info(), at = await this.share.there();
+    if (i.relay && !at || await this.joiner.underWay()) return null;
+    return { app: i.app ?? at?.app ?? (this.link.info()?.app || null), relay: at && { account: at.account, script: at.script } };
+  }
+  /** Removed here, however far it is set up. Nobody else is asked. What may still be at Cloudflare. */
+  async removeHere(): Promise<{ account: string; script: string } | null> {
+    if (await this.move.underWay()) throw new Error("Wait until the move is over.");
+    this.quick.forget();
+    await this.homeTab.clear();
+    if (!await this.share.begun()) { await this.disconnect(); return null; }
+    const left = await this.share.drop();
+    await this.clear();
+    return left;
   }
   /** Whether its person is in: from here on it can be the one that is used. */
   async ready(): Promise<boolean> { return this.link.joined() && !!await this.line.person(); }
@@ -387,8 +413,8 @@ export class SlackService {
   /** Whether this Paseo can go to a team's app now. */
   private async free(): Promise<void> {
     if (await this.move.underWay()) throw new Error("Wait until the move is over.");
-    if (!(await this.line.info()).relay && await this.line.connected()) throw new Error("This Paseo is connected to an app of its own. Disconnect it first.");
-    if (this.link.info()?.user && !this.link.out() && !await this.joiner.underWay()) throw new Error("This computer is in a team's app already. Disconnect it first.");
+    if (!(await this.line.info()).relay && await this.line.connected()) throw new Error("This Paseo is connected to an app of its own. Remove it first.");
+    if (this.link.info()?.user && !this.link.out() && !await this.joiner.underWay()) throw new Error(`This computer is in a team's app already. ${this.link.status().owner ? "Remove" : "Leave"} it first.`);
   }
   /** Whether a line only brings another key for the app this computer is in. */
   private newKeyIn(line: string): boolean { const l = readLine(line); return !!l && !this.link.noSecretYet() && this.link.sameApp(l) === "new-key"; }
@@ -483,15 +509,15 @@ export class SlackService {
   private async relayed(): Promise<RelayView | null> {
     const t = this.link.info(), s = this.link.status();
     if (!t) return null;
-    if (!s.owner || s.state !== "connected") this.asking = { at: 0, team: null, version: null };
+    if (!s.owner) this.asking = { at: 0, team: null, version: null };
+    // Who was in it is still true while the relay is away, and whoever removes the app has to know. Nobody can be let in meanwhile.
+    else if (s.state !== "connected") this.asking = { at: 0, team: this.asking.team && { people: this.asking.team.people.map(p => ({ ...p, connected: false })), asking: [] }, version: null };
     else if (Date.now() - this.asking.at > PEOPLE_MS) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const said = await Promise.race([this.link.people().catch(() => null), new Promise<null>(r => { timer = setTimeout(() => r(null), LINK_MS); })]);
-      clearTimeout(timer);
+      const said = await inTime(this.link.people());
       const team = relayPeople.safeParse(said), asking = new Map((await this.door.asking()).map(({ device, ...x }) => [device, x])), own = await this.door.list(), names = new Map(own.map(x => [x.device, x.person])), page = <T extends { user: string }>(p: T) => ({ ...p, url: accountUrl(t.home, t.team, p.user) });
       this.asking = { at: Date.now(), team: team.success ? { people: team.data.people.map(p => ({ ...page(p), person: names.get(p.device) ?? null, unnamed: false })).concat(own.filter(x => ![...team.data.people, ...team.data.asking].some(p => p.device === x.device)).map(x => ({ ...page(x), owner: false, connected: false, unnamed: true }))), asking: team.data.asking.map(p => { const { replaces, ...link } = asking.get(p.device) ?? { replaces: null, none: true as const }, r = replaces ?? p.replaces; return { ...page(p), link: "none" in link ? null : link, ...(r ? { replaces: r } : {}) }; }) } : null, version: team.success ? team.data.version ?? "" : null };
     }
-    return { state: s.state, host: new URL(t.url).host, owner: s.owner, invited: this.link.invited(), code: s.code, account: s.account, accountUrl: s.account && accountUrl(t.home, t.team, s.account), thrownAway: s.thrownAway, why: s.lastWhy, lastError: s.lastError, team: this.asking.team };
+    return { state: s.state, host: new URL(t.url).host, owner: s.owner, invited: this.link.invited(), code: s.code, account: s.account, accountUrl: s.account && accountUrl(t.home, t.team, s.account), thrownAway: s.thrownAway, why: s.lastWhy, lastError: s.lastError, admin: s.owner ? null : await this.joiner.admin(), team: this.asking.team };
   }
 
   private fromMenu(known: Known, read: { user: string | null; payload: Record<string, unknown> }): Promise<Record<string, unknown> | undefined> {
@@ -809,7 +835,7 @@ export class SlackService {
     switch (a.do) {
       case "name": return this.line.setName(a.name);
       case "code":
-        if ((await this.line.info()).relay) { if (!await this.link.again()) throw new Error("This computer has its person. For somebody else, disconnect it and join again."); return; }
+        if ((await this.line.info()).relay) { if (!await this.link.again()) throw new Error("This computer has its person. For somebody else, leave the app and join again."); return; }
         await this.line.startCode(); return;
       case "chat": {
         const id = await person(), was = (await this.line.person(id))?.chat ?? null, chat = await this.wanted(a);
@@ -866,7 +892,7 @@ export class SlackService {
   }
   /** Nothing of the app is here any more. */
   private async clear(): Promise<void> {
-    this.quick.forget();
+    this.quick.forget(); this.asking = { at: 0, team: null, version: null };
     await this.move.idle();
     const { app, relay } = await this.line.info();
     await this.link.forget(); if (relay && app) await this.crossOut(app);
@@ -907,8 +933,8 @@ export class SlackService {
 const QUIET_MOST_MS = 5_000, PRESS_MS = 10 * 60_000, NO_SECRET = "That isn't a signing secret. It is on the app's page under Basic Information, App Credentials: 32 letters and digits.";
 /** The first relay that carries letters. */
 const INVITES = 13;
-const PEOPLE_MS = 3_000, BRING_MS = 20_000, OWNERS = "This computer runs the relay for your team. Stop the relay first: then nobody of the team is connected any more.";
-const inTeam = (box: "app" | "bot"): PasteAnswer => ({ box, moved: false, ok: false, retry: false, problem: "This Paseo uses your team's app.", fix: "Disconnect it first. Then connect an app of your own." });
+const PEOPLE_MS = 3_000, BRING_MS = 20_000, OWNERS = "This computer runs the relay for your team. Remove the app first: then nobody of the team is connected any more.";
+const inTeam = (box: "app" | "bot"): PasteAnswer => ({ box, moved: false, ok: false, retry: false, problem: "This Paseo uses your team's app.", fix: "Leave or remove it first. Then connect an app of your own." });
 /** Whether there is a line to a team's relay here. */
 const hasTeam = async (directory: string): Promise<boolean> => await readIfThere(join(directory, "relay.json")) !== null;
 /** Somebody's page in Slack: in the browser where the workspace's address is known, else in the Slack app. */
@@ -923,3 +949,5 @@ const gone = (code: string | null) => code === "invalid_auth" || code === "not_a
 /** Slack's docs name the page (App Manifest, in the app's own settings) but no address for it: the app's first page, which has it in its list. */
 const manifestPage = (app: string | null) => app ? `https://api.slack.com/apps/${app}` : "https://api.slack.com/apps";
 const same = (a: Target | null, b: Target | null): boolean => a?.kind === "agent" ? b?.kind === "agent" && a.agent === b.agent : (a?.plugin ?? null) === (b?.kind === "plugin" ? b.plugin : null) && b?.kind !== "agent";
+/** What a relay answers. Null: nothing in time. */
+async function inTime<T>(asked: Promise<T>): Promise<T | null> { let t: ReturnType<typeof setTimeout> | undefined; const end = new Promise<null>(r => { t = setTimeout(() => r(null), LINK_MS); }); return Promise.race([asked.catch(() => null), end]).finally(() => clearTimeout(t)); }

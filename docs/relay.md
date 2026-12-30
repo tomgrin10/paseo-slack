@@ -267,7 +267,7 @@ relay, switches its address on, and forgets the token. If a step fails, what was
 because the Slack app's settings hold its address. Then the person makes the app, and pastes its signing secret, which stays
 here, and its bot token, which goes to the relay. The app's id isn't asked: the first message with the right signature says
 it. Once the owner has joined, the request address is deleted here, also at the next start if Paseo stopped in between. Taking
-it down needs a token again. A token doesn't end by itself, so the page says to delete it at Cloudflare, with a link.
+it down is done at Cloudflare, where the page has a link to, or with a token again by `do: share-stop`. A token doesn't end by itself, so the page says to delete it at Cloudflare, with a link.
 
 A new address took one to two minutes to answer on the real Cloudflare. The page says so while it waits. After four minutes it
 asks the relay's own page why (`reach.ts`): no name yet, no certificate yet, blocked by the network, too many requests, or only

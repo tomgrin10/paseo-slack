@@ -1,7 +1,7 @@
 type Words = { problem: string; fix: string };
 type Get = (url: string, o: { redirect: "manual"; signal: AbortSignal }) => Promise<{ status: number; text(): Promise<string> }>;
 const { AbortSignal: Signal } = globalThis as unknown as { AbortSignal: { timeout(ms: number): AbortSignal } };
-const AGAIN = "If it stays like this for half an hour, stop and delete the relay below, and make it again.";
+const AGAIN = "If it stays like this for half an hour, stop this setup below, delete the relay as it says there, and set it up again.";
 
 /** Why a new relay's address still doesn't answer, asked once it takes longer than it should. The relay itself says an empty 404 at `/`. */
 export async function whyNot(url: string, get: Get = fetch as unknown as Get): Promise<Words> {

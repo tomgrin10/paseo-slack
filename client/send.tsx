@@ -4,7 +4,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { TextInput } from "@getpaseo/plugin/client/ui";
 import { actNextRpc, actRpc, type ActInput } from "../shared/setup.ts";
 import { Button, errorText } from "./kit";
-import { fieldStyle, row, type Kit } from "./parts";
+import { fieldStyle, type Kit } from "./parts";
 import { pressed } from "./press";
 import type { Page } from "./settings";
 
@@ -27,4 +27,4 @@ export function Secret({ kit, label, shape, value, onChange, onSubmit, busy = fa
       style={[fieldStyle(kit), wrong ? { borderColor: kit.theme.colors.statusDanger } : null]} /></View>
   </View>;
 }
-export const Back = ({ kit, onBack }: { kit: Kit; onBack: () => void }) => <View style={{ ...row, marginBottom: 12 }}><Button theme={kit.theme} compact={kit.compact} kind="ghost" icon="ChevronLeft" title="Back" onPress={onBack} testID="slack-team-back" /></View>;
+export const Back = ({ kit, onBack }: { kit: Kit; onBack: () => void }) => <Button theme={kit.theme} compact={kit.compact} kind="ghost" icon="ChevronLeft" title="Back" onPress={onBack} testID="slack-team-back" />;

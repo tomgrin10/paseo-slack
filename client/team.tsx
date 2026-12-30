@@ -1,18 +1,19 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsCard, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
 import { readInvite } from "../shared/relay/invite.ts";
 import { teamLineRpc, type ActInput, type RelayView, type SetupView } from "../shared/setup.ts";
 import { appName } from "../shared/slack.ts";
 import { Create } from "./create";
 import { Button, errorText } from "./kit";
-import { Busy, Card, Code, day, Lines, Link, open, row, Step, Warning, type Kit } from "./parts";
+import { Busy, Card, Code, day, Lines, Link, open, row, Warning, type Kit } from "./parts";
+import { Go, Pad, Stage, Stay, useStay, type P } from "./places";
 import { AsksWithLink, InviteLink, TheirOk, TRUST, WhoYouAre } from "./invite";
-import { KeyLeft, Now, nowWords, Quick, useMinutes } from "./quick";
+import { Quick } from "./quick";
 import { Back, Secret, useSend } from "./send";
 import type { Page } from "./settings";
-import { OwnAccount } from "./where";
+import { OwnAccount, RunsIn } from "./where";
 
 /** One Slack app for a whole team, behind a relay (docs/relay.md): joining somebody's, or sharing one. */
 export const joining = (v: SetupView): boolean => v.relay?.state === "joining" || v.relay?.state === "is-this-you";
@@ -22,7 +23,7 @@ export const outWords = (r: RelayView): string | null => r.state === "removed" ?
 export function thrownWords(r: RelayView): string {
   const one = r.thrownAway === 1;
   if (r.why === "signature" && !r.owner) return `${one ? "A message" : `${r.thrownAway} messages`} came that ${one ? "doesn't" : "don't"} fit your team's line, so ${one ? "it wasn't" : "they weren't"} passed on. The key was probably changed. Ask the admin of this app for the new line and paste it here.`;
-  return `${one ? "1 message was" : `${r.thrownAway} messages were`} thrown away: ${r.why === "signature" || r.why === "damaged" || r.why === "question" ? `${one ? "it" : "the last one"} wasn't from Slack, or was changed on the way. ${r.owner && r.why === "signature" ? "Did you change the signing secret in Slack? Then paste the new one below, under Change the key." : r.owner ? "If this goes on, stop the relay and make a new one." : "Ask the admin of this app about it."}` : `${one ? "it" : "the last one"} was too old, or not meant for you.`}`;
+  return `${one ? "1 message was" : `${r.thrownAway} messages were`} thrown away: ${r.why === "signature" || r.why === "damaged" || r.why === "question" ? `${one ? "it" : "the last one"} wasn't from Slack, or was changed on the way. ${r.owner && r.why === "signature" ? "Did you change the signing secret in Slack? Then paste the new one here." : r.owner ? "If this goes on, remove the app and set up a new one." : "Ask the admin of this app about it."}` : `${one ? "it" : "the last one"} was too old, or not meant for you.`}`;
 }
 
 /** The owner's, while the code doesn't come: what the relay knows, and the one thing to do. */
@@ -49,6 +50,7 @@ function SayHello(p: Page) {
       <Button theme={theme} compact={compact} title="No" {...act.on("slack-not-me", { do: "that-is-me", yes: false })} testID="slack-not-me" />
     </View>
   </View>;
+  if (r.state === "waiting-for-ok") return <Busy kit={kit} words="Waiting for the admin of this app to let you in" />;
   if (r.state !== "joining") return <View style={{ gap: 6 }}><Busy kit={kit} words="Connecting to the relay" />{r.lastError && <Text style={t.meta}>{r.lastError} It is tried again.</Text>}</View>;
   if (!r.code) return <View style={row}><Text style={[t.meta, { flexShrink: 1 }]}>That code ran out: each one lasts 10 minutes.</Text>{fresh("Get a new code")}</View>;
   return <View style={{ gap: 10 }}>
@@ -60,26 +62,21 @@ function SayHello(p: Page) {
 
 /** Somebody sent a link, or a line. With a link Slack says who this is, with a line a code does. Then the admin of this app says yes. */
 export function Join({ onBack, ...p }: Page & { onBack: () => void }) {
-  const { kit, v, act } = p, { theme, compact, t } = kit, [line, setLine] = useState(""), s = useSend(p), j = v.join, at = j ? j.step === "code" && !j.wrong ? 3 : 2 : v.relay ? 2 : 1;
+  const { kit, v, act } = p, { theme, compact } = kit, [line, setLine] = useState(""), s = useSend(p), j = v.join, at = j ? j.step === "code" && !j.wrong ? 3 : 2 : v.relay ? 2 : 1, section = "Join your team's app";
   const join = async (x = line.trim()) => { if (x && !s.busy && await s.send({ do: "join", line: x }, "slack-join-go")) setLine(""); };
   // A link does nothing by itself: the next step says whose it is and asks.
   const typed = (x: string) => { setLine(x); s.clear(); if (readInvite(x)) void join(x.trim()); };
-  return <>
-    <SettingsSection title="Join your team's app"><Card kit={kit} testID="slack-join">
-      <Step kit={kit} n={1} first title="Paste the link you got" state={at === 1 ? "now" : "done"} testID="slack-join-1" hint={at === 1 ? "The admin of this app can copy it in their Paseo. You need no Slack admin and no keys. If they sent a line that begins with paseo-slack-team, paste that." : undefined}
-        right={at > 1 ? <Button theme={theme} compact={compact} small kind="ghost" title="Start over" {...act.on("slack-join-over", { do: "disconnect" })} testID="slack-join-over" /> : undefined}>{at === 1 && <>
-          <Warning kit={kit} testID="slack-join-trust" words={TRUST} />
-          <Secret kit={kit} label="The link" shape="https://…" value={line} onChange={typed} onSubmit={() => void join()} busy={s.busy} wrong={!!s.wrong} testID="slack-line" />
-          {s.wrong && <Warning kit={kit} tone="danger" testID="slack-join-wrong" words={s.wrong} />}
-          <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Join" {...s.on("slack-join-go", !line.trim())} onPress={() => void join()} /></View>
-        </>}</Step>
-      <Step kit={kit} n={2} title={v.relay && !j ? "Say hello" : "Show that it's you"} state={at === 2 ? "now" : at > 2 ? "done" : "later"} testID="slack-join-2">{at === 2 && j ? <WhoYouAre {...p} j={j} /> : at === 2 && <>
-        {v.relay!.thrownAway > 0 && v.relay!.why === "signature" && <Warning kit={kit} testID="slack-join-old-line" words="A message came that doesn't fit this line. If you just sent the code, ask for a new line: this one is probably old." />}
-        <SayHello {...p} /></>}</Step>
-      <Step kit={kit} n={3} title="Get their OK" testID="slack-join-3" state={at === 3 ? "now" : "later"} hint={at === 3 ? undefined : "The admin of this app lets you in."}>{at === 3 && <TheirOk kit={kit} j={j!} />}</Step>
-    </Card></SettingsSection>
-    {at === 1 && <Back kit={kit} onBack={onBack} />}
-  </>;
+  const over = <Button theme={theme} compact={compact} kind="ghost" title="Start over" {...act.on("slack-join-over", { do: "disconnect" })} testID="slack-join-over" />;
+  if (at === 1) return <Stage kit={kit} section={section} n={1} of={3} title="Paste the link you got" testID="slack-join-1" foot={<Back kit={kit} onBack={onBack} />} hint="The admin of this app can copy it in their Paseo. You need no Slack admin and no keys. If they sent a line that begins with paseo-slack-team, paste that.">
+    <Warning kit={kit} testID="slack-join-trust" words={TRUST} />
+    <Secret kit={kit} label="The link" shape="https://…" value={line} onChange={typed} onSubmit={() => void join()} busy={s.busy} wrong={!!s.wrong} testID="slack-line" />
+    {s.wrong && <Warning kit={kit} tone="danger" testID="slack-join-wrong" words={s.wrong} />}
+    <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Join" {...s.on("slack-join-go", !line.trim())} onPress={() => void join()} /></View>
+  </Stage>;
+  if (at === 2) return <Stage kit={kit} section={section} n={2} of={3} title={v.relay && !j ? "Say hello" : "Show that it's you"} waits={j?.step === "away"} testID="slack-join-2" foot={over}>{j ? <WhoYouAre {...p} j={j} /> : <>
+    {v.relay!.state === "joining" && v.relay!.thrownAway > 0 && v.relay!.why === "signature" && <Warning kit={kit} testID="slack-join-old-line" words="A message came that doesn't fit this line. If you just sent the code, ask for a new line: this one is probably old." />}
+    <SayHello {...p} /></>}</Stage>;
+  return <Stage kit={kit} section={section} n={3} of={3} title="Get their OK" testID="slack-join-3" foot={over}><TheirOk kit={kit} j={j!} /></Stage>;
 }
 
 /** The same app, another key: this computer stays in. */
@@ -96,43 +93,32 @@ export function NewLine(p: Page) {
 /** Whether they went to Slack to make the team's app. Kept while Paseo is open. */
 let went = false;
 /** The relay on their own Cloudflare account, the Slack app that posts to it, its two keys, and hello. */
-export function Share({ onBack, ...p }: Page & { onBack: () => void }) {
-  const { kit, v } = p, { theme, compact, t } = kit, { share } = v, r = v.relay, [made, setMade] = useState(went), [keys, setKeys] = useState(false), [stop, setStop] = useState(false), [hand, setHand] = useState(false);
-  // The short way, unless they chose the other one or it was begun with a token. Once Slack made the app there is nothing left to do by hand.
-  const short = share.quick ? !(hand && share.quick.step === "key") : share.state === "none" && !hand;
+export function Share({ back, section, ...p }: Page & { section: string; /** Before anything is begun. */ back: ReactNode }) {
+  const { kit, v } = p, { theme, compact, t } = kit, { share } = v, asked = !!share.naming || share.accounts.length > 0, r = v.relay, [made, setMade] = useState(went), [keys, setKeys] = useState(false), [hand, setHand] = useState(false);
+  // The short way, unless they chose the other one or it was begun with a token. A question that was asked there is answered there, also in another window. Once Slack made the app there is nothing left to do by hand.
+  const short = share.quick ? !(hand && share.quick.step === "key") : share.state === "none" && !hand && !(asked && !share.own);
   const there = share.state === "app" || share.state === "done", at = !there ? 1 : r && !keys ? 4 : !made && !r ? 2 : 3, badSecret = r?.why === "signature" && r.state === "joining";
   const gone = (yes: boolean) => { went = yes; setMade(yes); };
-  const stopping = share.state !== "none" && share.state !== "making" && <View style={{ gap: 12, marginBottom: 12 }}>
-    <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={stop ? "ChevronDown" : "ChevronRight"} title="Stop and delete the relay" onPress={() => setStop(!stop)} testID="slack-share-stop-fold" /></View>
-    {stop && <Card kit={kit} testID="slack-share-stop"><StopSharing {...p} /></Card>}
-  </View>;
-  const q = share.quick, left = useMinutes(p.next && q?.step === "claim" ? q.until : null), now = p.next ? nowWords(v, short, left) : null;
-  if (short) return <>
-    <Quick {...p} now={now} hello={<SayHello {...p} />} onHand={() => setHand(true)} />
-    {share.state === "none" ? <Back kit={kit} onBack={onBack} /> : share.quick?.step !== "claim" && stopping}
-  </>;
-  return <>
-    <SettingsSection title={now ? "Your new Slack app" : "Share one app with your team"}><Card kit={kit} testID="slack-share">
-      {now && <Now kit={kit} words={now} />}
-      {share.state === "none" && <Text style={t.body}>Your team writes to one Slack app, and each message goes to the Paseo of whoever wrote it. A small program in between, the relay, runs on your own Cloudflare account. As its owner you can read what your team writes to the app, and the messages they use its menu on.</Text>}
-      <Step kit={kit} n={1} first={share.state !== "none" && !now} title="Put the relay on Cloudflare" testID="slack-share-1" state={at === 1 ? "now" : "done"}>{at === 1 ? <Place {...p} /> : <TokenOver kit={kit} v={v} now />}</Step>
-      <Step kit={kit} n={2} title="Make the Slack app" testID="slack-share-2" state={at < 2 ? "later" : at === 2 ? "now" : r ? "done" : "past"} hint={at === 2 ? "Slack opens with everything filled in. Pick your workspace there, then press Next and Create." : undefined}
-        right={at === 3 && !r ? <Button theme={theme} compact={compact} small kind="ghost" title="Show again" accessibilityLabel="Show how to make the app again" onPress={() => gone(false)} testID="slack-share-app-back" /> : undefined}>
-        {at === 2 && <Create kit={kit} onView={p.onView} team v={{ ...v, createLink: share.createLink ?? v.createLink, manifest: share.manifest ?? v.manifest }} onGone={() => gone(true)} />}</Step>
-      <Step kit={kit} n={3} title="Install it and paste its keys" testID="slack-share-3" state={at < 3 ? "later" : at === 3 ? "now" : "done"}
-        right={at === 4 ? <Button theme={theme} compact={compact} small kind="ghost" title="Change" accessibilityLabel="Change the app's keys" onPress={() => setKeys(true)} testID="slack-share-keys-again" /> : undefined}>{at === 3 && <AppKeys {...p} onDone={() => setKeys(false)} />}</Step>
-      <Step kit={kit} n={4} title="Say hello" testID="slack-share-4" state={at === 4 ? "now" : "later"}>{at === 4 && <>
-        {badSecret && <><Warning kit={kit} tone="danger" testID="slack-share-secret" words="A message came from Slack, but it doesn't fit the signing secret you pasted." /><View style={row}><Button theme={theme} compact={compact} title="Paste the keys again" onPress={() => setKeys(true)} /></View></>}
-        <SayHello {...p} /></>}</Step>
-    </Card></SettingsSection>
-    <UpdateRelay {...p} />
-    {hand && (share.state === "none" || share.quick) && <Back kit={kit} onBack={() => setHand(false)} />}
-    {stopping}
-  </>;
+  // Another relay needs another app: whether they made one belongs to the one that was stopped.
+  useEffect(() => { if (share.state === "none") gone(false); }, [share.state]);
+  if (short) return <Quick {...p} section={section} back={back} hello={<SayHello {...p} />} onHand={() => setHand(true)} />;
+  const quick = hand && (share.state === "none" || share.quick) ? <Button theme={theme} compact={compact} kind="ghost" icon="ChevronLeft" title="Back" onPress={() => setHand(false)} testID="slack-team-back" /> : null, small = (title: string, onPress: () => void, testID: string) => <Button theme={theme} compact={compact} kind="ghost" title={title} onPress={onPress} testID={testID} />;
+  const one = { kit, section, of: 4 };
+  if (at === 1) return <Stage {...one} n={1} title="Put the relay on Cloudflare" waits={share.state === "making" || share.state === "starting"} testID="slack-share-1" foot={asked ? undefined : quick}>
+    {share.state === "none" && !asked && <Text style={t.body}>Your team writes to one Slack app, and each message goes to the Paseo of whoever wrote it. A small program in between, the relay, runs on your own Cloudflare account. As its owner you can read what your team writes to the app, and the messages they use its menu on.</Text>}
+    <Place {...p} /></Stage>;
+  if (at === 2) return <Stage {...one} n={2} title="Make the Slack app" hint="Slack opens with everything filled in. Pick your workspace there, then press Next and Create." testID="slack-share-2" foot={quick}>
+    <Create kit={kit} next={p.next} onView={p.onView} team v={{ ...v, createLink: share.createLink ?? v.createLink, manifest: share.manifest ?? v.manifest }} onGone={() => gone(true)} />
+    {!share.quick && <TokenOver kit={kit} v={v} now />}</Stage>;
+  if (at === 3) return <Stage {...one} n={3} title="Install it and paste its keys" testID="slack-share-3" foot={<>{!r && small("Show how to make the app again", () => gone(false), "slack-share-app-back")}{quick}</>}><AppKeys {...p} onDone={() => setKeys(false)} /></Stage>;
+  return <Stage {...one} n={4} title="Say hello" testID="slack-share-4" foot={small("Change the app's keys", () => setKeys(true), "slack-share-keys-again")}>
+    {badSecret && <><Warning kit={kit} tone="danger" testID="slack-share-secret" words="A message came from Slack, but it doesn't fit the signing secret you pasted." /><View style={row}><Button theme={theme} compact={compact} title="Paste the keys again" onPress={() => setKeys(true)} /></View></>}
+    <SayHello {...p} /></Stage>;
 }
 
-const TokenLines = ({ kit, v }: { kit: Kit; v: SetupView }) => <>
-  <View style={row}><Button theme={kit.theme} compact={kit.compact} kind="primary" icon="ExternalLink" title="Create a Cloudflare token" onPress={() => open(v.share.tokenLink)} testID="slack-cf-open" /></View>
+/** `pasted`: the button under the box is the one to press now. */
+const TokenLines = ({ kit, v, pasted }: { kit: Kit; v: SetupView; pasted: boolean }) => <>
+  <View style={row}><Button theme={kit.theme} compact={kit.compact} kind={pasted ? "secondary" : "primary"} icon="ExternalLink" title="Create a Cloudflare token" onPress={() => open(v.share.tokenLink)} testID="slack-cf-open" /></View>
   <Lines kit={kit} lines={["The two permissions are filled in. Under Token expiration choose 7 days, then it ends by itself.", "Press Continue to summary, then Create Token.", "Copy the token. Cloudflare shows it only once."]} />
   <Text style={kit.t.meta}>Do you see a list of templates instead? Then you just signed in: press the button here once more.</Text>
 </>;
@@ -163,62 +149,77 @@ function AppKeys({ onDone, ...p }: Page & { onDone: () => void }) {
 }
 
 /** The owner's: the line to send, who asks, and who is in. */
-export function People(p: Page) {
-  const { kit, v, act } = p, { theme, compact, t } = kit, c = theme.colors, toast = useToast(), ask = useRpc(teamLineRpc), team = v.relay!.team, [sure, setSure] = useState<string | null>(null), [byLine, setByLine] = useState(false), [refused, setRefused] = useState<{ device: string; person: string; hasKey: boolean } | null>(null);
+export function People(p: P) {
+  const { kit, v, act } = p, { theme, compact, t } = kit, c = theme.colors, toast = useToast(), ask = useRpc(teamLineRpc), team = v.relay?.team ?? null, [invite, setInvite] = useState(false), spot = useStay(invite), [sure, setSure] = useState<string | null>(null), [byLine, setByLine] = useState(false), [refused, setRefused] = useState<{ device: string; person: string; hasKey: boolean } | null>(null);
   const copy = async () => { try { const { line } = await ask({}); if (line) kit.copy(line); else toast.error("There is no line yet."); } catch (error) { toast.error(errorText(error)); } };
   // Every row has the same buttons, so the computer is part of which one it is.
   const on = (device: string, a: ActInput) => { const o = act.on(`${a.do}-${device}`, a); return { ...o, onPress: () => { setSure(null); o.onPress(); } }; };
   // With the link anybody can ask again.
   const again = useSend(p);
   const refuse = (a: { device: string; link: { person: string; hasKey: boolean } | null }) => { const o = on(a.device, { do: "remove", device: a.device }); return { ...o, onPress: () => { setRefused(a.link && { device: a.device, person: a.link.person, hasKey: a.link.hasKey }); o.onPress(); } }; };
-  const line = (key: string, name: string, about: ReactNode, buttons: ReactNode, first: boolean) => <View key={key} testID={`slack-person-${key}`} style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: 10, paddingTop: first ? 0 : 12, borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
-    <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 2 }}><Text style={t.body} numberOfLines={1}>{name}</Text>{about}</View>{buttons ? <View style={row}>{buttons}</View> : null}</View>;
-  return <SettingsSection title="Your team"><View style={{ gap: 12 }}>
-    <KeyLeft {...p} />
-    {!!team?.asking.length && <Card kit={kit} testID="slack-asking">
-      {team.asking.map((a, n) => line(a.device, `${a.link?.person ?? a.name} wants to join`, a.link ? <AsksWithLink kit={kit} a={{ ...a, link: a.link }} /> : <Text style={t.meta}><Link kit={kit} title="See whose Slack account it is" url={a.url} /> before you let them in.{a.replaces ? ` This replaces their computer ${a.replaces.name}, in since ${day(a.replaces.since)}. If they didn't tell you about it, ask them first.` : ""}</Text>, <>
-        <Button theme={theme} compact={compact} kind="primary" title={a.link ? "It's the same, let them in" : "Let them in"} {...on(a.device, { do: "approve", device: a.device, user: a.user, code: a.link?.code ?? null })} testID="slack-approve" />
-        <Button theme={theme} compact={compact} title={a.link ? "No" : "Not now"} {...refuse(a)} testID="slack-refuse" /></>, n === 0))}
-    </Card>}
-    {refused && v.share.invite && team && !team.asking.some(a => a.device === refused.device) && <Card kit={kit} testID="slack-refused">
+  if (!v.relay?.owner) return null;
+  const where = v.share.runsIn && <SettingsSection title="The relay"><SettingsCard testID="slack-relay-where"><Pad kit={kit}><RunsIn kit={kit} v={v} other={p.page.beside.can && <Button theme={theme} compact={compact} title="Set up a new app" {...p.apps.on("slack-runs-in-new", "begin")} testID="slack-runs-in-new" />} />
+    {p.apps.wrong?.id === "slack-runs-in-new" && <Warning kit={kit} tone="danger" words={p.apps.wrong.words} />}</Pad></SettingsCard></SettingsSection>;
+  if (v.relay.state !== "connected") return <><SettingsSection title="Your team"><SettingsCard testID="slack-team-away"><Pad kit={kit}><Text style={t.body}>Paseo isn't connected to your team's relay now. Your team is shown here again when it is.</Text></Pad></SettingsCard></SettingsSection>{where}</>;
+  return <View>
+    {!!team?.asking.length && <SettingsSection title={team.asking.length === 1 ? "Somebody wants to join" : `${team.asking.length} people want to join`}><SettingsCard testID="slack-asking">
+      {team.asking.map((a, n) => <Pad key={a.device} kit={kit} first={n === 0} testID={`slack-person-${a.device}`}>
+        <Text style={t.title}>{`${a.link?.person ?? a.name} wants to join`}</Text>
+        {a.link ? <AsksWithLink kit={kit} a={{ ...a, link: a.link }} /> : <Text style={t.meta}><Link kit={kit} title="See whose Slack account it is" url={a.url} /> before you let them in.{a.replaces ? ` This replaces their computer ${a.replaces.name}, in since ${day(a.replaces.since)}. If they didn't tell you about it, ask them first.` : ""}</Text>}
+        <View style={row}><Button theme={theme} compact={compact} kind={n ? "secondary" : "primary"} title={a.link ? "It's the same, let them in" : "Let them in"} {...on(a.device, { do: "approve", device: a.device, user: a.user, code: a.link?.code ?? null })} testID="slack-approve" />
+          <Button theme={theme} compact={compact} title={a.link ? "No" : "Not now"} {...refuse(a)} testID="slack-refuse" /></View>
+      </Pad>)}
+    </SettingsCard></SettingsSection>}
+    {refused && v.share.invite && team && !team.asking.some(a => a.device === refused.device) && <SettingsSection title={`${refused.person} isn't in`}><SettingsCard testID="slack-refused"><Pad kit={kit}>
       <Text style={t.body}>{refused.hasKey ? `${refused.person} isn't in, but may have the app's key already. Change the key below, so it is worth nothing to them. The link from before has ended.` : `${refused.person} isn't in. If that wasn't really them, somebody else has the link and can ask again. A new link ends the one from before.`}</Text>
       {refused.hasKey ? <View style={row}><Button theme={theme} compact={compact} title="OK" onPress={() => setRefused(null)} testID="slack-refused-ok" /></View> : <View style={row}>
         <Button theme={theme} compact={compact} title="Make a new link" {...again.on("slack-refused-new")} onPress={() => void (async () => { if (await again.send({ do: "invite-new" }, "slack-refused-new")) setRefused(null); })()} />
         <Button theme={theme} compact={compact} kind="ghost" title="Keep the link" onPress={() => setRefused(null)} testID="slack-refused-keep" />
       </View>}
       {again.wrong && <Warning kit={kit} tone="danger" words={again.wrong} />}
-    </Card>}
-    <Card kit={kit} testID="slack-invite">
-      {v.share.invite && <InviteLink {...p} first={!team?.asking.length} />}
-      {v.share.invite && <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={byLine ? "ChevronDown" : "ChevronRight"} title="Use a code instead" onPress={() => setByLine(!byLine)} testID="slack-line-open" /></View>}
-      {(byLine || !v.share.invite) && <><View style={{ gap: 2 }}>{!v.share.invite && <Text style={t.label}>Invite somebody</Text>}<Text style={t.meta}>{v.share.invite ? "For when Slack doesn't let them join with the link. They paste this line in their own Paseo, in Settings, Slack, under Join it, and send the app a code." : "Everybody pastes the same line in their own Paseo, in Settings, Slack, under Join it. You let each of them in here."} There is a key in it, so send it to people directly, not to a channel.</Text></View>
-        <View style={row}><Button theme={theme} compact={compact} kind={v.share.invite || team?.asking.length ? "secondary" : "primary"} icon="Copy" title="Copy the line" onPress={() => void copy()} testID="slack-copy-line" /></View></>}
-      <ChangeKey {...p} />
-    </Card>
-    <Card kit={kit} testID="slack-people">{!team ? <Busy kit={kit} words="Asking the relay who is in" />
-      : [...team.people].sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name)).map((m, n) => line(m.device, m.person ? `${m.person}, ${m.name}` : m.name, sure === m.device ? <Text style={t.meta} testID="slack-remove-what">They still have the app's key. After removing them, change the key above, so it is worth nothing to them.</Text> : <Text style={t.meta}>{m.owner ? "You" : m.unnamed ? "You let them in, but the relay doesn't name them. They may have left. Until you remove them they get every new key." : m.connected ? "Connected" : "Away. Messages wait up to a day."}{m.owner ? null : <>{"  "}<Link kit={kit} title="Slack account" url={m.url} /></>}</Text>,
-        m.owner ? null : sure === m.device
-          ? <><Button theme={theme} compact={compact} kind="primary" title="Yes, remove" {...on(m.device, { do: "remove", device: m.device })} testID="slack-remove-yes" /><Button theme={theme} compact={compact} title="Keep" disabled={act.doing !== null} onPress={() => setSure(null)} /></>
-          : <Button theme={theme} compact={compact} title="Remove" accessibilityLabel={`Remove ${m.name}`} {...on(m.device, { do: "remove", device: m.device })} onPress={() => setSure(m.device)} testID="slack-remove" />, n === 0))}</Card>
-  </View></SettingsSection>;
+    </Pad></SettingsCard></SettingsSection>}
+    <SettingsSection title="Your team"><SettingsCard testID="slack-invite">
+      {!invite ? <Go kit={kit} first label="Invite somebody" onPress={() => setInvite(true)} testID="slack-invite-open" /> : <Pad kit={kit}>
+        <Stay at={spot}>{v.share.invite ? <View style={{ gap: 12 }}><InviteLink {...p} first={!team?.asking.length} /></View> : <Text style={t.label}>Invite somebody</Text>}</Stay>
+        {v.share.invite && <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={byLine ? "ChevronDown" : "ChevronRight"} title="Use a code instead" onPress={() => setByLine(!byLine)} testID="slack-line-open" /></View>}
+        {(byLine || !v.share.invite) && <><Text style={t.meta}>{v.share.invite ? `For when Slack doesn't let them join with the link. They paste this line in their own Paseo, in Settings, Slack, under ${HAS_ONE}, and send the app a code.` : `Everybody pastes the same line in their own Paseo, in Settings, Slack, under ${HAS_ONE}. You let each of them in here.`} There is a key in it, so send it to people directly, not to a channel.</Text>
+          <View style={row}><Button theme={theme} compact={compact} kind={v.share.invite || team?.asking.length ? "secondary" : "primary"} icon="Copy" title="Copy the line" onPress={() => void copy()} testID="slack-copy-line" /></View></>}
+        <View style={row}><Button theme={theme} compact={compact} title="Close" onPress={() => setInvite(false)} testID="slack-invite-close" /></View>
+      </Pad>}
+    </SettingsCard></SettingsSection>
+    <SettingsSection title="Who is in"><SettingsCard testID="slack-people">{!team ? <Pad kit={kit}><Busy kit={kit} words="Asking the relay who is in" /></Pad>
+      : [...team.people].sort((a, b) => Number(b.owner) - Number(a.owner) || (a.person ?? a.name).localeCompare(b.person ?? b.name)).map((m, n) => <View key={m.device} testID={`slack-person-${m.device}`} style={{ flexDirection: compact && sure === m.device ? "column" : "row", alignItems: compact && sure === m.device ? "stretch" : "center", gap: 10, paddingHorizontal: 16, paddingVertical: 10, minHeight: 56, borderTopWidth: n ? 1 : 0, borderTopColor: c.border }}>
+        <View style={{ flex: compact && sure === m.device ? undefined : 1, minWidth: 0, gap: 2 }}><Text style={t.body} numberOfLines={1}>{m.owner || m.person ? <>{m.owner ? "You" : m.person}<Text style={t.meta}>{`  ${m.name}`}</Text></> : m.name}</Text>
+          {m.owner ? null : sure === m.device ? <Stay><Text style={t.meta} testID="slack-remove-what">They still have the app's key. After removing them, change the key below, so it is worth nothing to them.</Text></Stay> : <Text style={t.meta}>{m.unnamed ? "You let them in, but the relay doesn't name them. They may have left. Until you remove them they get every new key." : m.connected ? "Connected" : "Away. Messages wait up to a day."}{"  "}<Link kit={kit} title={"Slack\u00a0account"} url={m.url} /></Text>}</View>
+        {m.owner ? <Text style={t.meta} testID="slack-admin">Admin</Text> : sure === m.device
+          ? <View style={row}><Button theme={theme} compact={compact} danger title="Yes, remove" {...on(m.device, { do: "remove", device: m.device })} testID="slack-remove-yes" /><Button theme={theme} compact={compact} title="Keep" disabled={act.doing !== null} onPress={() => setSure(null)} /></View>
+          : <Button theme={theme} compact={compact} small title="Remove" accessibilityLabel={`Remove ${m.person ?? m.name}`} {...on(m.device, { do: "remove", device: m.device })} onPress={() => setSure(m.device)} testID="slack-remove" />}</View>)}</SettingsCard></SettingsSection>
+    <ChangeKey {...p} open={p.at === "key"} />
+    {where}
+  </View>;
 }
+/** What it is called where a new Paseo begins. */
+const HAS_ONE = "My team has an app already";
 
 /** Another signing secret, made in Slack: the line from before is worth nothing then, and everybody pastes the new one once. */
-function ChangeKey(p: Page) {
-  const { kit, v } = p, { theme, compact, t } = kit, [open_, setOpen] = useState(false), [secret, setSecret] = useState(""), [done, setDone] = useState(false), s = useSend(p);
+function ChangeKey({ open: opened, ...p }: Page & { open: boolean }) {
+  const { kit, v } = p, { theme, compact, t } = kit, [open_, setOpen] = useState(opened), [secret, setSecret] = useState(""), [done, setDone] = useState(false), s = useSend(p), spot = useStay(open_);
   const go = async () => { if (secret.trim() && !s.busy && await s.send({ do: "share-key", secret: secret.trim() }, "slack-key-go")) { setSecret(""); setOpen(false); setDone(true); } };
-  return <View style={{ gap: 10 }} testID="slack-change-key">
-    <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={open_ ? "ChevronDown" : "ChevronRight"} title="Change the key" onPress={() => { setOpen(!open_); setDone(false); }} testID="slack-key-open" /></View>
+  return <SettingsSection title="The app's key"><SettingsCard testID="slack-change-key">
+    {!open_ && <Go kit={kit} first label="Change the key" hint="Do this after you removed somebody, or when the line got into the wrong hands. Everybody else stays in." onPress={() => { setOpen(true); setDone(false); }} testID="slack-key-open" />}
+    {(done || open_) && <Pad kit={kit} first={open_}>
     {done && <View testID="slack-key-done" accessibilityLiveRegion="polite" style={{ flexDirection: "row", gap: 8 }}><View style={{ paddingTop: 2 }}><Icon name="Check" size={13} color={theme.colors.statusSuccess} /></View><Text style={[t.meta, { flex: 1, minWidth: 0, color: theme.colors.foreground }]}>The key is changed. Whoever joined with a link gets it by itself. Copy the new line and send it to the others. Until they paste it, what they write in Slack isn't passed on.</Text></View>}
     {open_ && <>
+      <Stay at={spot}><Text style={t.label}>Change the key</Text></Stay>
       <Text style={t.meta}>Do this after you removed somebody, or when the line got into the wrong hands. Everybody else stays in. Whoever joined with a link gets the new key by itself, the others paste the new line once.</Text>
       <Lines kit={kit} lines={["Open your app in Slack. Under Basic Information, App Credentials, press Regenerate beside the Signing Secret.", "Copy the new one and paste it here right away. Until then nobody's messages are passed on."]} />
       <View style={row}><Link kit={kit} title="Open your Slack apps" url={v.pages.app} /></View>
       <Secret kit={kit} label="New signing secret" shape="32 letters and digits" value={secret} onChange={x => { setSecret(x); s.clear(); }} onSubmit={() => void go()} busy={s.busy} wrong={!!s.wrong} testID="slack-key-secret" />
       {s.wrong && <Warning kit={kit} tone="danger" testID="slack-key-wrong" words={s.wrong} />}
-      <View style={row}><Button theme={theme} compact={compact} kind={secret.trim() ? "primary" : "secondary"} title="Change the key" {...s.on("slack-key-go", !secret.trim())} onPress={() => void go()} /></View>
+      <View style={row}><Button theme={theme} compact={compact} kind={secret.trim() ? "primary" : "secondary"} title="Change the key" {...s.on("slack-key-go", !secret.trim())} onPress={() => void go()} /><Button theme={theme} compact={compact} title="Close" disabled={s.busy} onPress={() => { setOpen(false); setSecret(""); s.clear(); }} testID="slack-key-close" /></View>
     </>}
-  </View>;
+    </Pad>}
+  </SettingsCard></SettingsSection>;
 }
 
 /** A newer version of the owner's relay. Stays until they leave the page, to say that it worked. */
@@ -232,7 +233,7 @@ export function UpdateRelay(p: Page) {
         : <>
           <View style={{ gap: 2 }}><Text style={t.label}>There is a newer version of the relay</Text><Text style={t.meta}>Your team and the app stay as they are, and waiting messages are kept. Everybody is disconnected for a moment. Cloudflare needs a token for this again.</Text></View>
           {!open_ ? <View style={row}><Button theme={theme} compact={compact} kind="primary" title="Update the relay" onPress={() => setOpen(true)} testID="slack-update-open" /></View> : <>
-            <TokenLines kit={kit} v={v} />
+            <TokenLines kit={kit} v={v} pasted={!!token.trim()} />
             <Secret kit={kit} label="Cloudflare token" shape="Paste it here" value={token} onChange={x => { setToken(x); s.clear(); }} onSubmit={() => void go()} busy={s.busy} wrong={!!s.wrong} testID="slack-update-token" />
             {s.wrong && <Warning kit={kit} tone="danger" testID="slack-update-wrong" words={s.wrong} />}
             <View style={row}><Button theme={theme} compact={compact} kind={token.trim() ? "primary" : "secondary"} title="Update the relay" {...s.on("slack-update-go", !token.trim())} onPress={() => void go()} /></View>
@@ -240,23 +241,4 @@ export function UpdateRelay(p: Page) {
           </>}
         </>}
   </Card></SettingsSection>;
-}
-
-/** Gone at Cloudflare, or only forgotten here when nobody has the account any more. */
-export function StopSharing(p: Page) {
-  const { kit, v } = p, { theme, compact, t } = kit, [token, setToken] = useState(""), [forget, setForget] = useState(false), s = useSend(p);
-  const stop = async (x: string | null) => { if (!s.busy && await s.send({ do: "share-stop", token: x }, x === null ? "slack-stop-forget-yes" : "slack-stop-go")) { went = false; setToken(""); } };
-  return <View style={{ gap: 12 }}>
-    <View style={{ gap: 2 }}><Text style={t.label}>Stop and delete the relay</Text><Text style={t.meta}>Nobody on your team can use the app after that, and what still waits is dropped. The app itself stays in Slack: <Link kit={kit} title="delete it there" url={v.pages.app} /> too. Cloudflare needs a token for this again.</Text></View>
-    <TokenLines kit={kit} v={v} />
-    <Secret kit={kit} label="Cloudflare token" shape="Paste it here" value={token} onChange={x => { setToken(x); s.clear(); }} busy={s.busy} wrong={!!s.wrong} testID="slack-stop-token" />
-    {s.wrong && <Warning kit={kit} tone="danger" testID="slack-stop-wrong" words={s.wrong} />}
-    <TokenOver kit={kit} v={v} />
-    <View style={row}>
-      <Button theme={theme} compact={compact} title="Stop and delete it" {...s.on("slack-stop-go", !token.trim())} onPress={() => void stop(token.trim())} />
-      {!forget && <Button theme={theme} compact={compact} kind="ghost" title="I can't get a token" onPress={() => setForget(true)} testID="slack-stop-forget" />}
-    </View>
-    {forget && <View style={{ gap: 8 }}><Text style={t.meta}>{`No token? Then only this Paseo forgets it. The relay${v.share.host ? ` ${v.share.host.split(".")[0]}` : ""} stays on Cloudflare and keeps passing on messages until you delete it there, under Workers & Pages.`}</Text>
-      <View style={row}><Button theme={theme} compact={compact} title="Only forget it here" {...s.on("slack-stop-forget-yes")} onPress={() => void stop(null)} /></View></View>}
-  </View>;
 }

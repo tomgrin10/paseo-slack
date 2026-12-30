@@ -14,7 +14,7 @@ Paseo 0.21.0 or newer. One plugin holds the Slack app; others use it (`docs/desi
   each message once.
 - **One app is in use**, and at most one is kept or set up beside it (`server/apps.ts`). A change there runs `tests/apps.test.ts`: stopped at
   every step of the switch, one app is used afterwards. What a service keeps belongs in its own folder, never in `slack/` by name;
-  only `key-left.json` is there, since that key is the person's, not the app's.
+  only `key-left.json` is there, since that key is the person's, not the app's, and `removed.json`, the links of apps that were removed.
 - **A link does nothing by itself**: joining waits for the person's press, the signing secret goes only to a computer the owner let in with the
   code that was on their screen, and only the owner's own list says who that is, never the relay's (`tests/invite.test.ts`, `tests/invite-service.test.ts`).
 - **Couldn't ask is never "no"**: when another plugin doesn't answer, don't connect, and say why.

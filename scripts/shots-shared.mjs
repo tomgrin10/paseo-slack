@@ -10,7 +10,7 @@ import { TOKEN } from "../tests/support/fake-cloudflare.ts";
 import { dmEvent, FAKE_APP, pressPayload } from "../tests/support/fake-slack.ts";
 import { DANA, OWNER, SECRET } from "../tests/support/team.ts";
 
-export async function sharedShots({ out, slack, cf, act, setup, until, sleep, check, shot, keys, client, cli, root, home, pages, port, call }) {
+export async function sharedShots({ at: opens, out, slack, cf, act, setup, until, sleep, check, shot, keys, client, cli, root, home, pages, port, call }) {
   const follow = (m, i = {}) => client.invokePluginRpc("follow-up", m, i), here = () => setup(), record = async app => JSON.parse(await fs.readFile(join(home, "plugin-data", "slack-line", `${app}.json`), "utf8").catch(() => "null"));
   let owner = null, address = "", n = 0;
   const send = async body => { const at = String(Math.floor(Date.now() / 1000)), r = await fetch(cf.here(address), { method: "POST", body, headers: { "x-slack-request-timestamp": at, "x-slack-signature": await slackSignature(SECRET, at, utf8(body)) } }); if (r.status !== 200) throw new Error(`the relay said ${r.status}`); };
@@ -101,7 +101,7 @@ export async function sharedShots({ out, slack, cf, act, setup, until, sleep, ch
       const m = await until("the answer in Slack", () => said(answer).find(x => x.body.channel === who.dm), 60_000).catch(() => null); check(`${name}: the answer is in the thread of the message, once`, !!m && m.body.thread_ts === ts && said(answer).length === 1);
       if (name === "the teammate") {
         check("the teammate: their answers don't count at first, and Settings shows the switch", (await setup()).answersCount === false && (await call("slack.status", { v: 1 })).counts === false);
-        check("the teammate's message before is nobody's own words", await until("the ledger", async () => { const by = await wroteBy(words); return by.startsWith("no line") ? null : by; }) !== "developer"); await notYet(who, name); await shot("teammate-off", "slack-status", ["slack-answers-count"]);
+        check("the teammate's message before is nobody's own words", await until("the ledger", async () => { const by = await wroteBy(words); return by.startsWith("no line") ? null : by; }) !== "developer"); await notYet(who, name); await shot("teammate-off", "slack-rows", ["slack-answers-count"], opens("slack-go-who"));
         const off = await passOn(who, name, "the header"); check("the teammate, before their answers count: what the Assistant passes on says that nobody can say they wrote it, and the agent's question stays open", off.got.includes("From the Assistant. Nobody can say that the developer wrote this") && !off.got.includes("From the developer") && off.r.askOpen === true && off.r.clearsNeedsYou === false && off.open);
         await act({ do: "answers-count", yes: true }); check("the teammate switched it on", (await call("slack.status", { v: 1 })).counts === true);
         await post("And do mine count now?", who); await answers("And do mine count now?", "They do."); check("and after it is theirs", await until("the ledger", async () => { const by = await wroteBy("And do mine count now?"); return by.startsWith("no line") ? null : by; }) === "developer");
@@ -128,7 +128,7 @@ export async function sharedShots({ out, slack, cf, act, setup, until, sleep, ch
       await act({ do: "share", token: TOKEN }); await until("the relay", async () => (await setup()).share.state === "app"); await box({ setup });
       await act({ do: "share-app", secret: SECRET, bot: slack.botToken }); await isIn(here, "joining"); await post((await setup()).relay.code, OWNER); await isIn(here, "is-this-you"); await act({ do: "that-is-me", yes: true }); await isIn(here, "connected");
       await talk(OWNER, "the owner");
-      await shot("owner", "slack-status", ["slack-chat"]);
+      await shot("owner", "slack-rows", ["slack-chat"], opens("slack-go-who"));
       await act({ do: "share-stop", token: TOKEN }); await until("nothing left", async () => { const v = await setup(); return !v.relay && v.share.state === "none"; });
       check("the owner stops sharing: the record is gone", await record(FAKE_APP) === null);
     }
@@ -149,7 +149,7 @@ export async function sharedShots({ out, slack, cf, act, setup, until, sleep, ch
       return;
     }
     await talk(DANA, "the teammate");
-    await shot("teammate", "slack-status", ["slack-chat"], undefined, true);
+    await shot("teammate", "slack-rows", ["slack-chat"], opens("slack-go-who"), true);
     // Leaving.
     await act({ do: "disconnect" }); await until("out", async () => !(await setup()).relay);
     check("the teammate leaves: the record is gone, and Follow-up says that it isn't connected", await record(FAKE_APP) === null && (await follow("follow.slack-status")).connected === false);

@@ -23,13 +23,13 @@ export const text = (colors: Colors) => ({
 
 type ButtonKind = "primary" | "secondary" | "ghost";
 /** One button vocabulary: 28–32px with a hit slop on desktop, 44px on touch layouts. */
-export function Button({ title, onPress, theme, kind = "secondary", disabled = false, loading = false, icon, compact = false, small = false, accessibilityLabel, accessibilityHint, grow = false, trailing, testID }: {
-  title: string; onPress: () => void; theme: Theme; kind?: ButtonKind; disabled?: boolean; loading?: boolean; icon?: string; compact?: boolean; small?: boolean; accessibilityLabel?: string; accessibilityHint?: string; grow?: boolean; testID?: string;
+export function Button({ title, onPress, theme, kind = "secondary", disabled = false, loading = false, icon, compact = false, small = false, accessibilityLabel, accessibilityHint, grow = false, danger = false, trailing, testID }: {
+  title: string; onPress: () => void; theme: Theme; kind?: ButtonKind; disabled?: boolean; loading?: boolean; icon?: string; compact?: boolean; small?: boolean; accessibilityLabel?: string; accessibilityHint?: string; grow?: boolean; /** It removes something. */ danger?: boolean; testID?: string;
   /** A short keyboard hint after the title (desktop only), e.g. ↵. */
   trailing?: string;
 }) {
   const c = theme.colors;
-  const fg = kind === "primary" ? c.accentForeground : c.foreground;
+  const fg = danger ? c.statusDanger : kind === "primary" ? c.accentForeground : c.foreground;
   const inactive = disabled || loading;
   const height = compact ? 44 : small ? 28 : 32;
   return <PressScale testID={testID} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? title} accessibilityHint={accessibilityHint} accessibilityState={{ disabled: inactive, busy: loading }}
@@ -39,7 +39,7 @@ export function Button({ title, onPress, theme, kind = "secondary", disabled = f
       opacity: disabled ? 0.45 : 1,
       ...(kind === "primary" ? { backgroundColor: pressed ? withAlpha(c.accent, 0.85) : hovered ? withAlpha(c.accent, 0.92) : c.accent }
         : kind === "ghost" ? { backgroundColor: pressed ? c.surface2 : hovered ? c.surface1 : "transparent" }
-        : { ...raised(c), backgroundColor: pressed ? c.surface2 : hovered ? c.surface2 : c.surface1 }),
+        : { ...raised(c), backgroundColor: pressed ? c.surface2 : hovered ? c.surface2 : c.surface1, ...(danger ? { borderWidth: 1, borderColor: c.statusDanger } : {}) }),
     })}>
     {/* The spinner sits in the icon's box, so a pending button keeps its width and its neighbours stay put. */}
     {loading ? <View style={{ width: icon ? (compact ? 16 : 14) : 12, height: icon ? (compact ? 16 : 14) : 12, alignItems: "center", justifyContent: "center" }}><Spinner color={fg} size={12} /></View>

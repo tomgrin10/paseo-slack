@@ -12,7 +12,7 @@ import { slackSignature, utf8 } from "../shared/relay/protocol.ts";
 import type { ActInput, PageView, SetupView } from "../shared/setup.ts";
 import { FakeAgents } from "./support/fake-agents.ts";
 import { fakeCloudflare, TOKEN } from "./support/fake-cloudflare.ts";
-import { dmEvent, fakeSlack, SIGNING, STRONG } from "./support/fake-slack.ts";
+import { dmEvent, FAKE_APP, fakeSlack, SIGNING, STRONG } from "./support/fake-slack.ts";
 import { DANA, OWNER } from "./support/team.ts";
 import { until } from "./support/until.ts";
 
@@ -70,8 +70,8 @@ test("a new app beside the one that runs: that one goes on until the person is i
   await setting; await x.switched();
   const w = await x.a.view(); assert.deepEqual([host(w), w.chat?.agent, w.person?.user, w.state], [`${x.cf.script}.${x.cf.sub}.workers.dev`, "agent-one", OWNER.user, "connected"]);
   assert.equal(x.slack.strong.made.at(-1)!.display_information.name, "Paseo (Dana)", "called as the one before");
-  const hello = x.cf.slack.posts(); assert.equal(hello.length, 1); assert.match(String(hello[0]!.text), /I'm your new Paseo app, and the one from before is quiet now\. From now on write to me here and Site answers\./);
-  assert.match(String(x.before.slack.posts().at(-1)!.text), /Your new Paseo app answers from now on, in its own chat\. This one is quiet/);
+  const hello = x.cf.slack.posts(); assert.equal(hello.length, 1); assert.match(String(hello[0]!.text), /I'm your new Paseo app, and your old one isn't used now\. From now on write to me here and Site answers\./);
+  assert.match(String(x.before.slack.posts().at(-1)!.text), /Your new Paseo app answers from now on, in its own chat\. This one isn't used now/);
   await x.post(x.cf, "To the new one"); await until("the new one answers", () => x.got("To the new one").length === 1); assert.deepEqual(x.got("To the new one"), ["agent-one"]);
   // Nothing of the old one was touched, and it is connected no more.
   assert.deepEqual(await x.kept(), kept); assert.equal(x.a.other!.link.status().state, "off");
@@ -139,10 +139,10 @@ test("by hand beside the one that runs: it takes over once the code came", async
   await x.post(x.cf, code); await until("whose it is", async () => (await next()).relay?.state === "is-this-you"); assert.equal((await x.a.view()).beside.other, null); await x.a.actNext({ do: "that-is-me", yes: true }); await x.switched();
   assert.equal((await x.a.view()).chat?.agent, "agent-one"); await until("hello", () => x.cf.slack.posts().some(p => /I'm your new Paseo app/.test(String(p.text))));
 });
-test("half set up: it is there after a restart, the relay has to go before it can be dropped, and dropping leaves nothing", async t => {
+test("half set up: it is there after a restart, one press drops it with its relay, and nothing is left", async t => {
   const x = await rig(t); await x.a.do("begin"); await x.a.actNext({ do: "quick-start" }); await until("claim", async () => (await x.a.view()).beside.next?.share.quick?.step === "claim");
   await x.restart(); await until("connected", async () => (await x.a.view()).state === "connected"); assert.equal((await x.a.view()).beside.next!.share.quick!.step, "claim");
-  await assert.rejects(x.a.do("drop"), /delete its relay first/); await x.a.actNext({ do: "quick-claimed", yes: false }); await x.a.do("drop"); assert.deepEqual(await readdir(join(x.folder, "apps")), []); assert.equal(x.cf.script, null);
+  await x.a.do("drop"); assert.deepEqual((await x.a.view()).left, []); assert.deepEqual(await readdir(join(x.folder, "apps")), []); assert.equal(x.cf.script, null);
   assert.equal((await x.a.view()).beside.can, true); await assert.rejects(x.a.actNext({ do: "quick-start" }), /No new app/);
 });
 test("Paseo is killed at every step of the switch, there and back: one app is used afterwards, and what is written to it arrives once", async t => {
@@ -176,4 +176,67 @@ test("an agent sees both, and switches or forgets only with the user's word; the
   await x.restart(); assert.equal((await x.a.view()).beside.other!.people, 2); assert.match((await run({ do: "app-keep" })).text, /2 other people are still in it.*invites them to the one in use first/);
   assert.equal((await run({ do: "app-other" })).structuredContent.needsConfirm, true); assert.equal((await x.a.view()).beside.other!.newer, false); await run({ do: "app-other", confirm: true }); assert.equal((await x.a.view()).beside.other!.newer, true);
   assert.equal((await run({ do: "app-keep" })).structuredContent.needsConfirm, true); await run({ do: "app-keep", confirm: true }); assert.equal((await x.a.view() as PageView).beside.other, null);
+});
+test("a new app is dropped while its relay is being made: nothing of it is left, at Cloudflare either", async t => {
+  const x = await rig(t);
+  for (const step of ["account", "placed"]) {
+    await x.a.stop(); let there = () => {}; const at = new Promise<void>(r => { there = r; }); x.a = x.paseo({ at: s => { if (s === step) there(); } }); await x.a.start();
+    await x.a.do("begin"); await x.a.actNext({ do: "quick-start" }); await at; await x.a.do("drop");
+    const v = await x.a.view(); assert.deepEqual([v.beside.next, v.left, x.cf.script, await readdir(join(x.folder, "apps"))], [null, [], null, []], step); assert.equal(v.person?.user, OWNER.user, "the one in use goes on");
+  }
+});
+test("a new app is dropped after it was claimed, also when its relay is dead: Paseo forgets it, and says what is still at Slack and Cloudflare until the person deleted it", async t => {
+  const x = await rig(t); x.slack.strong.ended = false; await x.a.do("begin"); await x.a.actNext({ do: "quick-start" }); const step = async () => (await x.a.view()).beside.next?.share.quick?.step;
+  await until("claim", async () => await step() === "claim"); await x.a.actNext({ do: "quick-claimed", yes: true }); await until("key", async () => await step() === "key"); await x.a.actNext({ do: "quick-app", key: STRONG }); const script = x.cf.script!; await x.cf.relay!.end();
+  await x.a.do("drop"); const want = [{ id: script, team: null, app: `https://api.slack.com/apps/${FAKE_APP}`, relay: { name: script, page: "https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/workers-and-pages" } }];
+  assert.deepEqual((await x.a.view()).left.map(l => ({ ...l, team: null })), want); assert.equal((await x.a.view()).beside.next, null);
+  await x.restart(); assert.equal((await x.a.view()).left.length, 1, "kept over a restart"); assert.doesNotMatch(await readFile(join(x.folder, "removed.json"), "utf8"), /xox|xapp|secret|token/i);
+  await x.a.do("left-gone", { id: script }); assert.deepEqual((await x.a.view()).left, []); assert.equal((await readdir(x.folder)).includes("removed.json"), false);
+});
+test("the app in use is removed: whoever is in it is taken out first, and the links to what stays are kept", async t => {
+  const x = await rig(t), s = x.a.current, asked: string[] = [], mate = (device: string, name: string) => ({ device, name, user: DANA.user, owner: false, connected: true }), all = [{ device: "0".repeat(32), name: "dev-box", user: OWNER.user, owner: true, connected: true }, mate("1".repeat(32), "studio"), mate("2".repeat(32), "attic")];
+  s.link.people = async () => ({ people: all, asking: [], version: "9" }); s.link.remove = async d => { asked.push(d); if (d.startsWith("2")) throw new Error("closed"); };
+  await assert.rejects(x.a.do("remove"), /attic is still in it: the relay stopped answering\. Here nothing was removed/); assert.equal((await x.a.view()).person?.user, OWNER.user); assert.deepEqual((await x.a.view()).left, []);
+  s.link.remove = async d => { asked.push(d); }; await x.a.do("remove"); assert.deepEqual(asked.slice(-2), ["1".repeat(32), "2".repeat(32)]);
+  const v = await x.a.view(); assert.deepEqual([v.person, v.relay, v.share.state, v.left.map(l => [l.team, l.app, l.relay?.name])], [null, null, "none", [["Acme Example", "https://api.slack.com/apps/A0ACME0042", x.before.script]]]);
+});
+test("the app in use is removed while its relay is dead, or won't say who is in", async t => {
+  const x = await rig(t); x.a.current.link.people = async () => { throw new Error("closed"); };
+  await assert.rejects(x.a.do("remove"), /didn't say who is in, so nobody was taken out/); assert.ok((await x.a.view()).person);
+  const keys = async () => (await readdir(x.folder, { recursive: true })).filter(f => /token|relay-(line|place)|door/.test(f)); assert.ok((await keys()).length, "its keys are here until then");
+  await x.a.do("remove", { anyway: true }); assert.equal((await x.a.view()).person, null); assert.equal((await x.a.view()).left.length, 1); assert.deepEqual(await keys(), [], "and none of them after it");
+  const y = await rig(t); y.a.current.link.status = () => ({ ...Object.getPrototypeOf(y.a.current.link).status.call(y.a.current.link), state: "connecting" });
+  await assert.rejects(y.a.do("remove"), /can't reach the relay now, so nobody was taken out and nothing was removed.*remove it anyway/); assert.ok((await y.a.view()).person); assert.deepEqual((await y.a.view()).left, []); await y.a.do("remove", { anyway: true }); assert.equal((await y.a.view()).person, null); assert.equal((await y.a.view()).left.length, 1);
+});
+test("while the relay is away the page still knows who was in it", async t => {
+  const x = await rig(t), s = x.a.current, one = (device: string, name: string, owner: boolean) => ({ device: device.repeat(32), name, user: owner ? OWNER.user : DANA.user, owner, connected: true });
+  s.link.people = async () => ({ people: [one("0", "dev-box", true), one("1", "studio", false)], asking: [], version: "9" }); s["asking"].at = 0;
+  const others = async () => (await x.a.view()).relay?.team?.people.filter(p => !p.owner).map(p => [p.name, p.connected]);
+  await until("one other", async () => (await others())?.length === 1);
+  await x.before.relay!.end(); await until("away", async () => (await x.a.view()).relay?.state !== "connected"); assert.deepEqual(await others(), [["studio", false]]);
+  await x.a.do("remove", { anyway: true }); assert.equal((await x.a.view()).relay, null);
+});
+test("a removal that is refused while a move is under way says nothing was removed", async t => {
+  const x = await rig(t, "own"); x.a.current.move.underWay = async () => true;
+  for (const anyway of [false, true]) await assert.rejects(x.a.do("remove", { anyway }), /move is over/);
+  const v = await x.a.view(); assert.ok(v.person); assert.deepEqual(v.left, []);
+});
+test("an app of one's own is removed: its page stays until the person deleted it", async t => {
+  const x = await rig(t, "own"); await x.a.do("remove"); const v = await x.a.view(); assert.deepEqual([v.connected, v.person, v.left.length, v.left[0]?.relay], [false, null, 1, null]); assert.match(v.left[0]!.app!, /^https:\/\/api\.slack\.com\/apps\/A/); assert.equal(x.slack.open(), 0);
+});
+test("the app in use is removed while the old one is kept: going back leaves only that one, also after a restart", async t => {
+  const x = await rig(t); await x.a.do("begin"); await x.next(); await x.switched(); await x.a.do("remove"); assert.equal((await x.a.view()).person, null); assert.ok((await x.a.view()).beside.other);
+  await x.a.do("other"); const v = await x.a.view(); assert.deepEqual([v.beside.other, v.person?.user, host(v)], [null, OWNER.user, `${x.before.script}.${x.before.sub}.workers.dev`]); assert.deepEqual(await readdir(join(x.folder, "apps")), []);
+  await x.restart(); await until("connected", async () => (await x.a.view()).state === "connected"); assert.equal(host(await x.a.view()), host(v));
+});
+test("the app in use is removed while a new one is set up: the new one takes over, with nothing beside it", async t => {
+  const x = await rig(t); await x.a.do("begin"); await x.a.do("remove"); assert.ok((await x.a.view()).beside.next); await x.next(); await until("it took over", async () => { const v = await x.a.view(); return !v.beside.next && !v.beside.switching && v.state === "connected"; });
+  const v = await x.a.view(); assert.equal(v.beside.other, null); assert.equal(host(v), `${x.cf.script}.${x.cf.sub}.workers.dev`);
+});
+test("the first setup is stopped while the relay is made, and with half of the keys pasted", async t => {
+  const home = await mkdtemp(join(tmpdir(), "paseo-slack-first-")), cf = await fakeCloudflare(), slack = await fakeSlack(), a = new Apps({ paseoHome: home, base: slack.base, cloudflare: cf.base, computer: "dev-box", agents: new FakeAgents(), call: async () => ({ status: "absent", reason: "not-installed" }) as never, lock: { pollMs: 5 }, open: u => new WebSocket(cf.here(u)) as never });
+  t.after(async () => { await a.stop(); await cf.close(); await slack.close(); await rm(home, { recursive: true, force: true }); }); await a.start();
+  await a.current.act({ do: "quick-start" }); assert.equal((await a.view()).share.state, "making"); await a.do("remove"); let v = await a.view(); assert.deepEqual([v.share.state, v.share.trouble, v.left, cf.script], ["none", null, [], null]);
+  await a.current.act({ do: "quick-start" }); await until("claim", async () => (await a.view()).share.quick?.step === "claim"); await a.do("remove"); assert.equal((await a.view()).share.state, "none");
+  await a.current.paste(slack.appToken, "app"); assert.equal((await a.view()).boxes.app, "checked"); await a.do("remove"); v = await a.view(); assert.equal(v.boxes.app, "empty");
 });

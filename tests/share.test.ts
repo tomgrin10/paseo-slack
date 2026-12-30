@@ -86,7 +86,7 @@ test("from a token to a teammate's first message: the relay is put there, the ap
   for (const s of [TOKEN, x.slack.botToken, x.address.split("/").pop()!]) assert.equal((files + shown).includes(s), false);
   assert.equal(shown.includes(SECRET), false);
   // Stopping it: gone at Cloudflare and here, and Dana's Paseo says so.
-  await assert.rejects(x.s.act({ do: "disconnect" }), /Stop the relay first/);
+  await assert.rejects(x.s.act({ do: "disconnect" }), /Remove the app first/);
   await x.s.act({ do: "share-stop", token: TOKEN });
   await until("she is told", async () => (await dana.setup()).relay?.state === "removed");
   assert.deepEqual([x.cf.script, x.s.link.info(), (await x.share()).state, (await x.s.setup()).person], [null, null, "none", null]);

@@ -16,7 +16,8 @@ import type { ActInput, AppsDo, OtherView, PageView } from "../shared/setup.ts";
  * them is the one after the next start. The other stays as it was until the person says that the new one works, or goes back.
  */
 type File = { version: 1; current: string; next: string | null; other: string | null; /** They went back: the other one is the newer. */ back?: true; /** How many others were in the one that isn't used, when it was left. */ people?: number; /** Slack says that the one that isn't used is gone there. */ gone?: true };
-type Left = Pick<File, "people" | "gone">;
+type Was = Pick<File, "people" | "gone">;
+type Left = { id: string; team: string | null; app: string | null; relay: { account: string; script: string } | null };
 const ALONE: File = { version: 1, current: "", next: null, other: null }, FOLDER = /^[0-9a-f]{8}$/;
 const folderOf = (id: string): string | undefined => id ? join("apps", id) : undefined;
 const isFile = (f: unknown): f is File => { const x = f as File | null, ok = (v: unknown) => v === "" || typeof v === "string" && FOLDER.test(v); return !!x && ok(x.current) && (x.next === null || ok(x.next)) && (x.other === null || ok(x.other)); };
@@ -36,6 +37,31 @@ export class Apps {
     this.lock = new WorkerLock(join(this.root, "apps.lock"), o.lock);
     this.file = this.readNow(); this.current = this.make(this.file.current);
   }
+  /** What was removed here and may still be at Slack and Cloudflare. Beside the apps, since none of them is here any more; no key is in it. */
+  private get leftPath(): string { return join(this.root, "removed.json"); }
+  private left: Left[] | undefined;
+  private async lefts(): Promise<Left[]> { return this.left ??= (await readJson<{ left: Left[] }>(this.leftPath))?.left ?? []; }
+  private async setLeft(part: (all: Left[]) => Left[]): Promise<void> {
+    const was = await this.lefts(), next = part(was); if (next === was) return;
+    if (next.length) await writeFileAtomic(this.leftPath, JSON.stringify({ version: 1, left: next })); else await rm(this.leftPath, { force: true });
+    this.left = next;
+  }
+  /** Written before anything of it goes: whatever stops halfway, the person still finds where to delete it. */
+  private async note(s: SlackService, gone = false): Promise<string | null> {
+    const e = await s.elsewhereToo(), app = gone ? null : e?.app ?? null, relay = e?.relay ?? null, id = relay?.script ?? app;
+    if (!e || !id) return null;
+    const team = (await s.line.info()).team?.name ?? null;
+    await this.setLeft(all => [...all.filter(x => x.id !== id), { id, team, app, relay }].slice(-LEFT_MOST)); return id;
+  }
+  /** Everything of it that is here goes, and what stays elsewhere is noted. */
+  private async removed(s: SlackService): Promise<void> {
+    await this.still(s);
+    const id = await this.note(s), relay = await s.removeHere();
+    // A relay that this computer could still take down is gone; one that was just being made may be there without anybody knowing.
+    await this.setLeft(all => { const it = all.find(x => x.id === id), next = { id: relay?.script ?? it?.app ?? "", team: it?.team ?? null, app: it?.app ?? null, relay }; return [...all.filter(x => x !== it), ...(next.id ? [next] : [])]; });
+  }
+  /** Before anything is said or written: a move that is under way is finished first. */
+  private async still(s: SlackService): Promise<void> { if (await s.move.underWay()) throw new Error("Wait until the move is over."); }
   private get path(): string { return join(this.root, "apps.json"); }
   private readNow(): File { try { const f = JSON.parse(readFileSync(this.path, "utf8")) as unknown; return isFile(f) ? f : ALONE; } catch { return ALONE; } }
   /** Only the worker that has the lock writes it: during a reload there are two for a moment. */
@@ -91,15 +117,19 @@ export class Apps {
   private takeOver(s: SlackService): Promise<void> {
     return this.run(async () => {
       if (s !== this.next || !await s.ready() || !await this.lock.held()) return;
-      const was = this.current;
-      const left = await this.leave(was, "Your new Paseo app answers from now on, in its own chat. This one is quiet: what you write here reaches nobody.");
-      await this.switch({ version: 1, current: this.file.next!, next: null, other: this.file.current, ...left });
+      const was = this.current, none = await this.empty(was), at = this.file.current;
+      this.switching = true;
+      const left = await this.leave(was, "Your new Paseo app answers from now on, in its own chat. This one isn't used now: what you write here reaches nobody.");
+      await this.switch({ version: 1, current: this.file.next!, next: null, ...(none ? { other: null } : { other: at, ...left }) });
       this.o.at?.("switched");
-      this.current = s; this.next = null; this.other = this.make(this.file.other!);
-    });
+      this.current = s; this.next = null; this.other = none ? null : this.make(at); if (none) await this.wipe(at);
+    }).finally(() => { this.switching = false; });
   }
+  private switching = false;
+  /** It was removed, so there is nothing to come back to. */
+  private async empty(s: SlackService): Promise<boolean> { const e = await s.elsewhereToo(); return !await s.line.person() && !await s.line.connected() && !!e && !e.app && !e.relay; }
   /** Says it in its chat and stops. From here to the file being written the next start still uses this one. */
-  private async leave(s: SlackService, words: string): Promise<Left> {
+  private async leave(s: SlackService, words: string): Promise<Was> {
     const people = await s.teammates();
     await s.goQuiet(words); this.o.at?.("said");
     await s.stop(); this.warm.delete(this.file.current); this.o.at?.("stopped");
@@ -114,7 +144,7 @@ export class Apps {
   /** Couldn't be written: the one that just stopped goes on. */
   private async switch(f: File): Promise<void> { try { await this.write(f); } catch (error) { await (this.current = this.make(this.file.current)).start(); throw error; } }
 
-  async do(what: AppsDo): Promise<void> {
+  async do(what: AppsDo, how: { anyway?: boolean; id?: string } = {}): Promise<void> {
     if (!await this.hold()) throw new Error(RESTARTS);
     return this.run(async () => {
       const f = this.file;
@@ -127,8 +157,7 @@ export class Apps {
         }
         case "drop": {
           if (f.next === null || !this.next) return;
-          if ((await this.next.setup()).share.state !== "none") throw new Error("Stop and delete its relay first.");
-          await this.next.stop(); await this.next.throwAway();
+          await this.removed(this.next); await this.next.stop();
           await this.write({ ...f, next: null }); this.next = null;
           await this.wipe(f.next); return;
         }
@@ -145,19 +174,27 @@ export class Apps {
             throw new Error("Slack says that this app is gone, so Paseo stays with the one you use now.");
           }
           if (this.stopped) throw new Error(RESTARTS);
-          const left = await this.leave(this.current, "Your other Paseo app answers from now on, in its own chat. This one is quiet: what you write here reaches nobody.");
+          const none = await this.empty(this.current);
+          const left = await this.leave(this.current, "Your other Paseo app answers from now on, in its own chat. This one isn't used now: what you write here reaches nobody.");
           const { back, people: _were, gone: _gone, ...rest } = f;
-          try { await this.switch({ ...rest, current: f.other, other: f.current, ...left, ...(back ? {} : { back: true as const }) }); } catch (error) { await this.rest(to, f.other); throw error; }
+          try { await this.switch(none ? { ...rest, current: f.other, other: null } : { ...rest, current: f.other, other: f.current, ...left, ...(back ? {} : { back: true as const }) }); } catch (error) { await this.rest(to, f.other); throw error; }
           this.o.at?.("switched");
-          this.current = to; this.other = this.make(this.file.other!); return;
+          this.current = to; this.other = none ? null : this.make(this.file.other!); if (none) await this.wipe(f.current); return;
         }
         case "keep": {
           if (f.other === null || !this.other) return;
           const gone = this.other, { back: _back, people: _people, gone: _gone, ...rest } = f;
           // Forgotten first: a start in between finds one app, and at most a folder nobody uses.
+          await this.note(gone, !!f.gone);
           await this.write({ ...rest, other: null }); this.other = null;
           await gone.throwAway(); await this.wipe(f.other); return;
         }
+        case "remove": {
+          await this.still(this.current);
+          if (!how.anyway) await this.current.takeOut();
+          return this.removed(this.current);
+        }
+        case "left-gone": return this.setLeft(all => all.filter(x => x.id !== how.id));
       }
     });
   }
@@ -171,16 +208,19 @@ export class Apps {
 
   async view(fresh = false): Promise<PageView> {
     const v = await this.current.setup(fresh), next = await this.next?.setup() ?? null;
-    return { ...v, beside: { next, other: await this.otherView(), can: await this.can(), switching: !!this.going } };
+    return { ...v, beside: { next, other: await this.otherView(), can: await this.can(), switching: this.switching }, left: (await this.lefts()).map(x => ({ id: x.id, team: x.team, app: x.app && appPage(x.app), relay: x.relay && { name: x.relay.script, page: workerPage(x.relay) } })) };
   }
   private async otherView(): Promise<OtherView | null> {
     if (!this.other) return null;
     const { app, team } = await this.other.line.info(), at = await this.other.share.there();
-    return { gone: !!this.file.gone, people: at ? this.file.people ?? null : 0, newer: !!this.file.back, team: team?.name ?? null, page: `https://api.slack.com/apps${app ? `/${app}` : ""}`, relay: at && { name: at.script, page: workerPage(at) } };
+    return { gone: !!this.file.gone, people: at ? this.file.people ?? null : 0, newer: !!this.file.back, team: team?.name ?? null, page: appPage(app), relay: at && { name: at.script, page: workerPage(at) } };
   }
   /** For the one that is being set up. */
   async actNext(a: ActInput): Promise<void> { if (!this.next) throw new Error("No new app is being set up."); return this.next.act(a); }
 }
+const appPage = (app: string | null) => `https://api.slack.com/apps${app ? `/${app}` : ""}`;
+/** Nobody has more to delete. */
+const LEFT_MOST = 10;
 /** As long as somebody waits who pressed Go back to it. */
 const ASK_MOST_MS = 8_000;
 const RESTARTS = "Paseo is restarting this plugin. Try again in a moment.";

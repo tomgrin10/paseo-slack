@@ -21,7 +21,7 @@ export const relayPeople = z.object({ people: z.array(said.extend({ owner: z.boo
 /** This computer in a team's app, behind a relay (docs/relay.md). `why`: the last message that was thrown away, and why. */
 export const relayView = z.object({
   state: z.enum(["off", "connecting", "joining", "is-this-you", "waiting-for-ok", "connected", "removed", "refused"]), host: z.string(), owner: z.boolean(), /** Came with a link instead of the line. */ invited: z.boolean(),
-  code: z.string().nullable(), account: z.string().nullable(), accountUrl: z.string().nullable(), thrownAway: z.number(), why: z.string().nullable(), lastError: z.string().nullable(),
+  code: z.string().nullable(), account: z.string().nullable(), accountUrl: z.string().nullable(), thrownAway: z.number(), why: z.string().nullable(), lastError: z.string().nullable(), /** Somebody else runs it: who, and whether Slack says so or only the link this computer came with. Null: that isn't known, or it is one's own. */ admin: z.object({ name: z.string(), signed: z.boolean() }).nullable(),
   /** The owner's computer only. Null: not the owner's, or the relay didn't say. */
   team: z.object({
     people: z.array(member.extend({ owner: z.boolean(), connected: z.boolean(), url: z.string(), /** Whose computer it is, as Slack signed it. Null: they came with a code. */ person: z.string().nullable(), /** Let in here, and the relay doesn't name it. */ unnamed: z.boolean() })),
@@ -100,8 +100,11 @@ export const otherView = z.object({
   /** Its relay, when it was run from here: the name, and where it is deleted. */ relay: z.object({ name: z.string(), page: z.string() }).nullable(),
 });
 export type OtherView = z.infer<typeof otherView>;
+/** Removed here, and still at Slack or Cloudflare until the person has deleted it there (server/apps.ts). */
+export const leftView = z.object({ id: z.string(), team: z.string().nullable(), app: z.string().nullable(), relay: z.object({ name: z.string(), page: z.string() }).nullable() });
+export type LeftView = z.infer<typeof leftView>;
 /** The app in use, and the ones beside it. `can`: another one can be set up beside it. `switching`: the other one takes over now. */
-export const pageView = setupView.extend({ beside: z.object({ next: setupView.nullable(), other: otherView.nullable(), can: z.boolean(), switching: z.boolean() }) });
+export const pageView = setupView.extend({ beside: z.object({ next: setupView.nullable(), other: otherView.nullable(), can: z.boolean(), switching: z.boolean() }), left: z.array(leftView) });
 export type PageView = z.infer<typeof pageView>;
 export const setupRpc = defineRpc({ name: "slack.setup", input: z.object({ fresh: z.boolean().optional() }), output: pageView });
 export const pasteRpc = defineRpc({ name: "slack.paste", input: z.object({ box: z.enum(["app", "bot"]), text: z.string().max(1000).nullable() }), output: z.object({ answer: pasteAnswer.nullable(), view: pageView }) });
@@ -165,7 +168,7 @@ export const sayWhoRpc = defineRpc({ name: "slack.say-who", input: z.object({}),
 export const actRpc = defineRpc({ name: "slack.act", input: actInput, output: pageView });
 /** The same for the app that is being set up beside the one in use. */
 export const actNextRpc = defineRpc({ name: "slack.act-next", input: actInput, output: pageView });
-/** begin: set another app up beside this one. drop: not after all. other: use the one that isn't in use now. keep: this one works, forget the other. */
-export const appsDo = z.enum(["begin", "drop", "other", "keep"]);
+/** begin: set another app up beside this one. drop: not after all. other: use the one that isn't in use now. keep: this one works, forget the other. remove: the one in use goes, with everybody in it, or the setup of the first one is stopped. left-gone: what was left of a removed one at Slack and Cloudflare is deleted. */
+export const appsDo = z.enum(["begin", "drop", "other", "keep", "remove", "left-gone"]);
 export type AppsDo = z.infer<typeof appsDo>;
-export const appsRpc = defineRpc({ name: "slack.apps", input: z.object({ do: appsDo }), output: pageView });
+export const appsRpc = defineRpc({ name: "slack.apps", input: z.object({ do: appsDo, /** remove: also while somebody couldn't be taken out. */ anyway: z.boolean().optional(), /** left-gone: which one. */ id: z.string().max(80).optional() }), output: pageView });
