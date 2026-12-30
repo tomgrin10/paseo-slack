@@ -1,8 +1,8 @@
 name: Publish to npm
 
 # The steps live in paseo-plugin-kit's reusable workflow. npm's trusted publisher still names this
-# file (publish-npm.yml), since npm checks the calling workflow. Bump the tag together with the
-# paseo-plugin-kit devDependency.
+# file (publish-npm.yml), since npm checks the calling workflow. The tag below decides the rules of a
+# release, also npm's tag: a beta goes to `latest` until there is a stable version, then to `beta`.
 on:
   push:
     tags:
@@ -21,6 +21,6 @@ permissions:
 
 jobs:
   publish:
-    uses: tomgrin10/paseo-plugin-kit/.github/workflows/publish-npm.yml@v0.5.0
+    uses: tomgrin10/paseo-plugin-kit/.github/workflows/publish-npm.yml@v0.5.1-beta.8
     with:
       tag: ${{ inputs.tag || github.ref_name }}
