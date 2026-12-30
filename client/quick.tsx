@@ -17,6 +17,12 @@ export function useLong(on: boolean, ms: number): boolean {
   useEffect(() => { setLong(false); if (!on) return; const timer = setTimeout(() => setLong(true), ms); return () => clearTimeout(timer); }, [on, ms]);
   return long;
 }
+/** Whole minutes until then, counted on while the page is open. 0: it is over. */
+export function useMinutes(until: number | null): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { if (until === null) return; setNow(Date.now()); const timer = setInterval(() => setNow(Date.now()), 5_000); return () => clearInterval(timer); }, [until]);
+  return until === null ? 0 : Math.max(0, Math.ceil((until - now) / 60_000));
+}
 function Wait({ kit, words, usual, late }: { kit: Kit; words: string; usual: string; late: string | null }) {
   return <View style={{ gap: 6 }}><Busy kit={kit} words={words} />{late ? <Warning kit={kit} testID="slack-quick-late" words={`This takes longer than usual. ${late}`} /> : <Text style={kit.t.meta}>{usual}</Text>}</View>;
 }
@@ -35,19 +41,19 @@ export function Quick({ hello, onHand, now, ...p }: Page & { /** The new app bes
     </Card></SettingsSection>
     {v.share.gone && <Gone kit={kit} />}
     {v.share.keyLeft && !q?.again && <View style={{ marginBottom: 20 }}><KeyLeft {...p} /></View>}
-    {(step === "none" || step === "key") && <View style={{ ...row, marginBottom: 20 }}><Button theme={theme} compact={compact} kind="ghost" icon="ChevronRight" title="Do it by hand" onPress={onHand} testID="slack-quick-hand" /></View>}
+    {(step === "none" || step === "key") && <View style={{ ...row, marginBottom: 12 }}><Button theme={theme} compact={compact} kind="ghost" icon="ChevronRight" title="Do it by hand" onPress={onHand} testID="slack-quick-hand" /></View>}
   </>;
 }
 
 /** One line above the steps: what to do now. Whoever comes back later doesn't know where they were. */
 export const Now = ({ kit, words }: { kit: Kit; words: string }) => <View testID="slack-now" style={{ gap: 2 }}><Text style={kit.t.meta}>Do this now</Text><Text style={{ ...kit.t.label, fontSize: 15, lineHeight: 21 }}>{words}</Text></View>;
 const NOTHING = "Nothing. The next step opens by itself.";
-export function nowWords(v: Page["v"], short: boolean): string {
+export function nowWords(v: Page["v"], short: boolean, /** Of the hour to claim it. */ left: number): string {
   const q = v.share.quick, s = v.share.state;
   if (v.relay) return "Say hello to the app in Slack.";
   if (short && q) switch (q.step) {
     case "making": case "starting": return NOTHING;
-    case "claim": return q.claim ? "Open Cloudflare and claim the relay there. Then come back and press \"Yes, it's there\"." : "Look in your Cloudflare account whether the relay is there. Then press Yes or No.";
+    case "claim": return q.claim && left ? "Open Cloudflare and claim the relay there. Then come back and press \"Yes, it's there\"." : "The hour is over. Press No and set it up again. Only if you did claim it, press \"Yes, it's there\".";
     case "key": return q.again ? "Press Try again." : "Get a key from Slack and paste it below.";
     case "allow": return q.busy || !q.allow ? NOTHING : "Open Slack and press Allow there.";
   }
@@ -55,16 +61,15 @@ export function nowWords(v: Page["v"], short: boolean): string {
 }
 
 function Relay({ kit, v, act }: Page) {
-  const { t, theme, compact } = kit, { share } = v, q = share.quick, link = useRpc(claimLinkRpc), [url, setUrl] = useState<string | null>(null), waits = q?.step === "claim" && q.claim, long = useLong(q?.step === "making", 4 * 60_000);
+  const { t, theme, compact } = kit, { share } = v, q = share.quick, link = useRpc(claimLinkRpc), [url, setUrl] = useState<string | null>(null), waits = q?.step === "claim" && q.claim, long = useLong(q?.step === "making", 4 * 60_000), left = useMinutes(q?.step === "claim" ? q.until : null), still = waits && left > 0;
   // Asked for once and kept only here, so the press opens it at once.
   useEffect(() => { let on = true; setUrl(null); if (waits) void link({}).then(r => { if (on) setUrl(r.url); }, () => undefined); return () => { on = false; }; }, [waits]);
   if (q?.step === "making") return <Wait kit={kit} words="Making the relay" usual="That usually takes about a minute: Cloudflare gives this computer something to work out first. You can leave this page." late={long ? "This computer may be busy. After ten minutes it stops by itself, and says so here." : null} />;
   if (q?.step === "starting") return <Wait kit={kit} words={share.answered || !share.late ? "It is yours. Waiting until Slack can find it too" : "It is yours. Waiting for its address to answer"} usual="That usually takes 1 to 2 minutes, because the address is new. Then the next step opens by itself." late={share.late && `${share.late.problem} ${share.late.fix}`} />;
   if (q?.step === "claim") {
-    const left = Math.max(1, Math.ceil((q.until! - Date.now()) / 60_000));
     return <>
-      <Text style={t.body}>{q.claim ? `The relay is there, but it isn't yours yet. Open Cloudflare, sign in or make a free account, and claim it. Otherwise Cloudflare deletes it in ${left === 1 ? "a minute" : `${left} minutes`}.` : "The hour is over. If you didn't claim the relay, Cloudflare has deleted it."}</Text>
-      {q.claim && <View style={row}><Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title="Open Cloudflare" disabled={!url} onPress={() => { if (url) open(url); }} testID="slack-quick-keep" /></View>}
+      <Text style={t.body}>{still ? `The relay is there, but it isn't yours yet. Open Cloudflare, sign in or make a free account, and claim it. Otherwise Cloudflare deletes it in ${left === 1 ? "a minute" : `${left} minutes`}.` : "The hour is over. If you didn't claim the relay, Cloudflare has deleted it."}</Text>
+      {still && <View style={row}><Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title="Open Cloudflare" disabled={!url} onPress={() => { if (url) open(url); }} testID="slack-quick-keep" /></View>}
       <View style={{ gap: 8 }}>
         <View style={{ gap: 2 }}><Text style={t.label}>Does Cloudflare show it in your account?</Text><Text style={t.meta}>If it didn't work, or Cloudflare says that somebody has it already, press No. Then this one is thrown away, and you make a new one.</Text></View>
         <View style={row}>

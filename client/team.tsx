@@ -9,7 +9,7 @@ import { Create } from "./create";
 import { Button, errorText } from "./kit";
 import { Busy, Card, Code, day, Lines, Link, open, row, Step, Warning, type Kit } from "./parts";
 import { AsksWithLink, InviteLink, TheirOk, TRUST, WhoYouAre } from "./invite";
-import { KeyLeft, Now, nowWords, Quick } from "./quick";
+import { KeyLeft, Now, nowWords, Quick, useMinutes } from "./quick";
 import { Back, Secret, useSend } from "./send";
 import type { Page } from "./settings";
 
@@ -101,11 +101,11 @@ export function Share({ onBack, ...p }: Page & { onBack: () => void }) {
   const short = share.quick ? !(hand && share.quick.step === "key") : share.state === "none" && !hand;
   const there = share.state === "app" || share.state === "done", at = !there ? 1 : r && !keys ? 4 : !made && !r ? 2 : 3, badSecret = r?.why === "signature" && r.state === "joining";
   const gone = (yes: boolean) => { went = yes; setMade(yes); };
-  const stopping = share.state !== "none" && share.state !== "making" && <View style={{ gap: 12, marginBottom: 20 }}>
+  const stopping = share.state !== "none" && share.state !== "making" && <View style={{ gap: 12, marginBottom: 12 }}>
     <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={stop ? "ChevronDown" : "ChevronRight"} title="Stop and delete the relay" onPress={() => setStop(!stop)} testID="slack-share-stop-fold" /></View>
     {stop && <Card kit={kit} testID="slack-share-stop"><StopSharing {...p} /></Card>}
   </View>;
-  const now = p.next ? nowWords(v, short) : null;
+  const q = share.quick, left = useMinutes(p.next && q?.step === "claim" ? q.until : null), now = p.next ? nowWords(v, short, left) : null;
   if (short) return <>
     <Quick {...p} now={now} hello={<SayHello {...p} />} onHand={() => setHand(true)} />
     {share.state === "none" ? <Back kit={kit} onBack={onBack} /> : share.quick?.step !== "claim" && stopping}

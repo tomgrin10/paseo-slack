@@ -54,7 +54,7 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const beside: Beside = { v, on: (id, what) => ({ ...pressed(doing, id), onPress: () => change.mutate({ apps: what, id }) }) }, next = v.beside.next;
   const again = async () => { try { onView(await read({ fresh: true })); } catch (error) { toast.error(errorText(error)); } };
   const inUse = v.move.state === "moving" || v.move.state === "returning" ? <Moving {...p} /> : v.connected && !joining(v) && !v.join ? <Connected {...p} beside={beside} /> : <><SetUp {...p} again={again} /><Other kit={kit} beside={beside} /></>;
-  if (next || v.beside.switching) return <View style={{ gap: 20 }}><SettingUp page={{ ...p, v: next ?? v, next: true, act: { run: nextRun, doing, on: (id, a) => ({ ...pressed(doing, id), onPress: () => nextRun(a, id) }) } }} beside={beside} status={<Status kit={kit} v={v} />}>{inUse}</SettingUp></View>;
+  if (next || v.beside.switching) return <View><SettingUp page={{ ...p, v: next ?? v, next: true, act: { run: nextRun, doing, on: (id, a) => ({ ...pressed(doing, id), onPress: () => nextRun(a, id) }) } }} beside={beside} status={<Status kit={kit} v={v} />}>{inUse}</SettingUp></View>;
   return <View style={{ gap: 20 }}>{inUse}</View>;
 }
 

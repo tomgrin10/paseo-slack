@@ -27,4 +27,4 @@ export function Secret({ kit, label, shape, value, onChange, onSubmit, busy = fa
       style={[fieldStyle(kit), wrong ? { borderColor: kit.theme.colors.statusDanger } : null]} /></View>
   </View>;
 }
-export const Back = ({ kit, onBack }: { kit: Kit; onBack: () => void }) => <View style={{ ...row, marginBottom: 20 }}><Button theme={kit.theme} compact={kit.compact} kind="ghost" icon="ChevronLeft" title="Back" onPress={onBack} testID="slack-team-back" /></View>;
+export const Back = ({ kit, onBack }: { kit: Kit; onBack: () => void }) => <View style={{ ...row, marginBottom: 12 }}><Button theme={kit.theme} compact={kit.compact} kind="ghost" icon="ChevronLeft" title="Back" onPress={onBack} testID="slack-team-back" /></View>;
