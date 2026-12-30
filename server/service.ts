@@ -403,6 +403,8 @@ export class SlackService {
     await this.clear();
     return left;
   }
+  /** Back to the choice where the relay goes, before it is theirs and answers. What may still be at Cloudflare. */
+  async goBack(): Promise<{ account: string; script: string } | null> { this.quick.forget(); this.own = false; return this.share.drop(); }
   /** Whether its person is in: from here on it can be the one that is used. */
   async ready(): Promise<boolean> { return this.link.joined() && !!await this.line.person(); }
   /** Whether Slack still has this app, asked while it runs. Null: nobody could say in time. */
@@ -748,7 +750,7 @@ export class SlackService {
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
         why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
       code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, answersCount: this.theirs(i.relay) && c?.kind === "plugin" ? !!p?.counts : null, menu: there(p?.menu ?? null), offers: list,
-      join, relay, share: { quick, invite, from: invite ? await this.door.from(await this.ownerName()) : null, runBy: await this.door.who(), crowded: this.door.crowded(), keyLeft: await this.quick.keyLeft(), gone: sh.gone, unheard: sh.unheard, install: sh.app && appPages(sh.app.id).install, state: sh.state, tokenLink: TOKEN_LINK, tokensPage: TOKENS_PAGE, host: sh.host, late: sh.late, answered: sh.answered, slack: this.fromSlack(sh.heard), quiet: sh.state === "app" && relay?.state === "joining" && !!this.link.codeAt() && (this.o.now ?? Date.now)() - this.link.codeAt()! > QUIET_MS, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], naming: sh.trouble?.naming ?? null, own: this.own, runsIn: sh.runsIn, createLink: sh.address && createLink(name, true, sh.address), manifest: sh.address && manifestText(name, true, sh.address), update: await this.share.newer(this.asking.version) }, homeOff: on && !!p && this.homeTab.off() && (!i.relay || !!relay?.owner), menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
+      join, relay, share: { quick, invite, from: invite ? await this.door.from(await this.ownerName()) : null, runBy: await this.door.who(), crowded: this.door.crowded(), keyLeft: await this.quick.keyLeft(), gone: sh.gone, claimUntil: sh.claimUntil, unheard: sh.unheard, install: sh.app && appPages(sh.app.id).install, state: sh.state, tokenLink: TOKEN_LINK, tokensPage: TOKENS_PAGE, host: sh.host, late: sh.late, answered: sh.answered, slack: this.fromSlack(sh.heard), quiet: sh.state === "app" && relay?.state === "joining" && !!this.link.codeAt() && (this.o.now ?? Date.now)() - this.link.codeAt()! > QUIET_MS, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], naming: sh.trouble?.naming ?? null, own: this.own, runsIn: sh.runsIn, createLink: sh.address && createLink(name, true, sh.address), manifest: sh.address && manifestText(name, true, sh.address), update: await this.share.newer(this.asking.version) }, homeOff: on && !!p && this.homeTab.off() && (!i.relay || !!relay?.owner), menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
     };
   }
   private async joining(): Promise<SetupView["join"]> {
@@ -881,7 +883,8 @@ export class SlackService {
       case "share": await this.free(); this.quickly = this.own = !!a.short; await this.share.make(a.token.trim(), a.account ?? null, { short: a.short, naming: a.naming }); void this.during(this.share.idle()); return;
       case "share-leave": this.share.leave(); return;
       case "quick-start": await this.free(); this.quickly = true; this.own = false; await this.share.makeQuick(); void this.during(this.share.idle()); return;
-      case "quick-claimed": if (!a.yes) this.quick.forget(); return this.share.claimed(a.yes);
+      case "quick-claimed": if (!a.yes) { this.quick.forget(); this.own = !!a.own; } return this.share.claimed(a.yes);
+      case "quick-claim-sure": return this.share.sure();
       case "quick-app": return this.quick.makeApp(a.key);
       case "quick-again": return this.quick.makeApp(null);
       case "quick-key-gone": return this.quick.keyGone();

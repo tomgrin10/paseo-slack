@@ -4,7 +4,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { claimLinkRpc } from "../shared/setup.ts";
 import { Button } from "./kit";
 import { Busy, Lines, Link, open, row, Warning, type Kit } from "./parts";
-import { Stage } from "./places";
+import { Stage, type P } from "./places";
 import { Secret, useSend } from "./send";
 import type { Page } from "./settings";
 import { choosing, WhereItRuns } from "./where";
@@ -28,38 +28,80 @@ function Wait({ kit, words, usual, late }: { kit: Kit; words: string; usual: str
   return <View style={{ gap: 6 }}><Busy kit={kit} words={words} />{late ? <Warning kit={kit} testID="slack-quick-late" words={`This takes longer than usual. ${late}`} /> : <Text style={kit.t.meta}>{usual}</Text>}</View>;
 }
 
-export function Quick({ hello, onHand, back, section, ...p }: Page & { section: string; /** The code, when Slack didn't say who they are. */ hello: ReactNode; onHand: () => void; /** Before anything is begun. */ back: ReactNode }) {
-  const { kit, v } = p, { t, theme, compact } = kit, q = v.share.quick, step = q?.step ?? "none", left = useMinutes(q?.step === "claim" ? q.until : null);
+/** Before the relay is theirs and answers: back to the choice between a new free account and one they have. Nothing to agree to first. */
+export function GoBack({ kit, apps, onPress }: Pick<P, "kit" | "apps"> & { onPress?: () => void }) {
+  const on = apps.on("slack-quick-back", "back");
+  return <Button theme={kit.theme} compact={kit.compact} kind="ghost" icon="ChevronLeft" title="Go back" {...on} onPress={() => { onPress?.(); on.onPress(); }} testID="slack-quick-back" />;
+}
+/** What Go back leaves there, and why it didn't work. */
+export function GoBackWords({ kit, v, apps }: Pick<P, "kit" | "v" | "apps">) {
+  const wrong = apps.wrong?.id === "slack-quick-back" ? apps.wrong.words : null;
+  return <>{v.share.state === "starting" && v.share.quick?.step !== "claim" && <Text style={kit.t.meta} testID="slack-quick-back-words">If you go back now, this relay stays in your Cloudflare account until you delete it. "Still to do" on this page then shows you where.</Text>}
+    {wrong && <Warning kit={kit} tone="danger" testID="slack-quick-back-wrong" words={wrong} />}</>;
+}
+
+export function Quick({ hello, onHand, back, section, apps, ...p }: Page & Pick<P, "apps"> & { section: string; /** The code, when Slack didn't say who they are. */ hello: ReactNode; onHand: () => void; /** Before anything is begun. */ back: ReactNode }) {
+  const { kit, v } = p, { t, theme, compact } = kit, q = v.share.quick, step = q?.step ?? "none", left = useMinutes(q?.step === "claim" ? q.until : null), [no, setNo] = useState(false);
+  useEffect(() => { if (step !== "claim") setNo(false); }, [step]);
   const hand = <Button theme={theme} compact={compact} kind="ghost" title="Do it by hand" onPress={onHand} testID="slack-quick-hand" />;
   if (step === "key") return <Stage kit={kit} section={section} n={2} of={3} title="Get a key from Slack" testID="slack-quick-2" foot={hand}><Key {...p} /></Stage>;
   if (step === "allow") return <Stage kit={kit} section={section} n={3} of={3} title="Allow the app in Slack" waits={!!q!.busy} testID="slack-quick-3"><Allow {...p} /></Stage>;
   if (step === "hello") return <Stage kit={kit} section={section} n={4} of={4} title="Say hello" testID="slack-quick-4">{hello}</Stage>;
   const waits = step === "making" || step === "starting", asked = !!v.share.naming || v.share.accounts.length > 0, title = step === "none" || step === "making" ? "Put the relay on Cloudflare" : step === "starting" ? "Waiting for the relay" : q!.claim && left ? "Claim the relay at Cloudflare" : "The hour is over";
-  return <Stage kit={kit} section={section} n={1} of={3} title={title} waits={waits} testID="slack-quick-1" foot={step === "none" && !asked ? <>{back}{hand}</> : undefined}>
+  return <Stage kit={kit} section={section} n={1} of={3} title={title} waits={waits} testID="slack-quick-1" foot={step === "claim" && no ? undefined : step !== "none" ? <GoBack kit={kit} apps={apps} /> : !asked ? <>{back}{hand}</> : undefined}>
     {step === "none" && !asked && <Text style={t.body}>Your team writes to one Slack app, and each message goes to the Paseo of whoever wrote it. As its owner you can read what your team writes to the app, and the messages they use its menu on.</Text>}
-    {choosing(v) ? <WhereItRuns {...p} /> : <Relay {...p} left={left} />}</Stage>;
+    {choosing(v) ? <WhereItRuns {...p} /> : <Relay {...p} left={left} no={no} setNo={setNo} />}<GoBackWords kit={kit} v={v} apps={apps} /></Stage>;
 }
 
-function Relay({ kit, v, act, left }: Page & { /** Of the hour to claim it. */ left: number }) {
-  const { t, theme, compact } = kit, { share } = v, q = share.quick, link = useRpc(claimLinkRpc), [url, setUrl] = useState<string | null>(null), waits = q?.step === "claim" && q.claim, long = useLong(q?.step === "making", 4 * 60_000), still = waits && left > 0;
-  // Asked for once and kept only here, so the press opens it at once.
-  useEffect(() => { let on = true; setUrl(null); if (waits) void link({}).then(r => { if (on) setUrl(r.url); }, () => undefined); return () => { on = false; }; }, [waits]);
+/** Cloudflare's claim page. Asked for once and kept only here, so the press opens it at once. */
+function useClaim(on: boolean, next?: true): string | null {
+  const link = useRpc(claimLinkRpc), [url, setUrl] = useState<string | null>(null);
+  useEffect(() => { let here = true; setUrl(null); if (on) void link({ next }).then(r => { if (here) setUrl(r.url); }, () => undefined); return () => { here = false; }; }, [on, next]);
+  return url;
+}
+const minutes = (left: number): string => left === 1 ? "a minute" : `${left} minutes`;
+
+function Relay({ kit, v, act, left, next, no, setNo }: Page & { /** Of the hour to claim it. */ left: number; /** They said No: what they can do. With that they are at the choice already, so nothing else goes back to it. */ no: boolean; setNo: (no: boolean) => void }) {
+  const { t, theme, compact } = kit, { share } = v, q = share.quick, waits = q?.step === "claim" && q.claim, url = useClaim(waits, next), long = useLong(q?.step === "making", 4 * 60_000), still = waits && left > 0;
   if (q?.step === "making") return <Wait kit={kit} words="Making the relay" usual="That usually takes about a minute: Cloudflare gives this computer something to work out first. You can leave this page." late={long ? "This computer may be busy. After ten minutes it stops by itself, and says so here." : null} />;
   if (q?.step === "starting") return <Wait kit={kit} words={share.answered || !share.late ? "It is yours. Waiting until Slack can find it too" : "It is yours. Waiting for its address to answer"} usual="That usually takes 1 to 2 minutes, because the address is new. Then the next step opens by itself." late={share.late && `${share.late.problem} ${share.late.fix}`} />;
-  if (q?.step === "claim") {
-    return <>
-      <Text style={t.body}>{still ? `The relay is the small program that passes the messages on. It is there, but it isn't yours yet. Open Cloudflare, sign in or make a free account, and claim it. Otherwise Cloudflare deletes it in ${left === 1 ? "a minute" : `${left} minutes`}.` : "If you didn't claim the relay, Cloudflare has deleted it: press No and set it up again. Only if you did claim it, press \"Yes, it's there\"."}</Text>
-      {still && <View style={row}><Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title="Open Cloudflare" disabled={!url} onPress={() => { if (url) open(url); }} testID="slack-quick-keep" /></View>}
-      <View style={{ gap: 8 }}>
-        <View style={{ gap: 2 }}><Text style={t.label}>Does Cloudflare show it in your account?</Text><Text style={t.meta}>If it didn't work, or Cloudflare says that somebody has it already, press No. Then this one is thrown away, and you make a new one.</Text></View>
-        <View style={row}>
-          <Button theme={theme} compact={compact} title="Yes, it's there" {...act.on("slack-quick-claimed", { do: "quick-claimed", yes: true })} testID="slack-quick-claimed" />
-          <Button theme={theme} compact={compact} title="No" {...act.on("slack-quick-not-claimed", { do: "quick-claimed", yes: false })} testID="slack-quick-not-claimed" />
-        </View>
+  if (q?.step !== "claim") return null;
+  const page = still && <View style={row}><Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title="Open Cloudflare" disabled={!url} onPress={() => { if (url) open(url); }} testID="slack-quick-keep" /></View>;
+  const yes = (title: string) => <Button theme={theme} compact={compact} title={title} {...act.on("slack-quick-claimed", { do: "quick-claimed", yes: true })} testID="slack-quick-claimed" />;
+  // Nothing is thrown away before they chose what comes instead.
+  if (no) return <View testID="slack-quick-no" style={{ gap: 14 }}>
+    {still && <><Text style={t.body}>{`Press Claim once more first: open Cloudflare again here, also if it said that something went wrong. The relay is kept for you for ${left === 1 ? "one more minute" : `${left} more minutes`}.`}</Text>
+      {page}<View style={row}>{yes("Now it's there")}</View></>}
+    <View style={{ gap: 8 }}>
+      <View style={{ gap: 2 }}><Text style={t.label}>{still ? "It still doesn't work?" : "What do you want to do?"}</Text>
+        <Text style={t.meta}>{`With a Cloudflare account that you have already, there is nothing to claim: you make a token there and paste it here. Or make a new relay and claim that one.${still ? " Either way, Paseo throws this one away." : ""}`}</Text></View>
+      <View style={row}>
+        <Button theme={theme} compact={compact} title="Use an account I have" {...act.on("slack-quick-no-own", { do: "quick-claimed", yes: false, own: true })} testID="slack-quick-no-own" />
+        <Button theme={theme} compact={compact} title="Make a new relay" {...act.on("slack-quick-not-claimed", { do: "quick-claimed", yes: false })} testID="slack-quick-not-claimed" />
       </View>
-    </>;
-  }
-  return null;
+    </View>
+    <View style={{ ...row, marginLeft: -8 }}><Button theme={theme} compact={compact} kind="ghost" icon="ChevronLeft" title="Back" onPress={() => setNo(false)} testID="slack-quick-no-back" /></View>
+  </View>;
+  return <>
+    <Text style={t.body}>{still ? `The relay is the small program that passes the messages on. It is there, but it isn't yours yet. Open Cloudflare, sign in or make a free account, and claim it. Otherwise Cloudflare deletes it in ${minutes(left)}.` : "If you didn't claim the relay, Cloudflare has deleted it: press No. Only if you did claim it, press \"Yes, it's there\"."}</Text>
+    {page}
+    <View style={{ gap: 8 }}>
+      <View style={{ gap: 2 }}><Text style={t.label}>Does Cloudflare show it in your account?</Text>{still && <Text style={t.meta}>If something went wrong there, or Cloudflare says that somebody has it already, press No. You then see what you can do.</Text>}</View>
+      <View style={row}>{yes("Yes, it's there")}<Button theme={theme} compact={compact} title="No" disabled={act.doing !== null} onPress={() => setNo(true)} testID="slack-quick-no-open" /></View>
+    </View>
+  </>;
+}
+
+/** They said yes. Until the hour is over they can go back to Cloudflare's page, if they hadn't claimed it after all. */
+export function ClaimLater({ kit, until, act, next }: Pick<Page, "kit" | "act" | "next"> & { until: number }) {
+  const { t, theme, compact } = kit, left = useMinutes(until), url = useClaim(true, next);
+  return <View style={{ gap: 10 }} testID="slack-claim-later">
+    <Text style={t.meta}>{left ? `Does Cloudflare show the relay in your account? Then all is well. If not, open its claim page again and press Claim. Otherwise Cloudflare deletes the relay in ${minutes(left)}, and nothing arrives from Slack any more.` : "The hour is over."}</Text>
+    <View style={row}>
+      <Button theme={theme} compact={compact} icon="ExternalLink" title="Open the claim page" disabled={!url || !left} onPress={() => { if (url) open(url); }} testID="slack-claim-later-open" />
+      <Button theme={theme} compact={compact} title="It's in my account" {...act.on("slack-claim-sure", { do: "quick-claim-sure" })} testID="slack-claim-sure" />
+    </View>
+  </View>;
 }
 
 function Key(p: Page) {

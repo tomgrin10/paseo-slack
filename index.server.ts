@@ -31,7 +31,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(actNextRpc, async input => { await apps.actNext(input); return apps.view(); });
   server.handle(appsRpc, async input => { await apps.do(input.do, input); return apps.view(); });
 
-  server.handle(claimLinkRpc, async () => ({ url: await (apps.next ?? apps.current).share.claimLink() }));
+  server.handle(claimLinkRpc, async ({ next }) => ({ url: await (next ? apps.next : apps.current)?.share.claimLink() ?? null }));
   server.handle(teamLineRpc, () => ({ line: apps.current.link.lineForTeam() }));
   server.handle(inviteLinkRpc, async () => ({ link: await apps.current.inviteLink() }));
   server.handle(sayWhoRpc, async () => ({ url: await apps.current.door.sayWho() }));

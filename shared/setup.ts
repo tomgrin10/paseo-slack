@@ -47,6 +47,7 @@ export type QuickView = z.infer<typeof quickView>;
 export const shareView = z.object({
   /** Null: by hand, or done. */ quick: quickView.nullable(), /** The key from Slack still has to be deleted there. ended: it does nothing any more. */ keyLeft: z.object({ ended: z.boolean(), /** Slack may have made an app that isn't used here. */ app: z.boolean() }).nullable(),
   /** The person said they kept it, and since Cloudflare's hour is over it doesn't answer. */ gone: z.boolean(),
+  /** After their yes: until when the page can still open Cloudflare's claim page. */ claimUntil: z.number().nullable(),
   /** Others can join with a link. Else the line is the way. */ invite: z.boolean(), /** The owner's name, as the link says it. `sure`: they wrote it, or Slack said it. Null: there is no link until they say it. */ from: z.object({ name: z.string(), sure: z.boolean() }).nullable(), /** The owner's Slack account signed in to this app: whoever gets a link sees it. */ runBy: z.string().nullable(), /** So many ask with the link that others may not get through. */ crowded: z.boolean(),
   /** done: nothing came from Slack yet, and nobody knows whether it arrives. */ unheard: z.boolean(),
   state: z.enum(["none", "making", "starting", "app", "done"]), tokenLink: z.string(), /** Where a token is deleted again. */ tokensPage: z.string(), host: z.string().nullable(), trouble: words.nullable(),
@@ -147,7 +148,8 @@ export const actInput = z.discriminatedUnion("do", [
   z.object({ do: z.literal("share-leave") }),
   // The same without a token. All five only by a person on the page: the first accepts Cloudflare's terms, and the key can change every app they have.
   z.object({ do: z.literal("quick-start") }),
-  z.object({ do: z.literal("quick-claimed"), yes: z.boolean() }),
+  z.object({ do: z.literal("quick-claimed"), yes: z.boolean(), /** With no: next they use an account they have. */ own: z.boolean().optional() }),
+  /** They looked once more, and it is theirs: the claim link isn't needed any more. */ z.object({ do: z.literal("quick-claim-sure") }),
   z.object({ do: z.literal("quick-app"), key: z.string().max(1000) }),
   z.object({ do: z.literal("quick-again") }),
   z.object({ do: z.literal("quick-key-gone") }),
@@ -165,7 +167,7 @@ export type ActInput = z.infer<typeof actInput>;
 /** The line for the team, when a person presses Copy. No view and no agent tool has it. */
 export const teamLineRpc = defineRpc({ name: "slack.team-line", input: z.object({}), output: z.object({ line: z.string().nullable() }) });
 /** Where the person keeps the relay at Cloudflare. Whoever opens it can take it: no view and no agent tool has it. */
-export const claimLinkRpc = defineRpc({ name: "slack.claim-link", input: z.object({}), output: z.object({ url: z.string().nullable() }) });
+export const claimLinkRpc = defineRpc({ name: "slack.claim-link", input: z.object({ /** Of the new app beside the one in use. */ next: z.boolean().optional() }), output: z.object({ url: z.string().nullable() }) });
 /** What to send somebody who joins. It holds no key, and the owner still says yes to each of them. */
 export const inviteLinkRpc = defineRpc({ name: "slack.invite-link", input: z.object({}), output: z.object({ link: z.string().nullable() }) });
 /** Slack's page where the owner lets Slack sign that they run this app. */
@@ -174,6 +176,6 @@ export const actRpc = defineRpc({ name: "slack.act", input: actInput, output: pa
 /** The same for the app that is being set up beside the one in use. */
 export const actNextRpc = defineRpc({ name: "slack.act-next", input: actInput, output: pageView });
 /** begin: set another app up beside this one. drop: not after all. other: use the one that isn't in use now. keep: this one works, forget the other. remove: the one in use goes, with everybody in it, or the setup of the first one is stopped. left-gone: what was left of a removed one at Slack and Cloudflare is deleted. */
-export const appsDo = z.enum(["begin", "drop", "other", "keep", "remove", "left-gone"]);
+export const appsDo = z.enum(["begin", "drop", "other", "keep", "remove", "back", "left-gone"]);
 export type AppsDo = z.infer<typeof appsDo>;
 export const appsRpc = defineRpc({ name: "slack.apps", input: z.object({ do: appsDo, /** remove: also while somebody couldn't be taken out. */ anyway: z.boolean().optional(), /** left-gone: which one. */ id: z.string().max(80).optional() }), output: pageView });

@@ -46,7 +46,7 @@ test("from one press to a teammate's line: relay, kept at Cloudflare, the app, A
   await assert.rejects(x.s.act({ do: "quick-app", key: STRONG }), /relay has to be there first/); assert.equal(x.slack.calls.length, 0, "the key went nowhere");
   assert.equal(await x.s.share.claimLink(), CLAIM);
   if (process.platform !== "win32") assert.equal((await stat(join(x.folder, "relay-place.json"))).mode & 0o777, 0o600);
-  await x.s.act({ do: "quick-claimed", yes: true }); assert.equal(await x.s.share.claimLink(), null); const afterClaim = await x.files(); for (const s of [CLAIM, TEMPORARY, "claim-token"]) assert.equal(afterClaim.includes(s), false, "gone with the yes");
+  await x.s.act({ do: "quick-claimed", yes: true }); assert.equal((await x.files()).includes(TEMPORARY), false, "gone with the yes"); assert.equal(await x.s.share.claimLink(), CLAIM, "for whoever said yes too early"); await x.s.act({ do: "quick-claim-sure" }); assert.equal(await x.s.share.claimLink(), null); const afterClaim = await x.files(); for (const s of [CLAIM, "claim-token"]) assert.equal(afterClaim.includes(s), false, "gone once they looked again");
   await x.is("key");
   await x.s.act({ do: "quick-app", key: STRONG }); await x.is("allow");
   const m = x.slack.strong.made[0]!, host = `${x.cf.script}.${x.cf.sub}.workers.dev`;
@@ -171,6 +171,19 @@ test("not kept: the relay is thrown away and made anew; after the hour nothing i
   assert.equal(v.share.createLink, null); await assert.rejects(x.s.act({ do: "quick-app", key: STRONG }), /relay has to be there/);
   // Kept in time, and back here only now.
   await x.s.act({ do: "quick-claimed", yes: true }); await x.is("key");
+});
+test("a yes too early: the claim link stays until the hour is over, only for the page, also after a restart and once everything works", async t => {
+  const x = await rig(t); await x.claimed(); const v = await x.view(); assert.ok(v.share.claimUntil! > Date.now()); assert.equal(await x.s.share.claimLink(), CLAIM); assert.equal((await x.files()).includes(TEMPORARY), false, "the token isn't kept");
+  assert.match(x.shown, /can still do it until/); await x.restart(); assert.equal(await x.s.share.claimLink(), CLAIM);
+  await x.s.act({ do: "quick-app", key: STRONG }); await x.is("allow"); await x.press(); await until("done", async () => (await x.view()).share.state === "done"); assert.equal(await x.s.share.claimLink(), CLAIM); assert.ok((await x.view()).share.claimUntil);
+  assert.equal((x.shown + x.logs.join()).includes("claim-token"), false, "never in a view, a log or an agent's answer");
+  x.ahead = HOUR + 1_000; assert.equal(await x.s.share.claimLink(), null, "also before anybody looks"); assert.equal((await x.view()).share.claimUntil, null); assert.equal((await x.files()).includes("claim-token"), false);
+});
+test("a yes after the hour keeps no link; stopping takes it away; and no with an account they have leads to that one", async t => {
+  const x = await rig(t); await x.claimed(); await x.s.act({ do: "share-stop", token: null }); assert.deepEqual([await x.s.share.claimLink(), (await x.files()).includes("claim-token")], [null, false]);
+  await x.s.act({ do: "quick-start" }); await x.is("claim"); await x.s.act({ do: "quick-claimed", yes: false, own: true }); const v = (await x.view()).share; assert.deepEqual([v.state, v.own, x.cf.all.size, await x.s.share.claimLink()], ["none", true, 1, null], "the first one is theirs, so only they can delete it");
+  await x.s.act({ do: "quick-start" }); await x.is("claim"); assert.equal((await x.view()).share.own, false); await x.s.act({ do: "quick-claimed", yes: false }); assert.equal((await x.view()).share.own, false);
+  await x.s.act({ do: "quick-start" }); await x.is("claim"); x.ahead = HOUR + 1_000; await x.s.act({ do: "quick-claimed", yes: true }); assert.deepEqual([await x.s.share.claimLink(), (await x.view()).share.claimUntil, (await x.files()).includes("claim-token")], [null, null, false]);
 });
 test("Cloudflare says no, or its answer isn't one: said in words, with nothing left behind", async t => {
   const x = await rig(t), trouble = async () => { await x.s.act({ do: "quick-start" }); await x.s.share.idle(); return (await x.view()).share; };

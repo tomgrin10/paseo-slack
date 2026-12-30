@@ -101,7 +101,8 @@ export function Shell({ kit, trail, onBack, children }: { kit: Kit; trail: Place
     // What was open is gone, and its row too: on with the first thing there.
     if (to) to.focus?.({ preventScroll: deeper }); else if (nowhere()) page?.querySelector?.('[role="button"]')?.focus?.({ preventScroll: true });
   }, [here]);
-  return <View ref={at}>
+  // Paseo's own heading comes right under it.
+  return <View ref={at} style={{ marginBottom: groups.gap }}>
     {trail.length > 0 && <View style={{ flexDirection: "row", marginBottom: 14, /* The arrow stands on the line of the headings, also in the card Paseo makes for each host. */ marginLeft: kit.compact ? -16 : -12 }}><Button theme={kit.theme} compact={kit.compact} kind="ghost" icon="ChevronLeft" title={trail.length > 1 ? TITLES[trail.at(-2)!] : "Slack settings"} onPress={onBack} testID="slack-back" /></View>}
     {children}
   </View>;

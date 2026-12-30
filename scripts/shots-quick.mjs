@@ -2,7 +2,7 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
-import { CLAIM, TEMPORARY } from "../tests/support/fake-cloudflare.ts";
+import { CLAIM, TEMPORARY, TOKEN } from "../tests/support/fake-cloudflare.ts";
 import { slackSignature, utf8 } from "../shared/relay/protocol.ts";
 import { CLIENT_SECRET, dmEvent, SIGNING, STRONG } from "../tests/support/fake-slack.ts";
 import { DANA, OWNER } from "../tests/support/team.ts";
@@ -40,11 +40,20 @@ export async function quickShots({ at: press, slack, cf, act, setup, until, chec
   await shot("quick-stop", "slack-setup", ["slack-drop-new"], press("slack-go-drop"), true); await box(first, "slack-drop-new-yes").click(); await first.waitForTimeout(500); go();
   await until("nothing left", async () => { const v = await setup(); return v.share.state === "none" && !v.share.quick && !v.left.length; }, 60_000); await box(first, "slack-ways").waitFor(); check("stopped while the relay is made: nothing is left at Cloudflare", cf.all.size === 0);
   holds(); await box(first, "slack-share-open").click(); await box(first, "slack-quick-start").click(); await step("making"); go();
+  // Go back, from every step until the relay is theirs and answers: to the choice, with nothing left over that this computer could take down.
+  const goBack = async (words, left = 0) => { await box(first, "slack-quick-back").click(); await box(first, "slack-where-own").waitFor(); const v = await setup(); check(`Go back ${words}: both accounts are to choose from`, v.share.state === "none" && await box(first, "slack-quick-start").isVisible() && v.left.length === left && cf.all.size === left); };
+  await step("claim"); await goBack("at the claim"); holds(); await box(first, "slack-quick-start").click(); await step("making"); await box(first, "slack-quick-back").click(); go(); await box(first, "slack-where-own").waitFor(); check("Go back while the relay is made: nothing is left", (await setup()).share.state === "none" && cf.all.size === 0);
+  holds(); await box(first, "slack-where-own").click(); await box(first, "slack-cf-token").fill(TOKEN); await box(first, "slack-cf-go").click(); await step("making"); await shot("quick-own-making", "slack-quick-1", ["slack-quick-1"]); await box(first, "slack-quick-back").click(); go(); await box(first, "slack-where-own").waitFor(); check("Go back while it is made in their own account: the choice, not the box for the token", await first.getByTestId("slack-cf-token").filter({ visible: true }).count() === 0 && cf.all.size === 0);
+  cf.quiet = true; await box(first, "slack-where-own").click(); await box(first, "slack-cf-token").fill(TOKEN); await box(first, "slack-cf-go").click(); await step("starting"); await shot("quick-own-starting", "slack-quick-1", ["slack-quick-1", "slack-quick-back-words"], undefined, true); await goBack("in their own account", 1); await shot("quick-back-left", "slack-ways", ["slack-setup", "slack-once"], async (page, id) => { await open(page, id); const [{ id: was }] = (await setup()).left; await id(`slack-once-${was}-show`).click(); }, true);
+  await call("slack.apps", { do: "left-gone", id: (await setup()).left[0].id }); cf.quiet = false; cf.all.clear(); await until("no line", async () => !(await setup()).left.length); await first.goto(first.url()); await box(first, "slack-share-open").click(); await box(first, "slack-quick-start").click();
   await step("claim"); await shot("quick-keep", "slack-quick-keep", ["slack-quick-1"], undefined, true);
+  await shot("quick-no", null, ["slack-quick-no"], async (_page, id) => { await id("slack-quick-no-open").click(); await id("slack-quick-no").waitFor(); });
+  await box(first, "slack-quick-no-own").click(); await box(first, "slack-cf-token").waitFor(); check("No with an account they have: the relay that waited is gone, and the box for the token is there", cf.all.size === 0);
+  await box(first, "slack-where-new").click(); await box(first, "slack-quick-start").click(); await step("claim"); await box(first, "slack-quick-no-open").click(); await box(first, "slack-quick-not-claimed").click(); await box(first, "slack-quick-start").waitFor(); await box(first, "slack-quick-start").click(); await step("claim");
   check("the claim link is only given to the page that asks for it", (await call("slack.claim-link")).url === CLAIM && !JSON.stringify(await setup()).includes(CLAIM));
   cf.quiet = true; await box(first, "slack-quick-claimed").click(); await until("kept", async () => (await setup()).share.quick?.step !== "claim");
   if ((await setup()).share.quick.step === "starting") await shot("quick-starting", "slack-quick-1", ["slack-quick-1"]);
-  cf.quiet = false; await step("key"); await shot("quick-key", "slack-quick-key", ["slack-quick-2"], undefined, true);
+  cf.quiet = false; await step("key"); await shot("quick-claim-later", null, ["slack-once"], press("slack-once-claim-show")); await shot("quick-key", "slack-quick-key", ["slack-quick-2"], undefined, true);
   slack.fail("apps.manifest.create", { error: "invalid_manifest", errors: [{ message: "didn't respond", pointer: "/settings/event_subscriptions/request_url" }] });
   await box(first, "slack-quick-key").fill(REFRESH); await box(first, "slack-quick-app").click(); await box(first, "slack-quick-wrong").waitFor();
   await box(first, "slack-quick-key").fill(STRONG); await box(first, "slack-quick-app").click(); await until("said", async () => (await setup()).share.quick?.again);
@@ -76,7 +85,7 @@ export async function quickShots({ at: press, slack, cf, act, setup, until, chec
   await shot("beside-old", "slack-setup", ["slack-status"], press("slack-go-now"));
   // The hour ends while the page is open: it says so by itself, and what to do.
   const stays = cf.stays; cf.stays = 25_000; await next({ do: "quick-start" }); await at("claim"); await first.goto(first.url()); await box(first, "slack-quick-keep").waitFor(); await until("the hour is over", async () => /The hour is over/.test(await box(first, "slack-quick-1").innerText()), 60_000);
-  check("when the hour is over the way to Cloudflare is gone", await first.getByTestId("slack-quick-keep").count() === 0); await shot("beside-late", "slack-setup", ["slack-quick-1", "slack-quick-not-claimed"]);
+  check("when the hour is over the way to Cloudflare is gone", await first.getByTestId("slack-quick-keep").count() === 0); await shot("beside-late", "slack-setup", ["slack-quick-1", "slack-quick-no-open"]); await shot("beside-late-no", null, ["slack-quick-no"], async (_page, id) => { await id("slack-quick-no-open").click(); await id("slack-quick-no").waitFor(); });
   await box(first, "slack-quick-not-claimed").click(); await until("thrown away", async () => !(await beside()).next?.share.quick); cf.stays = 23 * 60_000 - 5_000;
   slack.strong.ended = false; await next({ do: "quick-start" }); await at("claim"); check("the minutes that are left are shown", await until("minutes", async () => { await first.goto(first.url()); await box(first, "slack-quick-1").waitFor(); return /in 2[23] minutes/.test(await box(first, "slack-quick-1").innerText()); })); cf.stays = stays; await shot("beside-claim", "slack-quick-keep", ["slack-setup", "slack-meanwhile"], undefined, true); await shot("beside-stop", "slack-setup", ["slack-drop-new"], press("slack-go-drop"), true); await next({ do: "quick-claimed", yes: true }); await at("key"); await next({ do: "quick-app", key: STRONG });
   let state = ""; await until("the link", async () => { const a = (await beside()).next?.share.quick?.allow; state = a ? new URL(a).searchParams.get("state") : ""; return state; });

@@ -9,7 +9,7 @@ import { Button } from "./kit";
 import { Busy, Code, Link, open, row, Warning } from "./parts";
 import { Picture } from "./picture";
 import { Go, Head, Pad, Section, type P, type Tone } from "./places";
-import { DeleteKey } from "./quick";
+import { ClaimLater, DeleteKey } from "./quick";
 import { refusedBox, type Page } from "./settings";
 import { NewLine, outWords, thrownWords } from "./team";
 
@@ -109,9 +109,10 @@ export function Once(p: P) {
   const fold = (id: string, words: string, body: ReactNode) => line(id, words, () => setShown(shown === id ? null : id), body);
   const all = [
     ...(page.relay?.owner ? page.relay.team?.asking ?? [] : []).map(a => line(a.device, `${a.link?.person ?? a.name} wants to join`, () => go("team"))),
+    ...(v.share.claimUntil ? [fold("claim", "Make sure that the relay is yours", <ClaimLater kit={kit} until={v.share.claimUntil} act={act} next={p.next} />)] : []),
     ...(k ? [fold("key", "Delete the key at Slack", <DeleteKey kit={kit} k={k} v={v} act={act} />)] : []),
     ...page.left.map(l => fold(l.id, leftWords(l), <View style={{ gap: 10 }}>
-      <Text style={t.meta}>{`Paseo has nothing of it any more.${l.app ? " Open the app's page. At the bottom of Basic Information, press Delete App." : ""}${l.relay ? ` ${l.app ? "Then open" : "Open"} Cloudflare and delete its relay. It is the Worker called ${l.relay.name}.` : ""}`}</Text>
+      <Text style={t.meta}>{`Paseo has nothing of it any more.${l.app ? " Open the app's page. At the bottom of Basic Information, press Delete App." : ""}${l.relay ? ` ${l.app ? "Then open Cloudflare and delete its relay." : "If it is in your Cloudflare account, delete it there."} It is the Worker called ${l.relay.name}.` : ""}`}</Text>
       <View style={row}>
         {l.app && <Button theme={theme} compact={compact} icon="ExternalLink" title="Open the app's page" onPress={() => open(l.app!)} testID="slack-left-app" />}
         {l.relay && <Button theme={theme} compact={compact} icon="ExternalLink" title="Open Cloudflare" onPress={() => open(l.relay!.page)} testID="slack-left-relay" />}
@@ -129,7 +130,7 @@ export function Once(p: P) {
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}><Text style={{ ...t.body, flex: 1, minWidth: 0 }}>{x.words}</Text><Button theme={theme} compact={compact} small title={x.body && shown === x.id ? "Close" : "Show"} accessibilityLabel={x.body && shown === x.id ? `Close: ${x.words}` : `Show: ${x.words}`} onPress={x.press} testID={`slack-once-${x.id}-show`} /></View>
     {shown === x.id && x.body}</View>)}</SettingsCard></Section>;
 }
-const leftWords = (l: LeftView) => l.app && l.relay ? "The app you removed is still at Slack, and its relay at Cloudflare" : l.app ? "The app you removed is still at Slack" : "The relay of the app you removed is still at Cloudflare";
+const leftWords = (l: LeftView) => l.app && l.relay ? "The app you removed is still at Slack, and its relay at Cloudflare" : l.app ? "The app you removed is still at Slack" : "A relay from before may still be at Cloudflare";
 
 export function Look({ kit, v }: P) {
   return <><Section kit={kit} title="Picture"><Picture kit={kit} v={v} /></Section>

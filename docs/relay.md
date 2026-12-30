@@ -201,11 +201,18 @@ The same relay and the same app without a token to make and without keys to copy
    after this computer has solved its puzzle (`temporary.ts`; `puzzle.ts` counts in a thread of its own). The relay is put there.
 2. **Keep it at Cloudflare.** Cloudflare deletes the account after an hour unless the person claims it. Whoever opens the claim link
    gets the relay, so it goes only to this page (`slack.claim-link`), never into a view, a log or an agent's answer, and is
-   deleted here with the claim or the hour. Cloudflare doesn't tell Paseo whether it was claimed, so the page asks. **Before that yes
+   deleted here with the hour. After a yes only the link stays, without the token of that account, for somebody who said yes too early:
+   "Still to do" offers it until the hour is over or they say that it is in their account. A no throws nothing away yet: the page says to
+   press Claim once more, and offers an account they have, which needs no claim. Cloudflare doesn't tell Paseo whether it was claimed, so the page asks. **Before that yes
    there is no Slack app**, not by hand either: none may point at an address that somebody else could take. After the hour nothing is
    taken for granted: the page asks the same question, since the person may have claimed it and come back late.
    **A yes is proven, not believed**: the relay has to answer anew and prove its key before Slack is asked for anything. If the yes
    came within the hour, it has to answer once more after the hour. If it doesn't, the page says that the relay is gone and what to do.
+
+   **Go back** is on every step until the relay is theirs and answers, also with a token of their own (`back` in `server/apps.ts`). It leads
+   to the choice between a new free account and one they have, with nothing to agree to. It stops the puzzle, and takes down
+   what is there already, as long as this computer still has the token: while the relay is made, and until the yes. A relay in an account of
+   their own stays there, because no token is kept. The page says so before the press, and "Still to do" shows where it is until they deleted it.
 3. **A key from Slack.** With it Slack makes the app (`apps.manifest.create`) and answers with its secrets. The key can change and
    delete every app the person has in that workspace. So (`make-app.ts`):
    - only the one that lasts 12 hours is taken. The refresh key beside it, which makes new ones for ever, is refused

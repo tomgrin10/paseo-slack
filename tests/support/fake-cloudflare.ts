@@ -18,7 +18,7 @@ export async function fakeCloudflare() {
     /** The puzzle, how long the account stays, and whether it can still be used. */ puzzle: { k: 4, g: 25 }, stays: 60 * 60_000, temporary: false, /** What the solution has to be. */ seed: "",
     base: "", /** Every relay that is there: the fields above are the newest one's. */ all: new Map<string, { relay: Awaited<ReturnType<typeof workerd>>; env: Record<string, string> }>(),
     /** The relay's public address, on this computer. */
-    here(url: string): string { const u = new URL(url), it = u.host.endsWith(`.${x.sub}.workers.dev`) ? x.all.get(u.host.split(".")[0]!) : null; if (!it || !x.on) return "http://127.0.0.1:9/"; return `${u.protocol === "wss:" ? "ws" : "http"}://127.0.0.1:${it.relay.port}${u.pathname}${u.search}`; },
+    here(url: string): string { const u = new URL(url), it = u.host.endsWith(`.${x.sub}.workers.dev`) ? x.all.get(u.host.split(".")[0]!) : null; if (!it || !x.on || x.quiet && it.relay === x.relay) return "http://127.0.0.1:9/"; return `${u.protocol === "wss:" ? "ws" : "http"}://127.0.0.1:${it.relay.port}${u.pathname}${u.search}`; },
     async close() { for (const { relay } of x.all.values()) await relay.end(); await slack.close(); server.closeAllConnections(); await new Promise(r => server.close(r)); },
   };
   const server = createServer(async (r, s) => {

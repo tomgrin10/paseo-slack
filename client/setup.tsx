@@ -25,8 +25,8 @@ export function SetUp({ again, ...p }: P & { again: () => Promise<void> }) {
   const { v, page } = p, [picked, setPicked] = useState<Way | null>();
   // What is there already decides; before that, what they pressed.
   const way: Way | null = p.next ? "share" : v.join ? "join" : v.share.state !== "none" || v.relay?.owner ? "share" : v.relay ? "join" : pasted(v) || v.connected ? "me" : picked !== undefined ? picked : v.share.trouble ? "share" : v.move.state === "failed" ? "move" : null;
-  // A question of a way that isn't begun yet: with No to it they are still on that way.
-  useEffect(() => { if (picked === undefined && way && !begun(v)) setPicked(way); }, [picked, way, v]);
+  // A question of a way that isn't begun yet: with No to it they are still on that way. So they are when a relay is thrown away to make another one.
+  useEffect(() => { if (picked === undefined && way && (way === "share" || !begun(v))) setPicked(way); }, [picked, way, v]);
   const onBack = () => setPicked(null), back = p.next ? null : <Back kit={p.kit} onBack={onBack} />, title = p.next ? "Your new Slack app" : "Set up Slack";
   // The row or the Back they pressed is gone: the keyboard goes on in what opened, or on the row it came from.
   const at = useRef<View | null>(null), was = useRef(way);

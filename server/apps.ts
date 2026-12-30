@@ -54,9 +54,9 @@ export class Apps {
     await this.setLeft(all => [...all.filter(x => x.id !== id), { id, team, app, relay }].slice(-LEFT_MOST)); return id;
   }
   /** Everything of it that is here goes, and what stays elsewhere is noted. */
-  private async removed(s: SlackService): Promise<void> {
+  private async removed(s: SlackService, go = () => s.removeHere()): Promise<void> {
     await this.still(s);
-    const id = await this.note(s), relay = await s.removeHere();
+    const id = await this.note(s), relay = await go();
     // A relay that this computer could still take down is gone; one that was just being made may be there without anybody knowing.
     await this.setLeft(all => { const it = all.find(x => x.id === id), next = { id: relay?.script ?? it?.app ?? "", team: it?.team ?? null, app: it?.app ?? null, relay }; return [...all.filter(x => x !== it), ...(next.id ? [next] : [])]; });
   }
@@ -193,6 +193,13 @@ export class Apps {
           await this.still(this.current);
           if (!how.anyway) await this.current.takeOut();
           return this.removed(this.current);
+        }
+        case "back": {
+          // Only until the relay is theirs and answers. After that there is more than a relay, and that is removed with a question.
+          const s = this.next ?? this.current, { state } = await s.share.view();
+          if (state === "none") return;
+          if (state !== "making" && state !== "starting") throw new Error("The relay is ready already. To start over, press Stop this setup.");
+          return this.removed(s, () => s.goBack());
         }
         case "left-gone": return this.setLeft(all => all.filter(x => x.id !== how.id));
       }

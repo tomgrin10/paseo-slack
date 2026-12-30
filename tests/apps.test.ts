@@ -193,6 +193,39 @@ test("a new app is dropped after it was claimed, also when its relay is dead: Pa
   await x.restart(); assert.equal((await x.a.view()).left.length, 1, "kept over a restart"); assert.doesNotMatch(await readFile(join(x.folder, "removed.json"), "utf8"), /xox|xapp|secret|token/i);
   await x.a.do("left-gone", { id: script }); assert.deepEqual((await x.a.view()).left, []); assert.equal((await readdir(x.folder)).includes("removed.json"), false);
 });
+test("Go back leads to the choice where the relay goes: while it is made, at the claim, with a token of their own; the app in use and the new one's place stay", async t => {
+  const x = await rig(t), next = async () => (await x.a.view()).beside.next!, step = (s: string) => until(`the step ${s}`, async () => (await next()).share.quick?.step === s);
+  const chooses = async (left: unknown[], why: string) => { const v = await x.a.view(), n = v.beside.next!; assert.deepEqual([n.share.state, n.share.own, n.share.quick, n.share.trouble, v.left.map(l => [l.app, l.relay?.name])], ["none", false, null, null, left], why); assert.equal(v.person?.user, OWNER.user, "the one in use goes on"); };
+  await x.a.do("begin"); await x.a.do("back"); await chooses([], "nothing is begun yet");
+  // Before Cloudflare has anything of it, and while it is uploaded there. With their own token it is known only until then.
+  x.cf.sub = "acme-example";
+  for (const uploads of [false, true]) for (const start of [{ do: "quick-start" }, { do: "share", token: TOKEN, short: true }] as ActInput[]) {
+    let go = () => {}; x.cf.calls.length = 0; x.cf.hold = new Promise<void>(r => { go = r; }); await x.a.actNext(start); if (uploads) await until("the upload", () => x.cf.calls.some(c => /^PUT .*\/scripts\//.test(c)));
+    let over = false; const back = x.a.do("back").finally(() => { over = true; }); await until("it is stopping", () => over || x.a.next!.share["dropped"]); go(); await back; await chooses([], `${start.do}, ${uploads}`); assert.equal(x.cf.script, null, "taken down again");
+  }
+  await x.a.actNext({ do: "quick-start" }); await step("claim"); await x.a.do("back"); await chooses([], "at the claim"); assert.equal(x.cf.script, null);
+  // And the next one is made as if nothing had been.
+  await x.next(); await x.switched(); await assert.rejects(x.a.do("back"), /ready already/); assert.ok((await x.a.view()).beside.other);
+});
+test("Go back from a relay that is in their account already: it stays there, and the page says where until they deleted it", async t => {
+  for (const own of [false, true]) {
+    const x = await rig(t), next = async () => (await x.a.view()).beside.next!; await x.a.do("begin"); x.cf.quiet = true; x.cf.sub = "acme-example";
+    if (own) await x.a.actNext({ do: "share", token: TOKEN, short: true });
+    else { await x.a.actNext({ do: "quick-start" }); await until("claim", async () => (await next()).share.quick?.step === "claim"); await x.a.actNext({ do: "quick-claimed", yes: true }); }
+    await until("starting", async () => (await next()).share.quick?.step === "starting"); const script = x.cf.script!; assert.ok(script);
+    await x.a.do("back"); const v = await x.a.view(); assert.deepEqual([v.beside.next!.share.state, v.beside.next!.share.own, v.beside.next!.share.claimUntil, v.left.map(l => [l.app, l.relay?.name])], ["none", false, null, [[null, script]]]); assert.equal(x.cf.script, script, "Paseo has no token for it");
+    await x.restart(); assert.equal((await x.a.view()).left.length, 1, "kept over a restart"); assert.doesNotMatch(await readFile(join(x.folder, "removed.json"), "utf8"), /claim|token|secret/i);
+    // The next one works beside that line.
+    x.cf.quiet = false; await x.next(); await x.switched(); assert.equal((await x.a.view()).left.length, 1); await x.a.do("left-gone", { id: script }); assert.deepEqual((await x.a.view()).left, []);
+  }
+});
+test("Go back in the first setup, and once the relay answers there is nothing to go back from", async t => {
+  const home = await mkdtemp(join(tmpdir(), "paseo-slack-back-")), cf = await fakeCloudflare(), slack = await fakeSlack(), a = new Apps({ paseoHome: home, base: slack.base, cloudflare: cf.base, computer: "dev-box", agents: new FakeAgents(), call: async () => ({ status: "absent", reason: "not-installed" }) as never, lock: { pollMs: 5 }, open: u => new WebSocket(cf.here(u)) as never });
+  t.after(async () => { await a.stop(); await cf.close(); await slack.close(); await rm(home, { recursive: true, force: true }); }); await a.start();
+  await a.current.act({ do: "quick-start" }); await a.do("back"); let v = await a.view(); assert.deepEqual([v.share.state, v.left, cf.script], ["none", [], null]);
+  await a.current.act({ do: "quick-start" }); await until("claim", async () => (await a.view()).share.quick?.step === "claim"); await a.current.act({ do: "quick-claimed", yes: true }); await until("key", async () => (await a.view()).share.quick?.step === "key");
+  const { script } = cf; await assert.rejects(a.do("back"), /ready already/); v = await a.view(); assert.deepEqual([v.share.quick?.step, v.left, cf.script], ["key", [], script]);
+});
 test("the app in use is removed: whoever is in it is taken out first, and the links to what stays are kept", async t => {
   const x = await rig(t), s = x.a.current, asked: string[] = [], mate = (device: string, name: string) => ({ device, name, user: DANA.user, owner: false, connected: true }), all = [{ device: "0".repeat(32), name: "dev-box", user: OWNER.user, owner: true, connected: true }, mate("1".repeat(32), "studio"), mate("2".repeat(32), "attic")];
   s.link.people = async () => ({ people: all, asking: [], version: "9" }); s.link.remove = async d => { asked.push(d); if (d.startsWith("2")) throw new Error("closed"); };

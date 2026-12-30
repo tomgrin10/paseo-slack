@@ -15,6 +15,9 @@ export const choosing = ({ share }: SetupView): boolean => share.state === "none
 export function WhereItRuns({ onOwn, ...p }: Page & { onOwn?: (own: boolean) => void }) {
   const { kit, v, act } = p, { t, theme, compact } = kit, { share } = v, [own, setOwn] = useState(share.own);
   const go = (yes: boolean) => { setOwn(yes); onOwn?.(yes); };
+  // They went back while it was made with a token: both are to choose from again.
+  const was = useRef(share.own);
+  useEffect(() => { if (was.current && !share.own) setOwn(false); was.current = share.own; }, [share.own]);
   if (own) return <>
     <OwnAccount {...p} short />
     {share.state === "none" && !share.naming && !share.accounts.length && <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon="ChevronLeft" title="Use a new free account instead" onPress={() => go(false)} testID="slack-where-new" /></View>}

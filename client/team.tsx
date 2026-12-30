@@ -10,7 +10,7 @@ import { Button, errorText } from "./kit";
 import { Busy, Card, Code, day, Lines, Link, open, row, Warning, type Kit } from "./parts";
 import { Go, Pad, Section, Stage, Stay, useStay, type P } from "./places";
 import { AsksWithLink, InviteLink, TheirOk, TRUST, WhoYouAre } from "./invite";
-import { Quick } from "./quick";
+import { GoBack, GoBackWords, Quick } from "./quick";
 import { Back, Secret, useSend } from "./send";
 import type { Page } from "./settings";
 import { OwnAccount, RunsIn } from "./where";
@@ -93,7 +93,7 @@ export function NewLine(p: Page) {
 /** Whether they went to Slack to make the team's app. Kept while Paseo is open. */
 let went = false;
 /** The relay on their own Cloudflare account, the Slack app that posts to it, its two keys, and hello. */
-export function Share({ back, section, ...p }: Page & { section: string; /** Before anything is begun. */ back: ReactNode }) {
+export function Share({ back, section, apps, ...p }: Page & Pick<P, "apps"> & { section: string; /** Before anything is begun. */ back: ReactNode }) {
   const { kit, v } = p, { theme, compact, t } = kit, { share } = v, asked = !!share.naming || share.accounts.length > 0, r = v.relay, [made, setMade] = useState(went), [keys, setKeys] = useState(false), [hand, setHand] = useState(false);
   // The short way, unless they chose the other one or it was begun with a token. A question that was asked there is answered there, also in another window. Once Slack made the app there is nothing left to do by hand.
   const short = share.quick ? !(hand && share.quick.step === "key") : share.state === "none" && !hand && !(asked && !share.own);
@@ -101,12 +101,12 @@ export function Share({ back, section, ...p }: Page & { section: string; /** Bef
   const gone = (yes: boolean) => { went = yes; setMade(yes); };
   // Another relay needs another app: whether they made one belongs to the one that was stopped.
   useEffect(() => { if (share.state === "none") gone(false); }, [share.state]);
-  if (short) return <Quick {...p} section={section} back={back} hello={<SayHello {...p} />} onHand={() => setHand(true)} />;
+  if (short) return <Quick {...p} apps={apps} section={section} back={back} hello={<SayHello {...p} />} onHand={() => setHand(true)} />;
   const quick = hand && (share.state === "none" || share.quick) ? <Button theme={theme} compact={compact} kind="ghost" icon="ChevronLeft" title="Back" onPress={() => setHand(false)} testID="slack-team-back" /> : null, small = (title: string, onPress: () => void, testID: string) => <Button theme={theme} compact={compact} kind="ghost" title={title} onPress={onPress} testID={testID} />;
   const one = { kit, section, of: 4 };
-  if (at === 1) return <Stage {...one} n={1} title="Put the relay on Cloudflare" waits={share.state === "making" || share.state === "starting"} testID="slack-share-1" foot={asked ? undefined : quick}>
+  if (at === 1) return <Stage {...one} n={1} title="Put the relay on Cloudflare" waits={share.state === "making" || share.state === "starting"} testID="slack-share-1" foot={share.state !== "none" ? <GoBack kit={kit} apps={apps} onPress={() => setHand(false)} /> : asked ? undefined : quick}>
     {share.state === "none" && !asked && <Text style={t.body}>Your team writes to one Slack app, and each message goes to the Paseo of whoever wrote it. A small program in between, the relay, runs on your own Cloudflare account. As its owner you can read what your team writes to the app, and the messages they use its menu on.</Text>}
-    <Place {...p} /></Stage>;
+    <Place {...p} /><GoBackWords kit={kit} v={v} apps={apps} /></Stage>;
   if (at === 2) return <Stage {...one} n={2} title="Make the Slack app" hint="Slack opens with everything filled in. Pick your workspace there, then press Next and Create." testID="slack-share-2" foot={quick}>
     <Create kit={kit} next={p.next} onView={p.onView} team v={{ ...v, createLink: share.createLink ?? v.createLink, manifest: share.manifest ?? v.manifest }} onGone={() => gone(true)} />
     {!share.quick && <TokenOver kit={kit} v={v} now />}</Stage>;

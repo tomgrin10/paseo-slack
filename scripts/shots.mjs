@@ -248,6 +248,11 @@ try {
   check("a kept message reaches the chosen plugin once", (await other()).got.filter(t => t === kept).length === 1);
   await until("nothing waits", async () => (await setup()).waiting.count === 0);
   await shot("connected", "slack-rows", ["slack-status", "slack-rows"], undefined, true);
+  // With two computers Paseo has no Details under the page.
+  for (const { name, page } of pages.slice(0, 3)) {
+    const gap = await page.evaluate(() => { const rows = [...document.querySelectorAll('[data-testid="slack-rows"]')].at(-1).getBoundingClientRect(), after = [...document.querySelectorAll("*")].filter(e => !e.children.length && e.textContent === "Details").map(e => e.getBoundingClientRect()).find(b => b.height && b.top >= rows.bottom - 1); return after ? Math.round(after.top - rows.bottom) : null; });
+    check(`Paseo's own Details keeps its distance (${name}: ${gap ?? "none there"})`, twoHosts ? gap === null : gap !== null && gap >= 20);
+  }
   await shot("who", "slack-rows", ["slack-who"], at("slack-go-who"), true);
   // An app from before is no agent in Slack yet: what to do, and what the page says once Slack has the permission.
   await shot("make-agent", "slack-rows", ["slack-agent", "slack-agent-once"], at("slack-go-agent"), true);
