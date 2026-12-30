@@ -8,7 +8,7 @@ import { appName } from "../shared/slack.ts";
 import { Button, errorText } from "./kit";
 import { Keys } from "./keys";
 import { Agents } from "./agents";
-import { FirstMessage, Other, SettingUp, Unfinished, type Beside } from "./beside";
+import { FirstMessage, Other, SettingUp, type Beside } from "./beside";
 import { Create, Manifest } from "./create";
 import { AppTokenDrawing, InstallDrawing } from "./drawings";
 import { Busy, Card, Code, Lines, Link, open, row, Step, useKit, Warning, type Kit } from "./parts";
@@ -26,7 +26,7 @@ export type Page = { kit: Kit; v: SetupView; act: Act; onView: (v: PageView) => 
 /** Everything about Slack on one page: moving an app here, or making one in four steps, one open at a time; then who gets the messages. */
 export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const kit = useKit(theme, layout.compact), toast = useToast(), cache = useQueryClient();
-  const read = useRpc(setupRpc), act = useRpc(actRpc), actNext = useRpc(actNextRpc), apps = useRpc(appsRpc), [hidden, setHidden] = useState(false);
+  const read = useRpc(setupRpc), act = useRpc(actRpc), actNext = useRpc(actNextRpc), apps = useRpc(appsRpc);
   const page = useQuery({
     queryKey: KEY, queryFn: () => read({}), staleTime: 0, retry: false, refetchOnWindowFocus: true,
     refetchInterval: q => {
@@ -51,13 +51,11 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const doing = change.isPending ? change.variables.id : null, run: Act["run"] = (a, id = a.do) => change.mutate({ a, id });
   const p: Page = { kit, v, onView, act: { run, doing, on: (id, a) => ({ ...pressed(doing, id), onPress: () => run(a, id) }) } };
   const nextRun: Act["run"] = (a, id = a.do) => change.mutate({ a, id, next: true });
-  const beside: Beside = { v, on: (id, what) => ({ ...pressed(doing, id), onPress: () => { if (what === "begin") setHidden(false); change.mutate({ apps: what, id }); } }) }, next = v.beside.next;
+  const beside: Beside = { v, on: (id, what) => ({ ...pressed(doing, id), onPress: () => change.mutate({ apps: what, id }) }) }, next = v.beside.next;
   const again = async () => { try { onView(await read({ fresh: true })); } catch (error) { toast.error(errorText(error)); } };
-  if ((next || v.beside.switching) && !hidden) return <View style={{ gap: 20 }}><SettingUp page={{ ...p, v: next ?? v, next: true, act: { run: nextRun, doing, on: (id, a) => ({ ...pressed(doing, id), onPress: () => nextRun(a, id) }) } }} beside={beside} onHide={() => setHidden(true)} /></View>;
-  return <View style={{ gap: 20 }}>
-    {next && <Unfinished kit={kit} onGo={() => setHidden(false)} />}
-    {v.move.state === "moving" || v.move.state === "returning" ? <Moving {...p} /> : v.connected && !joining(v) && !v.join ? <Connected {...p} beside={beside} /> : <><SetUp {...p} again={again} /><Other kit={kit} beside={beside} /></>}
-  </View>;
+  const inUse = v.move.state === "moving" || v.move.state === "returning" ? <Moving {...p} /> : v.connected && !joining(v) && !v.join ? <Connected {...p} beside={beside} /> : <><SetUp {...p} again={again} /><Other kit={kit} beside={beside} /></>;
+  if (next || v.beside.switching) return <View style={{ gap: 20 }}><SettingUp page={{ ...p, v: next ?? v, next: true, act: { run: nextRun, doing, on: (id, a) => ({ ...pressed(doing, id), onPress: () => nextRun(a, id) }) } }} beside={beside} status={<Status kit={kit} v={v} />}>{inUse}</SettingUp></View>;
+  return <View style={{ gap: 20 }}>{inUse}</View>;
 }
 
 function Moving({ kit, v }: Page) {

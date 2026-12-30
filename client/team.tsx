@@ -9,7 +9,7 @@ import { Create } from "./create";
 import { Button, errorText } from "./kit";
 import { Busy, Card, Code, day, Lines, Link, open, row, Step, Warning, type Kit } from "./parts";
 import { AsksWithLink, InviteLink, TheirOk, TRUST, WhoYouAre } from "./invite";
-import { KeyLeft, Quick } from "./quick";
+import { KeyLeft, Now, nowWords, Quick } from "./quick";
 import { Back, Secret, useSend } from "./send";
 import type { Page } from "./settings";
 
@@ -105,14 +105,16 @@ export function Share({ onBack, ...p }: Page & { onBack: () => void }) {
     <View style={row}><Button theme={theme} compact={compact} kind="ghost" icon={stop ? "ChevronDown" : "ChevronRight"} title="Stop and delete the relay" onPress={() => setStop(!stop)} testID="slack-share-stop-fold" /></View>
     {stop && <Card kit={kit} testID="slack-share-stop"><StopSharing {...p} /></Card>}
   </View>;
+  const now = p.next ? nowWords(v, short) : null;
   if (short) return <>
-    <Quick {...p} hello={<SayHello {...p} />} onHand={() => setHand(true)} />
+    <Quick {...p} now={now} hello={<SayHello {...p} />} onHand={() => setHand(true)} />
     {share.state === "none" ? <Back kit={kit} onBack={onBack} /> : share.quick?.step !== "claim" && stopping}
   </>;
   return <>
-    <SettingsSection title="Share one app with your team"><Card kit={kit} testID="slack-share">
+    <SettingsSection title={now ? "Your new Slack app" : "Share one app with your team"}><Card kit={kit} testID="slack-share">
+      {now && <Now kit={kit} words={now} />}
       {share.state === "none" && <Text style={t.body}>Your team writes to one Slack app, and each message goes to the Paseo of whoever wrote it. A small program in between, the relay, runs on your own Cloudflare account. As its owner you can read what your team writes to the app, and the messages they use its menu on.</Text>}
-      <Step kit={kit} n={1} first={share.state !== "none"} title="Put the relay on Cloudflare" testID="slack-share-1" state={at === 1 ? "now" : "done"}>{at === 1 ? <Place {...p} /> : <TokenOver kit={kit} v={v} now />}</Step>
+      <Step kit={kit} n={1} first={share.state !== "none" && !now} title="Put the relay on Cloudflare" testID="slack-share-1" state={at === 1 ? "now" : "done"}>{at === 1 ? <Place {...p} /> : <TokenOver kit={kit} v={v} now />}</Step>
       <Step kit={kit} n={2} title="Make the Slack app" testID="slack-share-2" state={at < 2 ? "later" : at === 2 ? "now" : r ? "done" : "past"} hint={at === 2 ? "Slack opens with everything filled in. Pick your workspace there, then press Next and Create." : undefined}
         right={at === 3 && !r ? <Button theme={theme} compact={compact} small kind="ghost" title="Show again" accessibilityLabel="Show how to make the app again" onPress={() => gone(false)} testID="slack-share-app-back" /> : undefined}>
         {at === 2 && <Create kit={kit} onView={p.onView} team v={{ ...v, createLink: share.createLink ?? v.createLink, manifest: share.manifest ?? v.manifest }} onGone={() => gone(true)} />}</Step>

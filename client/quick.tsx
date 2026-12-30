@@ -21,13 +21,14 @@ function Wait({ kit, words, usual, late }: { kit: Kit; words: string; usual: str
   return <View style={{ gap: 6 }}><Busy kit={kit} words={words} />{late ? <Warning kit={kit} testID="slack-quick-late" words={`This takes longer than usual. ${late}`} /> : <Text style={kit.t.meta}>{usual}</Text>}</View>;
 }
 
-export function Quick({ hello, onHand, ...p }: Page & { /** The code, when Slack didn't say who they are. */ hello: ReactNode; onHand: () => void }) {
+export function Quick({ hello, onHand, now, ...p }: Page & { /** The new app beside another: what to do now. */ now: string | null; /** The code, when Slack didn't say who they are. */ hello: ReactNode; onHand: () => void }) {
   const { kit, v } = p, { t, theme, compact } = kit, q = v.share.quick, step = q?.step ?? "none", at = ["none", "making", "claim", "starting"].includes(step) ? 1 : step === "key" ? 2 : step === "allow" ? 3 : 4;
   const s = (n: number) => n < at ? "done" as const : n === at ? "now" as const : "later" as const;
   return <>
-    <SettingsSection title="Share one app with your team"><Card kit={kit} testID="slack-quick">
+    <SettingsSection title={now ? "Your new Slack app" : "Share one app with your team"}><Card kit={kit} testID="slack-quick">
+      {now && <Now kit={kit} words={now} />}
       {step === "none" && <Text style={t.body}>Your team writes to one Slack app, and each message goes to the Paseo of whoever wrote it. As its owner you can read what your team writes to the app, and the messages they use its menu on.</Text>}
-      <Step kit={kit} n={1} first={step !== "none"} title="Put the relay on Cloudflare" state={s(1)} testID="slack-quick-1">{at === 1 && <Relay {...p} />}</Step>
+      <Step kit={kit} n={1} first={step !== "none" && !now} title="Put the relay on Cloudflare" state={s(1)} testID="slack-quick-1">{at === 1 && <Relay {...p} />}</Step>
       <Step kit={kit} n={2} title="Get a key from Slack" state={s(2)} testID="slack-quick-2">{at === 2 && <Key {...p} />}</Step>
       <Step kit={kit} n={3} title="Allow the app in Slack" state={s(3)} testID="slack-quick-3">{at === 3 && <Allow {...p} />}</Step>
       {at === 4 && <Step kit={kit} n={4} title="Say hello" state="now" testID="slack-quick-4">{hello}</Step>}
@@ -36,6 +37,21 @@ export function Quick({ hello, onHand, ...p }: Page & { /** The code, when Slack
     {v.share.keyLeft && !q?.again && <View style={{ marginBottom: 20 }}><KeyLeft {...p} /></View>}
     {(step === "none" || step === "key") && <View style={{ ...row, marginBottom: 20 }}><Button theme={theme} compact={compact} kind="ghost" icon="ChevronRight" title="Do it by hand" onPress={onHand} testID="slack-quick-hand" /></View>}
   </>;
+}
+
+/** One line above the steps: what to do now. Whoever comes back later doesn't know where they were. */
+export const Now = ({ kit, words }: { kit: Kit; words: string }) => <View testID="slack-now" style={{ gap: 2 }}><Text style={kit.t.meta}>Do this now</Text><Text style={{ ...kit.t.label, fontSize: 15, lineHeight: 21 }}>{words}</Text></View>;
+const NOTHING = "Nothing. The next step opens by itself.";
+export function nowWords(v: Page["v"], short: boolean): string {
+  const q = v.share.quick, s = v.share.state;
+  if (v.relay) return "Say hello to the app in Slack.";
+  if (short && q) switch (q.step) {
+    case "making": case "starting": return NOTHING;
+    case "claim": return q.claim ? "Open Cloudflare and claim the relay there. Then come back and press \"Yes, it's there\"." : "Look in your Cloudflare account whether the relay is there. Then press Yes or No.";
+    case "key": return q.again ? "Press Try again." : "Get a key from Slack and paste it below.";
+    case "allow": return q.busy || !q.allow ? NOTHING : "Open Slack and press Allow there.";
+  }
+  return s === "none" ? short ? "Press Set it up." : "Paste a Cloudflare token below." : s === "making" || s === "starting" ? NOTHING : "Make the app in Slack, install it, and paste its keys below.";
 }
 
 function Relay({ kit, v, act }: Page) {
@@ -47,8 +63,8 @@ function Relay({ kit, v, act }: Page) {
   if (q?.step === "claim") {
     const left = Math.max(1, Math.ceil((q.until! - Date.now()) / 60_000));
     return <>
-      <Text style={t.body}>{q.claim ? `The relay is there. It passes your team's messages on. Open Cloudflare, sign in or make a free account, and claim it there. Otherwise Cloudflare deletes it in ${left === 1 ? "a minute" : `${left} minutes`}.` : "The hour is over. If you didn't claim the relay, Cloudflare has deleted it."}</Text>
-      {q.claim && <View style={row}><Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title="Keep it at Cloudflare" disabled={!url} onPress={() => { if (url) open(url); }} testID="slack-quick-keep" /></View>}
+      <Text style={t.body}>{q.claim ? `The relay is there, but it isn't yours yet. Open Cloudflare, sign in or make a free account, and claim it. Otherwise Cloudflare deletes it in ${left === 1 ? "a minute" : `${left} minutes`}.` : "The hour is over. If you didn't claim the relay, Cloudflare has deleted it."}</Text>
+      {q.claim && <View style={row}><Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title="Open Cloudflare" disabled={!url} onPress={() => { if (url) open(url); }} testID="slack-quick-keep" /></View>}
       <View style={{ gap: 8 }}>
         <View style={{ gap: 2 }}><Text style={t.label}>Does Cloudflare show it in your account?</Text><Text style={t.meta}>If it didn't work, or Cloudflare says that somebody has it already, press No. Then this one is thrown away, and you make a new one.</Text></View>
         <View style={row}>

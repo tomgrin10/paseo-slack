@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { SettingsSection } from "@getpaseo/plugin/client/ui";
 import type { AppsDo, PageView } from "../shared/setup.ts";
@@ -10,24 +10,22 @@ import { Share } from "./team";
 /** Another Slack app beside the one in use (server/apps.ts): it is set up while that one goes on, takes over, and the one from before is kept until they say so. */
 export type Beside = { v: PageView; on: (id: string, what: AppsDo) => { loading: boolean; disabled: boolean; onPress: () => void } };
 
-/** Instead of everything else, while they are at it. `page`: for the new one. */
-export function SettingUp({ page, beside, onHide }: { page: Page; beside: Beside; onHide: () => void }) {
-  const { kit } = page, { theme, compact, t } = kit, { v } = beside, mates = v.relay?.team?.people.filter(p => !p.owner).length ?? 0, name = v.team ? `Your app in ${v.team}` : "Your app of today";
-  if (v.beside.switching) return <SettingsSection title="Your new app"><Card kit={kit} testID="slack-beside-switching"><Busy kit={kit} words="It works. Switching to it" /><Text style={t.meta}>That takes a few seconds.</Text></Card></SettingsSection>;
+/** While a new one isn't finished it comes first, at the step it is at, every time the page opens. The one in use is one row below it. `page`: for the new one. `status`: how the one in use is. `children`: everything about that one. */
+export function SettingUp({ page, beside, status, children }: { page: Page; beside: Beside; status: ReactNode; children: ReactNode }) {
+  const { kit } = page, { theme, compact, t } = kit, { v } = beside, [shown, setShown] = useState(false), mates = v.relay?.team?.people.filter(p => !p.owner).length ?? 0;
+  if (v.beside.switching) return <SettingsSection title="Your new Slack app"><Card kit={kit} testID="slack-beside-switching"><Busy kit={kit} words="It works. Switching to it" /><Text style={t.meta}>That takes a few seconds.</Text></Card></SettingsSection>;
   return <>
-    <View style={{ marginBottom: 20 }}><Card kit={kit} testID="slack-beside-now">
-      <Text style={t.body}>{`${name} goes on as it is. The new one takes over when it works${v.chat ? `, and ${v.chat.label} answers there too` : ""}. You can go back.`}</Text>
-      {mates > 0 && <Text style={t.meta} testID="slack-beside-people">{`${mates === 1 ? "1 other person is" : `${mates} other people are`} in the app of today. They stay there, so invite them to the new one afterwards.`}</Text>}
-      <View style={row}><Button theme={theme} compact={compact} small kind="ghost" title="Show the one I use now" onPress={onHide} testID="slack-beside-hide" /></View>
-    </Card></View>
     <Share {...page} onBack={beside.on("slack-beside-drop", "drop").onPress} />
+    <View style={{ ...row, marginBottom: 20 }} testID="slack-beside-now">
+      <Button theme={theme} compact={compact} kind="ghost" icon={shown ? "ChevronDown" : "ChevronRight"} title="The app you use now" onPress={() => setShown(!shown)} testID="slack-beside-fold" />
+      {!shown && <View style={{ flexShrink: 1, minWidth: 0 }}>{status}</View>}
+    </View>
+    {shown && <View style={{ gap: 20 }} testID="slack-beside-old">
+      <Text style={t.meta}>{`It goes on as it is. The new one takes over when it works${v.chat ? `, and ${v.chat.label} answers there too` : ""}. You can go back.${mates ? ` ${mates === 1 ? "1 other person is" : `${mates} other people are`} in this one. They stay there, so invite them to the new one afterwards.` : ""}`}</Text>
+      {children}
+    </View>}
   </>;
 }
-/** The new one isn't finished, and they look at the one in use. */
-export const Unfinished = ({ kit, onGo }: { kit: Kit; onGo: () => void }) => <View style={{ marginBottom: 20 }}><Card kit={kit} testID="slack-beside-unfinished">
-  <Text style={kit.t.body}>Your new Slack app isn't finished yet.</Text>
-  <View style={row}><Button theme={kit.theme} compact={kit.compact} kind="primary" title="Go on with it" onPress={onGo} testID="slack-beside-go" /></View>
-</Card></View>;
 
 /** The one that isn't in use: go back to it, or say that it isn't needed any more, and how it is deleted where it lives. */
 export function Other({ kit, beside }: { kit: Kit; beside: Beside }) {

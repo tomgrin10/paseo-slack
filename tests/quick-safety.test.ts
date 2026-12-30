@@ -29,7 +29,7 @@ test("stopped before the app is made: none is made, and the key is ended", async
 });
 test("stopped while Slack makes the app: the key is ended, and the page and the agent say that an app may be there, until the person says it is done", async t => {
   const x = await rig(t); await x.claimed(); const w = held(x.slack.base, "apps.manifest.create"); t.after(w.end); const making = no(() => key(x)); await until("asked", w.asked);
-  const stop = x.s.act({ do: "share-stop", token: null }); w.go(); await stop; assert.ok(await making); await until("ended", async () => (await left(x))?.ended === true);
+  const stop = x.s.act({ do: "share-stop", token: null }); w.go(); await stop; assert.ok(await making); await until("both are written down", async () => { const l = await left(x); return l?.ended && l.app; });
   assert.deepEqual([x.slack.strong.ended, (await x.view()).share.state, await left(x)], [true, "none", { ended: true, app: true }]); await x.restart(); assert.deepEqual(await left(x), { ended: true, app: true });
   assert.match((await (slackTools(x.s)[0]! as any).execute({ do: "look" }, {})).text, /may also have made an app/); await x.s.act({ do: "quick-key-gone" }); assert.equal(await left(x), null); assert.equal((await readdir(x.folder)).includes("key-left.json"), false);
 });
