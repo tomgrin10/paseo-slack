@@ -7,7 +7,7 @@ import { APP_ID, BOT_TOKEN_SHAPE, MEMBER_ID, slackManifest, TEAM_ID } from "../.
  * ten minutes at most. It goes to Slack and nowhere else, and nothing Slack answers is logged or shown but its error's name.
  * Whenever it is dropped here, it is ended at Slack too, as far as Slack can be reached.
  */
-export type Made = { id: string; client: string; clientSecret: string; secret: string; /** Whose key it was, when Slack said so, and how Slack calls that account. */ user: string | null; handle?: string | null; team: string | null; name: string | null; home: string | null };
+export type Made = { id: string; client: string; clientSecret: string; secret: string; /** Whose key it was, when Slack said so, and how Slack calls that account. */ user: string | null; handle?: string | null; team: string | null; name: string | null; home: string | null; /** Slack took it as an agent. False: only without that. */ agent?: boolean };
 export const KEEP_MS = 10 * 60_000;
 const ANSWER_MS = 30_000;
 const { AbortSignal: Signal } = globalThis as unknown as { AbortSignal: { timeout(ms: number): AbortSignal } };
@@ -41,6 +41,7 @@ export class AppMaker {
   private readonly base: string; private readonly now: () => number; private readonly keepMs: number;
   private key: Key | null = null; private readonly onEnded: (ended: boolean, /** Another key is here by now. */ another: boolean) => unknown; private readonly ending = new Set<Promise<unknown>>();
   private going = false;
+  /** Slack refused the agent part: the next try begins without it. */ private plain = false;
   constructor(o: { base?: string; now?: () => number; keepMs?: number; onEnded?: (ended: boolean, another: boolean) => unknown } = {}) { this.base = o.base ?? SLACK_API; this.now = o.now ?? Date.now; this.keepMs = o.keepMs ?? KEEP_MS; this.onEnded = o.onEnded ?? (() => undefined); }
   /** Until when it is kept for another try. */
   until(): number | null { if (this.key && this.key.until <= this.now()) this.drop(); return this.key?.until ?? null; }
@@ -59,7 +60,7 @@ export class AppMaker {
   take(pasted: string): void {
     const text = strongKey(pasted), same = this.key?.text === text ? this.key : null;
     // Pasted once more: the same one isn't ended.
-    if (same) { clearTimeout(same.timer); this.key = null; } else this.drop();
+    if (same) { clearTimeout(same.timer); this.key = null; } else { this.drop(); this.plain = false; }
     const timer = setTimeout(() => this.drop(), this.keepMs); (timer as { unref?: () => void }).unref?.();
     this.key = { text, until: this.now() + this.keepMs, timer };
   }
@@ -80,9 +81,12 @@ export class AppMaker {
       stopped();
       if (DEAD.includes(who.error)) no("Slack doesn't know this key any more: each one lasts 12 hours. Press Generate Token there and copy the new Access Token.");
       if (who.error === "network") no("Slack can't be reached from this computer. Try again in a moment.", true);
-      const manifest = slackManifest(o.name, true, o.address), asked = { ...manifest, oauth_config: { ...manifest.oauth_config, redirect_urls: [o.back] } };
+      const create = (agent: boolean) => { const m = slackManifest(o.name, true, o.address, agent); return formCall(this.base, "apps.manifest.create", { manifest: JSON.stringify({ ...m, oauth_config: { ...m.oauth_config, redirect_urls: [o.back] } }) }, key); };
       await o.maybe?.(true); stopped();
-      const a = await formCall(this.base, "apps.manifest.create", { manifest: JSON.stringify(asked) }, key), c = a.credentials ?? {};
+      let a = await create(!this.plain);
+      // Not every workspace may take an agent. Nobody is left without an app because of it.
+      if (!this.plain && a.error === "invalid_manifest" && !aboutAddress(a)) { stopped(); this.plain = true; a = await create(false); }
+      const agent = !this.plain, c = a.credentials ?? {};
       if (!a.ok) {
         const unsure = a.error === "network" || /^http_|^(internal|fatal)_error$|^service_unavailable$/.test(a.error);
         if (!unsure) await o.maybe?.(false);
@@ -97,7 +101,8 @@ export class AppMaker {
       if (!made.id || !APP_ID.test(made.id) || !made.client || !/^[\d.]+$/.test(made.client) || !made.clientSecret || !made.secret || !/^[0-9a-f]{32}$/.test(made.secret)) return no("Slack made the app, but its answer wasn't complete. Delete it at your Slack apps, and do it by hand below.");
       stopped(true);
       const known = who.ok && MEMBER_ID.test(String(who.user_id)) && TEAM_ID.test(String(who.team_id));
-      await o.keep({ ...made as { id: string; client: string; clientSecret: string; secret: string }, user: known ? who.user_id : null, handle: known ? text(String(who.user ?? "").replace(/[^\p{L}\p{N}._ -]/gu, "").trim().slice(0, 40), 40) : null, team: known ? who.team_id : null, name: known ? text(who.team, 80) : null, home: known ? homeOf(who.url) : null });
+      await o.keep({ ...made as { id: string; client: string; clientSecret: string; secret: string }, user: known ? who.user_id : null, handle: known ? text(String(who.user ?? "").replace(/[^\p{L}\p{N}._ -]/gu, "").trim().slice(0, 40), 40) : null, team: known ? who.team_id : null, name: known ? text(who.team, 80) : null, home: known ? homeOf(who.url) : null, agent });
+      this.plain = false;
       await o.maybe?.(false);
     } finally {
       this.going = false;

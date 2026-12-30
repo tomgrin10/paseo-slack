@@ -5,7 +5,7 @@ import type { SlackAuth } from "../slack-api.ts";
 import { homeOf, SlackError } from "../slack-api.ts";
 import { backState, sameText, type Back } from "../../shared/relay/protocol.ts";
 import type { QuickView } from "../../shared/setup.ts";
-import { BOT_SCOPES, MENU_SCOPE } from "../../shared/slack.ts";
+import { AGENT_SCOPE, BOT_SCOPES, MENU_SCOPE } from "../../shared/slack.ts";
 import { AppMaker, MakeError, tradeCode } from "./make-app.ts";
 import type { RelayLink } from "./link.ts";
 import type { OwnApp, Share } from "./share.ts";
@@ -61,12 +61,12 @@ export class Quick {
     if (!v.app) return { ...no, step: "key", again: this.maker.until() !== null };
     if (v.app.allowed) return { ...no, step: "hello" };
     const last = v.app.states.at(-1), ready = this.ready && last && last.until > this.now() && !this.taking;
-    return { ...no, step: "allow", account: v.app.user ? { name: v.app.handle ?? null, url: v.app.home ? `${v.app.home}team/${encodeURIComponent(v.app.user)}` : `slack://user?team=${v.app.team}&id=${encodeURIComponent(v.app.user)}` } : null, busy: !!this.taking, allow: ready ? this.allowLink(v.app, last.state) : null };
+    return { ...no, step: "allow", plain: v.app.agent === false, account: v.app.user ? { name: v.app.handle ?? null, url: v.app.home ? `${v.app.home}team/${encodeURIComponent(v.app.user)}` : `slack://user?team=${v.app.team}&id=${encodeURIComponent(v.app.user)}` } : null, busy: !!this.taking, allow: ready ? this.allowLink(v.app, last.state) : null };
   }
   private backOf(host: string): string { return `https://${host}/back`; }
   private host = "";
   private allowLink(a: OwnApp, state: string): string {
-    return `https://slack.com/oauth/v2/authorize?${new URLSearchParams({ client_id: a.client, scope: [...BOT_SCOPES, MENU_SCOPE].join(","), redirect_uri: this.backOf(this.host), state, ...(a.team ? { team: a.team } : {}) })}`;
+    return `https://slack.com/oauth/v2/authorize?${new URLSearchParams({ client_id: a.client, scope: [...BOT_SCOPES, MENU_SCOPE, ...(a.agent ? [AGENT_SCOPE] : [])].join(","), redirect_uri: this.backOf(this.host), state, ...(a.team ? { team: a.team } : {}) })}`;
   }
 
   /** The key a person pasted. Null: the one from the last try. */
@@ -139,6 +139,7 @@ export class Quick {
     // The code they send has a new one's whole time, and is the only one the page ever shows.
     if (!app.user) await link.again();
     await share.setApp({ ...left, states: [], allowed: true });
+    if (auth.scopes) await share.isAgent(auth.scopes.includes(AGENT_SCOPE));
     // Who they are, Slack said to this computer itself: the key was theirs, and so was the Allow. Else, a code as ever.
     if (app.user) try { await link.ownKnown(app.user, await this.o.hello()); } catch (error) { this.o.log?.(`the owner sends a code instead: ${error instanceof SlackError ? error.code : (error as Error)?.name}`); await link.again(); }
     await this.o.sync();

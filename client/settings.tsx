@@ -4,6 +4,7 @@ import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actNextRpc, actRpc, appsRpc, setupRpc, type ActInput, type AppsDo, type PageView, type SetupView } from "../shared/setup.ts";
+import { MakeAgent } from "./agent-app";
 import { Drop } from "./drop";
 import { Help } from "./help";
 import { Button, errorText } from "./kit";
@@ -59,7 +60,7 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const root = v.move.state === "moving" || v.move.state === "returning" ? <Moving {...p} /> : v.beside.switching ? <Switching kit={kit} />
     : v.beside.next ? <SetUp key="next" {...p} v={v.beside.next} next act={acts(true)} again={again} /> : inUse(v) ? <Main {...p} /> : <SetUp key="first" {...p} again={again} />;
   return <Shell kit={kit} trail={trail.map(x => x.to)} onBack={() => { clear(); setTrail(all => all.slice(0, -1)); }}><View key={trail.map(x => x.to).join("/")} style={groups}>
-    {!here ? root : here.to === "now" ? <Main {...p} /> : here.to === "who" ? <Who {...p} /> : here.to === "team" ? <People {...p} /> : here.to === "look" ? <Look {...p} /> : here.to === "help" ? <Help {...p} /> : <Drop {...p} />}
+    {!here ? root : here.to === "now" ? <Main {...p} /> : here.to === "who" ? <Who {...p} /> : here.to === "team" ? <People {...p} /> : here.to === "look" ? <Look {...p} /> : here.to === "agent" ? <MakeAgent {...p} /> : here.to === "help" ? <Help {...p} /> : <Drop {...p} />}
   </View></Shell>;
 }
 

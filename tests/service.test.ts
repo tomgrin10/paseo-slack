@@ -157,6 +157,15 @@ test("the message menu: a live answer, words when there is none, and nothing for
   assert.equal((slack.answers.get(submit) as any).response_action, "errors");
   slack.push("interactive", pressPayload("yes")); await until("a press waits for the chat", async () => (await s.setup()).waiting.count === 1);
 });
+test("an app from before stays what it is until the person makes it an agent at Slack; what Slack says about agents is nobody's message", async t => {
+  const { s, slack, pair } = await computer(t); assert.match((await s.setup()).manifest, /agent_view/, "a new one is an agent"); assert.equal((await s.setup()).agent, null);
+  await pair(); slack.scopes.push("commands"); await s.act({ do: "check" }); const v = await s.setup(), look = async () => (await (slackTools(s)[0]! as any).execute({ do: "look" }, { agent: { id: "a" } }));
+  assert.doesNotMatch(v.manifest, /agent_view/, "the text for something else doesn't make it one by the way"); assert.equal(v.agent!.is, false); assert.match(v.agent!.manifest!, /agent_view/); assert.match(v.agent!.manifest!, /send_to_paseo/, "its menu stays");
+  assert.match((await look()).text, /Make it an agent/); assert.equal((await look()).structuredContent.agentInSlack, false); await assert.rejects(s.act({ do: "agent-done" }), /Look again/);
+  slack.scopes.push("assistant:write"); await s.act({ do: "check" }); assert.deepEqual((await s.setup()).agent, { is: true, manifest: null }); assert.match((await s.setup()).manifest, /agent_view/); assert.doesNotMatch((await look()).text, /Make it an agent/);
+  for (const event of [{ type: "app_home_opened", user: FAKE_DEVELOPER, channel: "D0ACME0001", tab: "messages" }, { type: "agent_session_stopped", user: FAKE_DEVELOPER, channel: "D0ACME0001", thread_ts: "1.000001", streaming_message_ts: [] }]) slack.push("events_api", { type: "event_callback", team_id: FAKE_TEAM.id, event });
+  await new Promise(r => setTimeout(r, 100)); assert.equal((await s.setup()).waiting.count, 0);
+});
 test("a menu's plugin that started before this one was there is asked for its offer, once, only when it runs and Slack is connected", async t => {
   const there = new Set<string>(), { s, connect, rpcs, calls } = await computer(t, { running: async () => there });
   const asked = () => calls.filter(c => c.rpc === "send-to-paseo.slack.offer").length;

@@ -27,6 +27,7 @@ export function Main(p: P) {
       {v.person && <Go kit={kit} first label="Who answers" value={v.chat?.label ?? "Nobody"} onPress={() => go("who")} testID="slack-go-who" />}
       {r?.owner && <Go kit={kit} label="Your team" value={r.team ? n ? `You and ${n} ${n === 1 ? "other" : "others"}` : "Only you" : undefined} onPress={() => go("team")} testID="slack-go-team" />}
       {v.person && own && <Go kit={kit} label="How it looks in Slack" value={v.homeOff ? "The Home tab is off" : undefined} onPress={() => go("look")} testID="slack-go-look" />}
+      {v.agent && !v.agent.is && <Go kit={kit} label="Make it an agent" onPress={() => go("agent")} testID="slack-go-agent" />}
       <Go kit={kit} first={!v.person} label="Something doesn't work" onPress={() => go("help")} testID="slack-go-help" />
       <Go kit={kit} label={own ? "Remove or start over" : "Leave this app"} onPress={() => go("drop")} testID="slack-go-drop" />
     </SettingsCard></Section>

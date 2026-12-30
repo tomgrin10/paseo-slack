@@ -57,7 +57,7 @@ test("from one press to a teammate's line: relay, kept at Cloudflare, the app, A
   assert.equal((await x.view()).relay, null, "no team yet, and no code to send");
   const page = await x.press(), html = await page.text(); assert.equal(page.status, 200); assert.match(html, /Go back to Paseo/); assert.doesNotMatch(html, /<script|code-/); assert.deepEqual([page.headers.get("cache-control"), page.headers.get("referrer-policy")], ["no-store", "no-referrer"]);
   await until("the owner is in", async () => (await x.view()).relay?.state === "connected"); await until("done", async () => (await x.view()).share.state === "done");
-  const w = await x.view(); assert.deepEqual([w.share.quick, w.relay!.owner, w.app, w.team, w.person?.user], [null, true, FAKE_APP, FAKE_TEAM.name, OWNER.user]);
+  const w = await x.view(); assert.deepEqual([w.share.quick, w.relay!.owner, w.app, w.team, w.person?.user], [null, true, FAKE_APP, FAKE_TEAM.name, OWNER.user]); assert.deepEqual(w.agent, { is: true, manifest: null }, "an agent from the start");
   const posts = x.cf.slack.posts(); assert.deepEqual(posts.map(p => p.channel), [OWNER.user], "one message, not two"); assert.match(String(posts[0]!.text), /^Connected\./);
   const l = readLine(x.s.link.lineForTeam()!)!; assert.deepEqual([l.app, l.team, l.secret, l.home], [FAKE_APP, FAKE_TEAM.id, SIGNING, null]);
   await x.s.act({ do: "chat", plugin: null, agent: "agent-one" }); await x.post("Hello there", OWNER); await until("the agent has it", () => (x.s as any).agents.sent.length === 1);
@@ -126,6 +126,22 @@ test("Slack's first look at the new address fails: it is said, and the next try 
   await x.s.act({ do: "quick-again" }); assert.equal(await x.step(), "allow"); await assert.rejects(x.s.act({ do: "quick-again" }), /made already/);
   const m = new AppMaker({ base: x.slack.base, now: () => Date.now() + x.ahead }); m.take(STRONG); assert.notEqual(m.until(), null); x.ahead = 11 * 60_000; assert.equal(m.until(), null); x.ahead = 0; assert.equal(m.until(), null, "it doesn't come back");
   const short = new AppMaker({ base: x.slack.base, keepMs: 20 }); short.take(STRONG); await until("dropped by itself", () => (short as any).key === null);
+});
+test("Slack takes no agent there: the app is made without that part, it is said, and the page still offers it later", async t => {
+  const x = await rig(t); await x.claimed(); x.slack.fail("apps.manifest.create", { error: "invalid_manifest", errors: [{ message: "agent_view isn't available", pointer: "/features/agent_view" }] });
+  await x.s.act({ do: "quick-app", key: STRONG }); assert.equal(await x.step(), "allow"); assert.equal((await x.view()).share.quick!.plain, true); assert.equal(x.slack.strong.made.length, 1, "one app");
+  assert.equal(JSON.stringify(x.slack.strong.made[0]).includes("agent_view"), false); assert.equal(x.slack.strong.ended, true);
+  assert.doesNotMatch((await x.allow()).searchParams.get("scope")!, /assistant/); await x.press(); await until("done", async () => (await x.view()).share.state === "done");
+  assert.deepEqual((await x.view()).agent, { is: false, manifest: null }); await x.s.act({ do: "agent-done" }); assert.equal((await x.view()).agent!.is, true); await x.restart(); assert.equal((await x.view()).agent!.is, true);
+});
+test("Slack takes neither: the next try after a wait begins without the agent part, and another key with it again", async t => {
+  const x = await rig(t); await x.claimed(); const made = () => x.slack.calls.filter(c => c.method === "apps.manifest.create").map(c => String(c.body.manifest).includes("agent_view"));
+  const m = new AppMaker({ base: x.slack.base }), o = { name: "Dana", address: "https://relay.example/slack/a", back: "https://relay.example/back", keep: async () => undefined };
+  m.take(STRONG); x.slack.fail("apps.manifest.create", { error: "invalid_manifest" }); const slow = (globalThis as any).fetch; let n = 0;
+  (globalThis as any).fetch = async (url: string, init: unknown) => { const r = await slow(url, init); if (String(url).endsWith("apps.manifest.create") && ++n === 1) x.slack.fail("apps.manifest.create", { error: "ratelimited" }); return r; };
+  try { await assert.rejects(m.make(o), /one app a minute/); } finally { (globalThis as any).fetch = slow; }
+  await m.make(o); assert.deepEqual(made(), [true, false, false]);
+  x.slack.strong.ended = false; m.take(STRONG); await m.make(o); assert.equal(made().at(-1), true); await m.idle();
 });
 test("every other no: the key is dropped at once, and the words say what to do", async t => {
   const x = await rig(t); await x.claimed(); const no = async (method: string, error: string, re: RegExp, again = false) => { x.slack.strong.ended = false; x.slack.fail(method, { error }); await assert.rejects(x.s.act({ do: "quick-app", key: STRONG }), (e: Error) => re.test(e.message) && !e.message.includes("xoxe")); assert.equal((await x.view()).share.quick!.again, again, error); assert.equal(x.slack.strong.ended, !again, "ended at Slack too, unless it is tried again"); };

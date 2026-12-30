@@ -35,7 +35,7 @@ import { adminWords, openButton, settingsLink, type Admin, type Answers } from "
 import { GIVERS, MENU_TAKERS, menuAnswerSchema, PLUGIN_ID, type ChatDelivery, savedSchema, type MenuCall } from "../shared/contract.ts";
 import type { SendInput } from "./out.ts";
 import { relayPeople, type ActInput, type PasteAnswer, type RelayView, type SetupView } from "../shared/setup.ts";
-import { BOT_TOKEN_SHAPE, botDmUrl, createLink, dmUrl, manifestText, MENU_SCOPE, SLACK_BOT_TOKEN } from "../shared/slack.ts";
+import { AGENT_SCOPE, BOT_TOKEN_SHAPE, botDmUrl, createLink, dmUrl, manifestText, MENU_SCOPE, SLACK_BOT_TOKEN } from "../shared/slack.ts";
 import { appPages, explainSlackError, readToken } from "../shared/slack-setup/index.mjs";
 
 /**
@@ -472,6 +472,7 @@ export class SlackService {
     } catch { await this.link.forget(); throw new Error("The relay didn't take the bot token. Try again in a moment."); }
     // Installed there by hand. Who they are, the code says.
     if (app) await this.share.setApp({ ...app, states: [], allowed: true });
+    if (auth.scopes) await this.share.isAgent(auth.scopes.includes(AGENT_SCOPE));
     await this.sync();
   }
   /** Slack signs with another key from now on. The relay hears only that lines from before don't count any more. */
@@ -721,11 +722,13 @@ export class SlackService {
     const invite = !!relay?.owner && await this.door.can() && (this.asking.version === null || relayNumber(this.asking.version) >= INVITES);
     const pages = appPages(b.appId ?? i.app), sh = await this.share.view(), quick = this.quick.view(sh, this.quickly);
     if (quick?.step === "allow") void this.during(this.quick.prepare());
+    // An app that runs stays what it is until the person makes it an agent. A new one is one from the start.
+    const mine = on && !!p && (!i.relay || !!relay?.owner), isAgent = i.relay ? sh.agent === true : i.scopes.includes(AGENT_SCOPE), hasMenu = wantsMenu || on && i.scopes.includes(MENU_SCOPE);
     return {
       connected: on, state: on ? t.state : "off", reason: t.reason, lastError: t.lastError, others: this.others >= 2,
       team: on || i.relay ? i.team?.name ?? null : null, app: on ? i.app : null, dmUrl: on || i.relay ? dmUrl(i.team?.id, i.app) ?? (i.relay ? botDmUrl(i.team?.id, this.link.bot()) : null) : null,
       pages: { app: manifestPage(b.appId ?? i.app), appLevelTokens: pages.appLevelTokens, oauth: pages.oauth, install: pages.install, appHome: pages.appHome },
-      name, manifest: manifestText(name, wantsMenu), createLink: createLink(name, wantsMenu),
+      name, manifest: manifestText(name, wantsMenu, null, !on || isAgent), agent: mine ? { is: isAgent, manifest: i.relay || isAgent ? null : manifestText(name, hasMenu) } : null, createLink: createLink(name, wantsMenu),
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
         why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
       code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, answersCount: this.theirs(i.relay) && c?.kind === "plugin" ? !!p?.counts : null, menu: there(p?.menu ?? null), offers: list,
@@ -879,6 +882,7 @@ export class SlackService {
       case "invite-name": return this.door.called(a.name);
       case "thrown-seen": this.link.threwSeen(); return;
       case "check": if ((await this.line.info()).relay) { if (this.link.status().state !== "connected") await this.connect(); return; } if (await this.line.connected()) { await this.line.refreshScopes().catch(() => undefined); if (this.socket.status().state !== "connected") { await this.connect(); this.socket.wake(); } } return;
+      case "agent-done": if (!await this.share.there()) throw new Error("Slack says it itself for this app: press Look again."); return this.share.isAgent(true);
       case "disconnect": return this.disconnect();
     }
   }

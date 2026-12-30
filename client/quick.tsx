@@ -91,6 +91,7 @@ function Allow(p: Page) {
       <View style={row}><Button theme={theme} compact={compact} small kind="ghost" title="That's not me" {...act.on("slack-quick-not-me", { do: "quick-not-me" })} testID="slack-quick-not-me" /></View>
     </View>}
     <Text style={t.body}>{q.account ? "Is that you? Then press Allow in Slack. The app writes to you there, and you're done." : "Press Allow in Slack. Then you send the app a short code, so it knows who you are."}</Text>
+    {q.plain && <Text style={t.meta} testID="slack-quick-plain">Slack took the app only without the agent part, so it doesn't show it as an agent. Everything else works.</Text>}
     {q.wrong && <Warning kit={kit} tone="danger" testID="slack-quick-allow-wrong" words={q.wrong} />}
     <View style={row}><Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title="Open Slack" disabled={!q.allow} onPress={() => { if (q.allow) { open(q.allow); setWent(true); } }} testID="slack-quick-allow" />
       {!q.allow ? <Busy kit={kit} words="Connecting to the relay" /> : went && <Busy kit={kit} words="Waiting for your Allow" />}</View>

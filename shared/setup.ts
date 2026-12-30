@@ -39,7 +39,7 @@ export const quickView = z.object({
   step: z.enum(["making", "claim", "starting", "key", "allow", "hello"]),
   /** claim: when Cloudflare deletes it. */ until: z.number().nullable(), /** claim: there is a link to keep it; without one the hour is over. */ claim: z.boolean(),
   /** key: the last try can be made once more without pasting. */ again: z.boolean(),
-  /** allow: Slack's page. Null: it is being prepared. */ allow: z.string().nullable(), /** allow: somebody pressed it, and Slack is asked. */ busy: z.boolean().optional(),
+  /** allow: Slack's page. Null: it is being prepared. */ allow: z.string().nullable(), /** allow: Slack made the app only without the agent part. */ plain: z.boolean().optional(), /** allow: somebody pressed it, and Slack is asked. */ busy: z.boolean().optional(),
   /** allow: whose key it was, so whom the app will answer. Null: Slack didn't say, and a code does. */ account: z.object({ name: z.string().nullable(), url: z.string() }).nullable(),
   wrong: z.string().nullable(),
 });
@@ -85,6 +85,8 @@ export const setupView = z.object({
   offers: z.array(z.object({ plugin: z.string(), label: z.string(), chat: z.boolean(), menu: z.boolean() })),
   /** The menu needs one more permission that this app doesn't have yet. */
   menuNeeds: z.boolean(),
+  /** Whether the app is an agent in Slack. For a team's app that is the person's word, when Slack didn't say it here. `manifest`: the new text that makes one's own app an agent. Null: the app is somebody else's, or nobody is in it yet. */
+  agent: z.object({ is: z.boolean(), manifest: z.string().nullable() }).nullable(),
   /** The app is from before the Home tab, and it is switched off there. */ homeOff: z.boolean(),
   waiting: z.object({ count: z.number(), oldest: z.number().nullable(), /** Set aside: whoever gets the messages is there and refuses them. */ refused: z.number(),
     /** Who the oldest waits for, and who refused the first, when that is whoever is in its thread and not the chosen one. */ who: z.string().nullable(), refuser: z.string().nullable() }),
@@ -124,6 +126,8 @@ export const actInput = z.discriminatedUnion("do", [
   z.object({ do: z.literal("let-go") }),
   /** Read that messages from the relay were thrown away. */
   z.object({ do: z.literal("thrown-seen") }),
+  /** A team's app: the person switched it to an agent at Slack. Their own app says so itself. */
+  z.object({ do: z.literal("agent-done") }),
   z.object({ do: z.literal("disconnect") }),
   // A team's app. `join`: the line somebody sent. The next three are only a person's: no agent tool has them.
   z.object({ do: z.literal("join"), line: z.string().max(4000) }),

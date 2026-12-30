@@ -9,8 +9,8 @@ import type { Kit } from "./parts";
 import type { Page } from "./settings";
 
 /** The page is short: how it is, what is still to do, and a row for everything else, which opens in its place with a way back. */
-export type Place = "now" | "who" | "team" | "look" | "help" | "drop";
-export const TITLES: Record<Place, string> = { now: "The app you use now", who: "Who answers", team: "Your team", look: "How it looks in Slack", help: "Something doesn't work", drop: "Remove or start over" };
+export type Place = "now" | "who" | "team" | "look" | "agent" | "help" | "drop";
+export const TITLES: Record<Place, string> = { now: "The app you use now", who: "Who answers", team: "Your team", look: "How it looks in Slack", agent: "Make it an agent", help: "Something doesn't work", drop: "Remove or start over" };
 /** What a press about the apps themselves does. `wrong`: why the last one didn't work, which stays on the page beside its button. */
 export type Apps = { on: (id: string, what: AppsDo, how?: { anyway?: boolean; id?: string }) => { loading: boolean; disabled: boolean; onPress: () => void }; wrong: { id: string; words: string } | null; clear: () => void };
 /** `v` is the app in use, or on the setup page the one that is being set up. `page`: everything. `at`: what is open there from the start. */
@@ -19,7 +19,7 @@ export type P = Page & { page: PageView; apps: Apps; at: string | null; go: (to:
 /** What stands under each other on the page. None of it brings a margin, so the first one has nothing above it. */
 export const groups = { gap: 24 } as const;
 /** Paseo's own section has other margins in the card it makes for each host, where the groups run into each other. This one is the same everywhere. */
-export const Section = ({ kit, title, children }: { kit: Kit; title: string; children: ReactNode }) => <View style={{ gap: 8 }}><Text style={{ color: kit.theme.colors.foregroundMuted, fontSize: kit.theme.fontSize?.sm ?? 12 }}>{title}</Text>{children}</View>;
+export const Section = ({ kit, title, children }: { kit: Kit; title: string; children: ReactNode }) => <View style={{ gap: 8 }}><Text accessibilityRole="header" style={{ color: kit.theme.colors.foregroundMuted, fontSize: kit.theme.fontSize?.sm ?? 12 }}>{title}</Text>{children}</View>;
 /** Free content in one of Paseo's own cards. */
 export const Pad = ({ kit, children, first = true, testID }: { kit: Kit; children: ReactNode; first?: boolean; testID?: string }) => <View testID={testID} style={{ padding: 16, gap: 12, borderTopWidth: first ? 0 : 1, borderTopColor: kit.theme.colors.border }}>{children}</View>;
 /** A row that opens something. */
