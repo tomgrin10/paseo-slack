@@ -10,8 +10,8 @@ import { actNextRpc, actRpc, agentsRpc, appsRpc, claimLinkRpc, inviteLinkRpc, pa
 /** Who calls, as Paseo says it. One from before 0.23 says nothing, and the types this is built against don't have it yet. */
 type Caller = { origin?: { agentId?: string; scheduleId?: string; transport?: string }; account?: { service: boolean; permissions?: readonly string[] } };
 /**
- * Whoever has these can take the relay or pose as the team's app, so only the person's own page gets them: no agent, no schedule, no
- * other plugin, and nobody who may only read this Paseo. Where Paseo doesn't say who calls, it is as it was.
+ * Whoever has these can take the relay or pose as the team's app. Refused is what Paseo names as an agent, a schedule, another plugin or
+ * a service account. A program that runs as the same user looks like the person: that isn't stopped (docs/contract.md, "Who calls").
  */
 function person(context: PluginHandlerContext): void {
   const { origin, account } = context as Caller;

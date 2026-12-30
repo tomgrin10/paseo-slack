@@ -200,9 +200,9 @@ The same relay and the same app without a token to make and without keys to copy
 1. **Set it up.** The press accepts Cloudflare's terms, which the page links. Cloudflare makes an account that nobody has to sign in for,
    after this computer has solved its puzzle (`temporary.ts`; `puzzle.ts` counts in a thread of its own). The relay is put there.
 2. **Keep it at Cloudflare.** Cloudflare deletes the account after an hour unless the person claims it. Whoever opens the claim link
-   gets the relay, so it goes only to this page (`slack.claim-link`), never into a view, a log or an agent's answer, and is only
-   given to a person who may manage this Paseo: an agent, a schedule, another plugin or a service account is refused, as with the line for the team
-   (a Paseo before 0.23 doesn't say who calls, so there it can't be told). It is
+   gets the relay, so it goes only to this page (`slack.claim-link`), never into a view, a log or the answer of an
+   agent tool. This call and the one for the team's line refuse a caller that Paseo names as an agent, a schedule, another plugin or
+   a service account, and that is no wall: see [who calls](contract.md#who-calls). It is
    deleted here with the hour. After a yes only the link stays, without the token of that account, for somebody who said yes too early:
    "Still to do" offers it until the hour is over or they say that it is in their account. A no throws nothing away yet: the page says to
    press Claim once more, and offers an account they have, which needs no claim. Cloudflare doesn't tell Paseo whether it was claimed, so the page asks. **Before that yes
@@ -265,9 +265,7 @@ same. What differs:
 - an agent can join (a link as it is, a line from an attached secret; with a link the person presses in Settings first), copy the link
   for somebody and make a new one (it asks first), open a new code while nobody is connected, remove a computer
   and leave, and change the key (it asks first). No agent tool shows the code, says "that's me" or lets somebody in. That is a
-  rule for agents that keep to their tools, not a wall: the page's buttons are ordinary calls to the Paseo on this computer, and
-  a program that runs as the same user can make them too, or read `relay.json`. So an agent that runs commands without asking
-  can do what its person can do here
+  rule for agents that keep to their tools, not a wall: see [who calls](contract.md#who-calls)
 
 ## On Cloudflare
 

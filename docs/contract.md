@@ -34,8 +34,12 @@ have started before this plugin was installed.
 **Your `menu` RPC** gets Slack's payload live. Answer within 2 s; `ack` goes back to Slack as it is. Before you ack a
 submitted pop-up as done, save it.
 
-Paseo doesn't tell a called plugin who called it. So `slack.take` can't prove who asks, and what counts is the choice in
-Settings. Plugins on one computer run as the same user anyway.
+<a id="who-calls"></a>
+**Who calls.** Paseo itself refuses every call here from somebody who may not manage it, such as an invited collaborator
+(`scripts/guest.mjs` tries it). It can't tell a program that runs as the same user from the person: another plugin's own
+connection, or a script of an agent that runs commands. Such a program can make every call the Settings page makes, see the
+one-time code, or read this plugin's files. So an agent that runs commands without asking can do what its person can do here.
+And `slack.take` can't prove which plugin asks: what counts is the choice in Settings.
 
 **An app that several people share** is held here for the person of this computer. Joining writes the record of who has the app
 (`plugin-data/slack-line/<app>.json`) as for an app of one's own, and leaving removes it. `slack.status` says `shared: true` from
