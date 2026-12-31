@@ -266,12 +266,11 @@ test("the team's line or its key in a message: no agent gets it, and the chat sa
   assert.match(said()[0]!.text, /ask the admin of this app to change the key/); assert.doesNotMatch(JSON.stringify([said(), x.logs]), new RegExp(`${SECRET}|paseo-slack-team:`));
   await x.r.post(x.r.message("What does paseo-slack-team: mean?")); await until("the agent has that one", () => x.agents.sent.length === 1); assert.match(x.agents.sent[0]!.text, /What does/);
 });
-test("the menu used on a message with the key in it: no plugin gets it, and the chat says to change the key", async t => {
-  const asked: any[] = [], x = await dana(t, { call: async (_p, rpc, input) => { if (rpc !== "demo.menu") return { status: "absent", reason: "not-installed" } as never; asked.push(input); return { status: "ok", value: {} } as never; } });
-  await x.join(); await x.s.take("demo", { label: "Demo", chat: null, menu: "demo.menu" }); await x.s.act({ do: "menu", plugin: "demo" });
+test("the menu of an app from before used on a message with the key in it: the chat says to change the key", async t => {
+  const x = await dana(t); await x.join();
   const use = (text: string) => x.r.post(x.r.menu("message_action", { message: { ts: "1800000000.000100", text } })), said = () => x.r.slack.posts.filter(p => /has your team's line or its key in it/.test(p.text)).length;
-  await use(`the secret is ${SECRET}`); await until("said", () => said() === 1); await use(x.line); await until("again", () => said() === 2); assert.equal(asked.length, 0);
-  await use("The deploy fails"); assert.equal(asked.length, 1);
+  await use(`the secret is ${SECRET}`); await until("said", () => said() === 1); await use(x.line); await until("again", () => said() === 2);
+  await use("The deploy fails"); await until("the entry says that it is gone", () => /This entry is gone/.test(JSON.stringify(x.r.slack.views))); assert.equal(said(), 2);
 });
 test("the line for the team pasted in the chat by somebody who isn't in: the app says to change the key, once", async t => {
   const x = await dana(t); await x.s.act({ do: "join", line: x.line }); await until("a code", async () => await x.state() === "joining");

@@ -16,7 +16,7 @@ import type { PasteAnswer } from "../shared/setup.ts";
 export type PluginTarget = { kind: "plugin"; plugin: string };
 /** `label`: its title when it was chosen. */
 export type Target = PluginTarget | { kind: "agent"; agent: string; label: string };
-export type Person = { id: string; user: string; team: string; name: string | null; /** Whose app it is. */ owner: boolean; pairedAt: number; /** Who gets the messages, and the message menu; null: nobody chosen. */ chat: Target | null; menu: PluginTarget | null;
+export type Person = { id: string; user: string; team: string; name: string | null; /** Whose app it is. */ owner: boolean; pairedAt: number; /** Who gets the messages; null: nobody chosen. */ chat: Target | null;
   /** On somebody else's app: what comes from there counts as theirs for the plugin that is chosen now (`unproven` in shared/contract.ts). Only a person says so, in Settings. */ counts?: true };
 type LineFile = {
   version: 1; app: string | null; team: { id: string; name: string } | null; bot: string | null; scopes: string[];
@@ -111,7 +111,7 @@ export class Line {
    * The app of a team, as its line names it, and whose this computer is there: null while nobody said so. The same app's
    * choices stay. Returns who isn't here any more.
    */
-  async useTeam(t: { app: string; team: string; name: string; home: string | null; user: string | null }, chat: Target | null, menu: PluginTarget | null = null): Promise<string[]> {
+  async useTeam(t: { app: string; team: string; name: string; home: string | null; user: string | null }, chat: Target | null): Promise<string[]> {
     return this.locked(async l => {
       const known = l.relay && l.app === (t.app || null) && l.team?.id === t.team, before = known ? l.people : {}, id = t.user && personId(t.team, t.user);
       if (known && (!id || Object.hasOwn(before, id))) {
@@ -119,7 +119,7 @@ export class Line {
         if (!id && Object.values(before).some(p => p.counts)) await this.save({ ...l, people: Object.fromEntries(Object.entries(before).map(([k, p]) => [k, { ...p, counts: undefined }])) });
         return [];
       }
-      const people: Record<string, Person> = id ? { [id]: { id, user: t.user!, team: t.team, name: null, owner: false, pairedAt: this.now(), chat, menu } } : {};
+      const people: Record<string, Person> = id ? { [id]: { id, user: t.user!, team: t.team, name: null, owner: false, pairedAt: this.now(), chat } } : {};
       await this.save({ ...EMPTY, name: l.name, app: t.app || null, team: { id: t.team, name: t.name }, home: t.home, relay: true, people });
       return Object.keys(before);
     });
@@ -192,7 +192,7 @@ export class Line {
       await this.keep(l, app, from.app, bot, { ...auth, team: from.team.name });
       if (!from.person) return null;
       const now = await this.read(), id = personId(auth.team_id, from.person.user), was = now.people[id];
-      await this.save({ ...now, name: now.name, code: null, people: { [id]: { id, user: from.person.user, team: auth.team_id, name: was?.name ?? null, owner: true, pairedAt: was?.pairedAt ?? this.now(), menu: was?.menu ?? null, chat: from.chat } } });
+      await this.save({ ...now, name: now.name, code: null, people: { [id]: { id, user: from.person.user, team: auth.team_id, name: was?.name ?? null, owner: true, pairedAt: was?.pairedAt ?? this.now(), chat: from.chat } } });
       this.shown = null;
       return id;
     });
@@ -234,7 +234,7 @@ export class Line {
       const tried = live && Object.hasOwn(live.tries, user) ? live.tries[user]! : 0;
       if (l.team && live && tried < CODE_TRIES && same(hash, live.hash)) {
         const id = personId(l.team.id, user), was = l.people[id];
-        const person: Person = was ?? { id, user, team: l.team.id, name: null, owner: true, pairedAt: this.now(), chat, menu: null };
+        const person: Person = was ?? { id, user, team: l.team.id, name: null, owner: true, pairedAt: this.now(), chat };
         await this.save({ ...l, people: { [id]: person }, code: null, used: { hash, at: this.now() } });
         this.shown = null;
         return { said: "paired", person, left: Object.keys(l.people).filter(p => p !== id) };
@@ -244,7 +244,7 @@ export class Line {
       return { said: "wrong" };
     });
   }
-  async choose(id: string, what: { chat?: Target | null; menu?: PluginTarget | null }): Promise<void> {
+  async choose(id: string, what: { chat?: Target | null }): Promise<void> {
     await this.locked(async l => { const p = l.people[id]; if (!p) throw new Error("Nobody is connected yet: send the code to your app in Slack first."); await this.save({ ...l, people: { ...l.people, [id]: { ...p, ...what, ...(what.chat !== undefined && JSON.stringify(what.chat) !== JSON.stringify(p.chat) ? { counts: undefined } : {}) } } }); });
   }
   async count(id: string, yes: boolean): Promise<void> { await this.locked(async l => { const p = l.people[id]; if (p) await this.save({ ...l, people: { ...l.people, [id]: { ...p, counts: yes ? true : undefined } } }); }); }

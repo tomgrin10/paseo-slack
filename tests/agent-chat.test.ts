@@ -474,7 +474,7 @@ test("a plugin's thread: its replies wait for it without holding up anybody else
   let mode: "ok" | "away" | "no" = "ok"; const got: string[] = [];
   const call = async (p: string, _r: string, d: any) => { if (p !== "acme" || mode === "away") return { status: "absent", reason: "not-installed" } as PluginCallResult; if (mode === "no") return { status: "unknown", reason: "error", message: "not for me" } as PluginCallResult; got.push(d.text); return { status: "ok", value: { saved: true } } as PluginCallResult; };
   const c = await chosen(t, { call, goneMs: 700, tellMs: 30 });
-  await c.s.take("acme", { label: "Acme", chat: "acme.in", menu: null }); await c.s.act({ do: "chat", plugin: "acme" });
+  await c.s.take("acme", { label: "Acme", chat: "acme.in" }); await c.s.act({ do: "chat", plugin: "acme" });
   const started = (await c.s.send({ key: "start", text: "good morning", thread: null })).ts!, root = c.slack.say("for Acme"); await until("taken", () => got.length === 1);
   await c.s.act({ do: "chat", plugin: null, agent: ONE });
   c.slack.say("to Acme's own", { thread_ts: started }); await until("Acme has it", () => got.length === 2); assert.deepEqual(got, ["for Acme", "to Acme's own"]);
@@ -488,7 +488,7 @@ test("a plugin that stops, or a connection that closes, in the middle of a call 
   const link = new PaseoLink("/nowhere"); t.after(() => link.close());
   Object.assign(link, { client: { close: async () => undefined, invokePluginRpc: async (p: string, m: string, d: any) => { if (p !== "acme") throw new Error(`Plugin is not available: ${p}`); void m; tried.push(d.text); if (error) throw error; got.push(d.text); return { saved: true }; } } });
   const c = await chosen(t, { call: link.call });
-  await c.s.take("acme", { label: "Acme", chat: "acme.in", menu: null }); await c.s.act({ do: "chat", plugin: "acme" });
+  await c.s.take("acme", { label: "Acme", chat: "acme.in" }); await c.s.act({ do: "chat", plugin: "acme" });
   const root = c.slack.say("for Acme"); await until("taken", () => got.length === 1); await c.s.act({ do: "chat", plugin: null, agent: ONE });
   for (const e of [new Error("Request failed: Plugin stopped: acme requestType=plugin.rpc.invoke.request code=handler_error"), new Error("Request failed: Plugin process exited: acme"), new Error("Request failed: Plugin RPC timed out: acme.acme.in"), Object.assign(new Error("Daemon client closed"), { code: "DAEMON_CONNECTION_LOST" }), new Error("Daemon client closed")]) {
     const words = `private ${tried.length}`, n = got.length; error = e; c.slack.say(words, { thread_ts: root });
@@ -502,7 +502,7 @@ test("away is counted from when this run found the plugin away: neither an old m
   let away = false, slept = 0; const got: string[] = [];
   const call = async (p: string, _r: string, d: any) => { if (p !== "acme" || away) return { status: "absent", reason: "not-installed" } as PluginCallResult; got.push(d.text); return { status: "ok", value: { saved: true } } as PluginCallResult; };
   const c = await chosen(t, { call, now: () => Date.now() + slept }), file = join(c.home, "plugin-data/slack/inbox.json");
-  await c.s.take("acme", { label: "Acme", chat: "acme.in", menu: null }); await c.s.act({ do: "chat", plugin: "acme" });
+  await c.s.take("acme", { label: "Acme", chat: "acme.in" }); await c.s.act({ do: "chat", plugin: "acme" });
   const root = c.slack.say("for Acme"); await until("taken", () => got.length === 1); await c.s.act({ do: "chat", plugin: null, agent: ONE });
   away = true; c.slack.say("an hour old", { thread_ts: root }); await until("kept", async () => (await c.s.setup()).waiting.count === 1);
   await c.s.stop(); const kept = JSON.parse(await readFile(file, "utf8")); kept.entries[0].at -= 3_600_000; await writeFile(file, JSON.stringify(kept));
@@ -515,7 +515,7 @@ test("away is counted from when this run found the plugin away: neither an old m
 test("a plugin that is gone for good loses all its waiting threads at once, not one every ten minutes", async t => {
   let away = false, slept = 0, tries = 0; const call = async (p: string) => { if (p !== "acme") return { status: "absent", reason: "not-installed" } as PluginCallResult; tries++; return (away ? { status: "absent", reason: "not-installed" } : { status: "ok", value: { saved: true } }) as PluginCallResult; };
   const c = await chosen(t, { call, now: () => Date.now() + slept });
-  await c.s.take("acme", { label: "Acme", chat: "acme.in", menu: null }); await c.s.act({ do: "chat", plugin: "acme" });
+  await c.s.take("acme", { label: "Acme", chat: "acme.in" }); await c.s.act({ do: "chat", plugin: "acme" });
   const roots = ["a", "b", "c"].map(x => c.slack.say(x)); await until("taken", () => tries === 3); await until("noted", async () => !!await c.s.threads.of(ID, roots[2]!));
   await c.s.act({ do: "chat", plugin: null, agent: ONE }); away = true; for (const r of roots) c.slack.say(`more ${r}`, { thread_ts: r });
   // Eleven minutes, in steps that are each shorter than the pause that starts the count again.

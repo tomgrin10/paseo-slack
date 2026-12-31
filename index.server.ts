@@ -30,7 +30,7 @@ export default function contribute(server: PluginServerContext) {
 
   // For other plugins (docs/contract.md).
   server.handle(statusRpc, () => apps.current.status());
-  server.handle(takeRpc, ({ plugin, label, chat, menu }) => apps.current.take(plugin, { label, chat, menu }));
+  server.handle(takeRpc, ({ plugin, label, chat }) => apps.current.take(plugin, { label, chat }));
   server.handle(sendRpc, ({ v: _v, ...input }) => apps.current.send(input));
   server.handle(editRpc, ({ v: _v, ...input }) => apps.current.out.edit(input));
   server.handle(fileRpc, ({ file, max }) => apps.current.files.get(file, max));

@@ -11,6 +11,8 @@
 
 You write to an app of your own in Slack. The agent you picked gets the message, and its answer comes back in the thread. Your computer stays closed to the internet.
 
+**Forward any message to the app**, from a channel or a chat, and your agent gets it with its pictures.
+
 <p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/tomgrin10/paseo-slack/main/docs/media/slack-hero-light.png">
@@ -55,7 +57,9 @@ You need Paseo 0.21 or later, and a Slack workspace where you may make an app.
 </picture>
 </p>
 
-Pictures, files, forwarded messages and voice messages go along. A voice message becomes text on your own computer when [Dictation](https://github.com/tomgrin10/paseo-dictation) and ffmpeg are there. Without them the agent gets the recording.
+**Forward a message** to the app, and add what you want done with it. The agent gets its words and pictures, who wrote it and where. Pictures and voice messages of your own go along too. Of any other file the agent gets only the name.
+
+A voice message becomes text on your own computer when [Dictation](https://github.com/tomgrin10/paseo-dictation) and ffmpeg are there. Without them the agent gets the recording.
 
 ## Set it up
 
@@ -100,7 +104,7 @@ A team can share one app. Each message goes to the Paseo of whoever wrote it.
 
 Before you share or join one:
 
-- **Whoever runs the app can read** what you write to it, the answers and the files, and can write to your agents in your name. Join only if you would let them use your computer, and make sure who sent you the link.
+- **Whoever runs the app can read** what you write and forward to it, the answers and the files, and can write to your agents in your name. Join only if you would let them use your computer, and make sure who sent you the link.
 - **It is new.** Most of it was tried only with stand-ins for Slack and Cloudflare. Your workspace may want an admin's OK first.
 - While somebody joins, the computer of the person who runs it has to be on.
 - Cloudflare's free plan ends a day at 100,000 requests. Slack brings the messages again later.
@@ -116,7 +120,7 @@ The last two work only for the agent you picked, and for one that still has a th
 ## Who can read it
 
 - **It answers one person: you.** Messages from anybody else are ignored and not kept.
-- **It sees only your own chat with it**, not your channels or other chats, unless you forward something or use the app's message menu.
+- **It sees only your own chat with it**, not your channels or other chats, unless you forward something.
 - **With an app of your own**, Paseo talks to Slack directly and to nobody else. What you write goes to your agent, and so to the provider it runs on.
 - **The two tokens** stay in files that only your user can read. They are never shown again, logged or given to an agent.
 - **Remove or start over** in Settings drops all of it, and says what you still have to delete at Slack.

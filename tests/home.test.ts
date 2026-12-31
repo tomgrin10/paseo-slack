@@ -18,8 +18,10 @@ const SERVER = "srv_acme-example", said = (v: unknown) => JSON.stringify(v), lin
 
 test("who answers, and a way to it only where there is one", () => {
   const v = homeView({ name: "Shop site", agent: "agent-one" }, SERVER) as any;
-  assert.deepEqual(v.blocks.map((b: any) => b.type), ["header", "section", "actions"]); assert.equal(v.blocks[0].text.text, "Shop site"); assert.equal(v.blocks[1].text.text, "This agent answers your new messages here.");
+  assert.deepEqual(v.blocks.map((b: any) => b.type), ["header", "section", "actions"]); assert.equal(v.blocks[0].text.text, "Shop site"); assert.equal(v.blocks[1].text.text, "This agent answers your new messages here. Forward any message here, and it comes with its pictures.");
   assert.deepEqual([v.blocks[2].elements.length, v.blocks[2].elements[0].text.text, v.blocks[2].elements[0].url], [1, "Open in Paseo", link("agent-one")]);
+  assert.match(said(homeView({ name: "Follow-up", agent: null }, SERVER)), /It answers your new messages here\. Forward any message/);
+  for (const x of [null, { name: "Site", agent: "a", over: "gone" as const }]) assert.doesNotMatch(said(homeView(x, SERVER)), /Forward/, "nobody there to get it");
   const none = (x: unknown) => assert.equal(said(x).includes("button"), false);
   none(homeView(null, SERVER)); assert.match(said(homeView(null, SERVER)), /No agent answers here yet\. Choose one in Paseo\./);
   none(homeView({ name: "Site", agent: "a", over: "archived" }, SERVER)); none(homeView({ name: "Site", agent: "a", over: "gone" }, SERVER)); none(homeView({ name: "Follow-up", agent: null }, SERVER)); none(homeView({ name: "Site", agent: "a" }, null));

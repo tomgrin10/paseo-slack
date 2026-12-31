@@ -32,9 +32,6 @@ export type ChatDelivery = ChatMessage | ChatPress;
 /** The taker's answer once it has saved the delivery. Anything else is tried again. */
 export const savedSchema = z.object({ saved: z.literal(true) });
 
-/** A live question from the message menu: answer within 2 s. `ack` goes back to Slack as it is. */
-export type MenuCall = { v: 1; app: string; person: PersonRef; payload: Record<string, unknown> };
-export const menuAnswerSchema = z.object({ ack: z.record(z.string(), z.unknown()).optional() });
 
 const rpcName = z.string().regex(/^[a-z][a-zA-Z0-9.-]{2,80}$/);
 export const pluginId = z.string().regex(/^[a-z][a-z0-9-]{1,60}$/);
@@ -50,10 +47,10 @@ export const statusRpc = defineRpc({ name: "slack.status", input: z.object({ v: 
   person: z.object({ id: z.string(), user: z.string(), team: z.string(), dm: z.string().nullable() }).nullable(),
   /** The bot token's permissions, once Slack said them. */
   scopes: z.array(z.string()), /** The plugin that gets the messages, or the agent. */
-  chat: z.string().nullable(), agent: z.string().nullable(), menu: z.string().nullable(),
+  chat: z.string().nullable(), agent: z.string().nullable(), /** Always null: the message menu went away. Older plugins still read it. */ menu: z.null(),
 }) });
 export const takeRpc = defineRpc({ name: "slack.take", input: z.object({ v: V, plugin: pluginId, label: z.string().trim().min(1).max(60),
-  chat: rpcName.nullable().default(null), menu: rpcName.nullable().default(null) }), output: z.object({ chat: z.boolean(), menu: z.boolean() }) });
+  chat: rpcName.nullable().default(null), /** From older plugins, and refused. */ menu: rpcName.nullable().optional() }), output: z.object({ chat: z.boolean(), menu: z.literal(false) }) });
 export const sendRpc = defineRpc({ name: "slack.send", input: z.object({ v: V, key: z.string().min(1).max(300), person: z.string().optional(), text: z.string().min(1).max(40_000),
   thread: ts.nullable().default(null), blocks: blocks.optional(), plain: z.boolean().optional() }),
   output: z.object({ sent: z.boolean(), ts: z.string().nullable(), dm: z.string().nullable(), duplicate: z.boolean().optional(), refused: refusalSchema.optional() }) });
@@ -61,10 +58,7 @@ export const editRpc = defineRpc({ name: "slack.edit", input: z.object({ v: V, p
   output: z.object({ edited: z.boolean(), refused: refusalSchema.optional() }) });
 export const fileRpc = defineRpc({ name: "slack.file", input: z.object({ v: V, file: z.string().min(1).max(200), max: z.number().int().positive().max(200 * 1024 * 1024).default(50 * 1024 * 1024) }),
   output: z.object({ state: z.enum(["ready", "loading", "refused"]), path: z.string().nullable(), bytes: z.number(), type: z.string(), refused: refusalSchema.optional() }) });
-const view = z.record(z.string(), z.unknown()).refine(v => JSON.stringify(v).length <= 250_000, "Too much for one pop-up.");
 export const viewRpc = defineRpc({ name: "slack.view", input: z.discriminatedUnion("do", [
-  z.object({ v: V, do: z.literal("open"), trigger: z.string().min(1).max(300), view }),
-  z.object({ v: V, do: z.literal("update"), id: z.string().min(1).max(60), hash: z.string().max(200).optional(), view }),
   z.object({ v: V, do: z.literal("permalink"), channel: z.string().regex(/^[CDG][A-Z0-9]{6,20}$/), ts }),
 ]), output: z.object({ ok: z.boolean(), permalink: z.string().nullable().optional(), refused: refusalSchema.optional() }) });
 
@@ -95,8 +89,3 @@ export const handoverAnswer = z.object({
 export type HandoverAnswer = z.infer<typeof handoverAnswer>;
 /** Plugins that had a Slack app of their own before this one. `status`: how an older version without the handover answers. */
 export const GIVERS = [{ plugin: "follow-up", name: "Follow-up", rpc: "follow.slack-handover", status: "follow.slack-status" }] as const;
-/**
- * Plugins that can take the message menu. They offer it when they start, which a plugin installed after them never hears:
- * this plugin's Settings page asks them to offer it again (`{ v: 1 }`, no answer needed).
- */
-export const MENU_TAKERS = [{ plugin: "send-to-paseo", rpc: "send-to-paseo.slack.offer" }] as const;

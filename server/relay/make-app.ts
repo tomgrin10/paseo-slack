@@ -85,7 +85,7 @@ export class AppMaker {
       stopped();
       if (DEAD.includes(who.error)) no("Slack doesn't know this key any more: each one lasts 12 hours. Press Generate Token there and copy the new Access Token.");
       if (who.error === "network") no("Slack can't be reached from this computer. Try again in a moment.", true);
-      const create = (agent: boolean) => { const m = slackManifest(o.name, true, o.address, agent); return formCall(this.base, "apps.manifest.create", { manifest: JSON.stringify({ ...m, oauth_config: { ...m.oauth_config, redirect_urls: [o.back] } }) }, key); };
+      const create = (agent: boolean) => { const m = slackManifest(o.name, o.address, agent); return formCall(this.base, "apps.manifest.create", { manifest: JSON.stringify({ ...m, oauth_config: { ...m.oauth_config, redirect_urls: [o.back] } }) }, key); };
       await o.maybe?.(true); stopped();
       let a = await create(!this.plain);
       // Not every workspace may take an agent. Nobody is left without an app because of it.

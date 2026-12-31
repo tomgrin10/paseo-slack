@@ -4,12 +4,12 @@ What Paseo for Slack may read, what it keeps and who else can see it. The short 
 
 - **It answers one person**: you. Messages from anybody else are ignored and not kept. With a team's app, your Paseo gets only what you write.
 - The app asks for `chat:write`, `im:history` and `files:read`: your own chat with it. It can't read your channels or your
-  other chats. `assistant:write` is what Slack asks of an app that is an agent. `commands` is added only when a plugin puts
-  something into Slack's message menu; a team's app always asks for it.
+  other chats. `assistant:write` is what Slack asks of an app that is an agent. An app made before
+  0.1.0-beta.12 may also have `commands`, for an entry in Slack's message menu that isn't used any more.
 - With an app of your own it connects out to Slack, and nothing goes to any other service. Nothing on your computer is opened to the
   internet, with a team's app neither.
 - **With a team's app** the messages, answers and files go through the relay, on the Cloudflare account of the admin of the app. They
-  can read what you write to the app, the answers, the files, and any message you use the app's menu on, and can write to your agents
+  can read what you write to the app, the answers, the files, and what you forward to it, and can write to your agents
   in your name. Join only if you would let them use your computer. Your Paseo
   checks itself that a message is really from Slack ([docs/relay.md](relay.md)).
 - The two tokens are files that only your user can read, in Paseo's folder (`plugin-data/slack`). They are never shown

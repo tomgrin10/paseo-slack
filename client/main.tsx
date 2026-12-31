@@ -53,7 +53,7 @@ function stateOf(v: SetupView): { tone: Tone; title: string; words: string } {
   if (!v.chat) return { tone: w.count ? "bad" : "wait", title: w.count ? `Nobody answers. ${wait}` : "Connected, but nobody answers yet", words: w.count ? `${since} Choose who gets ${one ? "it" : "them"}.` : `Connected to ${team}.${answers}` };
   if (v.share.unheard) return { tone: "wait", title: "Write to it once", words: `Write anything to the app in Slack, so you know that it arrives. ${who} answers.` };
   if (v.others || w.refused || r?.thrownAway) return { tone: "bad", title: "Some messages don't arrive", words: `Connected to ${team}. ${who} answers.` };
-  return { tone: "ok", title: `It works. ${who} answers.`, words: `Connected to ${team}.${answers}` };
+  return { tone: "ok", title: `It works. ${who} answers.`, words: `Connected to ${team}.${answers} You can also forward any message to it, with its pictures.` };
 }
 function Works(p: P) {
   const { kit, v, act, go } = p, { theme, compact, t } = kit, s = stateOf(v), r = v.relay, w = v.waiting, refused = refusedBox(v), out = r ? outWords(r) : null, member = !!r && !r.owner, up = !r || r.state === "connected";
@@ -121,7 +121,6 @@ export function Once(p: P) {
       {apps.wrong?.id === `left-${l.id}` && <Warning kit={kit} tone="danger" words={apps.wrong.words} />}
     </View>)),
     ...(o && !p.next ? [line("old", o.gone ? `Your ${o.newer ? "newer" : "old"} app is gone at Slack` : o.newer ? "Your newer app is still kept" : "Your old app is still kept", () => go("drop", o.gone ? "old" : undefined))] : []),
-    ...(page.menuNeeds ? [line("menu", "The message menu needs one more permission", () => go("who"))] : []),
     ...(page.relay && !page.relay.owner && page.chat?.free ? [line("free", `${page.chat.label} runs commands without asking you first`, () => go("who"))] : []),
     ...(page.share.update === "old" ? [line("update", "There is a newer version of your team's relay", () => go("help"))] : []),
   ];

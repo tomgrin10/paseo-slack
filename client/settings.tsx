@@ -39,7 +39,7 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
       if (v.share.state === "making" || v.share.state === "starting") return 1_500;
       if (v.relay?.owner) return v.share.update === "settling" ? 1_500 : 5_000;
       if (!v.connected) return false;
-      return v.code?.state === "open" || v.state !== "connected" && v.state !== "unauthorized" ? 1_500 : v.waiting.count || v.waiting.refused || v.menuNeeds ? 5_000 : 20_000;
+      return v.code?.state === "open" || v.state !== "connected" && v.state !== "unauthorized" ? 1_500 : v.waiting.count || v.waiting.refused ? 5_000 : 20_000;
     },
   });
   const onView = (v: PageView) => cache.setQueryData(KEY, v);

@@ -7,6 +7,7 @@ import { SlackService, type ServiceOptions } from "../server/service.ts";
 import { LineOwner } from "../server/line-owner/index.ts";
 import { slackTools } from "../server/tools.ts";
 import { readPrompt } from "../shared/message.ts";
+import { FORWARD } from "../shared/home.ts";
 import { writeLine } from "../shared/relay/protocol.ts";
 import { FakeAgents } from "./support/fake-agents.ts";
 import { dana, HOME } from "./support/dana.ts";
@@ -25,9 +26,9 @@ test("joining from Settings: a line, a code, Is this you?, an OK; then a message
   assert.equal(await x.state(), "waiting-for-ok");
   await x.s.act({ do: "chat", plugin: null, agent: "agent-one" });
   await x.approve();
-  await until("told", () => x.r.slack.posts.some(p => p.text === "Connected. Write to me here and Site answers." && p.channel === DANA.dm));
+  await until("told", () => x.r.slack.posts.some(p => p.text === `Connected. Write to me here and Site answers. ${FORWARD}` && p.channel === DANA.dm));
   const w = await x.s.setup();
-  assert.deepEqual([w.connected, w.state, w.team, w.person?.user, w.menuNeeds, w.move.state], [true, "connected", "Acme Example", DANA.user, false, "none"]);
+  assert.deepEqual([w.connected, w.state, w.team, w.person?.user, w.move.state], [true, "connected", "Acme Example", DANA.user, "none"]);
   await x.r.post(x.r.message("Is the deploy done?"));
   await until("the agent has it", () => x.agents.sent.length === 1);
   const [m] = readPrompt(x.agents.sent[0]!.text)!;
@@ -70,7 +71,7 @@ test("files and a voice clip come through the relay and say that nobody checked 
 });
 test("another plugin gets the same message as ever, its files marked", async t => {
   const x = await dana(t);
-  await x.s.take("helper", { label: "Helper", chat: "helper.take", menu: null });
+  await x.s.take("helper", { label: "Helper", chat: "helper.take" });
   await x.join();
   assert.equal((await x.s.setup()).chat?.plugin, "helper", "the only one there is chosen");
   const body = JSON.parse(x.r.message("See this")) as any;
@@ -80,7 +81,6 @@ test("another plugin gets the same message as ever, its files marked", async t =
   const d = x.got[0]; assert.equal(d.text, "See this"); assert.equal(d.pictures[0].unchecked, true); assert.match(d.pictures[0].sources[0].at, /^[0-9a-f]{32}$/);
   const key = "k".repeat(300), one = await x.s.send({ key, text: "Seen", thread: null }), two = await x.s.send({ key, text: "Seen", thread: null });
   assert.deepEqual([one.sent, two.duplicate, x.r.slack.posts.filter(p => p.text === "Seen").length], [true, true, 1]);
-  assert.equal((await x.s.view({ do: "open", trigger: "1", view: {} })).ok, false);
 });
 test("a restart goes on by itself, brings what waited, marked late, and says hello only once", async t => {
   const x = await dana(t); await x.join(); await x.s.act({ do: "chat", plugin: null, agent: "agent-one" });
@@ -148,27 +148,17 @@ test("one app at a time, and a wrong line changes nothing", async t => {
   assert.match((await x.s.paste("not a key", "bot"))!.problem!, /team's app/);
   await assert.rejects(x.s.act({ do: "join", line: x.line }), /already/);
 });
-test("the message menu through a relay: the chosen plugin opens its pop-up, and its answer goes back to Slack", async t => {
-  const asked: any[] = []; let x: Awaited<ReturnType<typeof dana>>;
-  const view = { type: "modal", callback_id: "ask", private_metadata: "m1", title: { type: "plain_text", text: "Send to Paseo" }, submit: { type: "plain_text", text: "Send" }, blocks: [{ type: "input", block_id: "w", label: { type: "plain_text", text: "Message" }, element: { type: "plain_text_input", action_id: "t" } }] };
-  x = await dana(t, { call: async (_p, rpc, input: any) => {
-    if (rpc !== "demo.menu") return { status: "absent", reason: "not-installed" } as never;
-    asked.push(input); if (input.payload.type === "message_action") assert.deepEqual(await x.s.view({ do: "open", trigger: input.payload.trigger_id, view }), { ok: true, permalink: null });
-    return { status: "ok", value: input.payload.type === "view_submission" ? { ack: { response_action: "clear" } } : {} } as never;
-  } });
-  await x.join(); await x.r.post(x.r.menu("message_action")); await until("told to choose", () => /choose which plugin/.test(JSON.stringify(x.r.slack.views)));
-  await x.s.take("demo", { label: "Demo", chat: null, menu: "demo.menu" }); assert.equal((await x.s.setup()).offers.some(o => o.plugin === "demo" && o.menu), true);
-  await x.s.act({ do: "menu", plugin: "demo" }); assert.deepEqual([(await x.s.setup()).menu?.label, (await x.s.setup()).menuNeeds], ["Demo", false]);
-  await x.r.post(x.r.menu("message_action")); assert.equal(x.r.slack.views.at(-1)!.view.callback_id, "ask"); assert.equal(asked[0].person.user, DANA.user);
-  assert.equal((await x.r.post(x.r.menu("view_submission", { view: { id: "V0ACME0001", ...view } }))).body, '{"response_action":"clear"}');
+test("the message menu of a team's app from before, through a relay as it is: a press says to forward the message", async t => {
+  const asked: string[] = [], x = await dana(t, { call: async (_p, rpc) => { asked.push(rpc); return { status: "absent", reason: "not-installed" } as never; } });
+  await x.join(); await x.r.post(x.r.menu("message_action")); await until("told", () => /This entry is gone.*Forward the message/.test(JSON.stringify(x.r.slack.views)));
+  assert.equal(asked.some(rpc => /menu/.test(rpc)), false); assert.equal((await x.s.setup()).relay?.thrownAway, 0);
   assert.match((await x.s.view({ do: "permalink", channel: "C0ACME0001", ts: "1800000000.000100" }) as any).permalink, /^https:\/\/acme-example\.slack\.com\/archives\/C0ACME0001\/p1800000000000100$/);
-  await x.r.post(x.r.menu("message_action", {}, SAM)); assert.equal(asked.length, 2);
 });
 test("joining writes down that this plugin has the shared app, before a message goes on; leaving takes it away", async t => {
   const seen: string[] = []; let x: Awaited<ReturnType<typeof dana>>;
   x = await dana(t, { call: async (_p, rpc, _i) => { if (rpc !== "helper.take") return { status: "absent", reason: "not-installed" } as never; seen.push((await x.s.owner.read(x.r.line.app)).state); return { status: "ok", value: { saved: true } }; } });
   const has = () => x.s.owner.read(x.r.line.app);
-  await x.s.take("helper", { label: "Helper", chat: "helper.take", menu: null });
+  await x.s.take("helper", { label: "Helper", chat: "helper.take" });
   assert.deepEqual(await has(), { state: "none" }); assert.equal((await x.s.status()).shared, true);
   await x.join(); assert.deepEqual(await has(), { state: "settled", owner: "slack" });
   await x.r.post(x.r.message("Is it there?")); await until("taken", () => seen.length === 1); assert.deepEqual(seen, ["settled"]);
@@ -232,7 +222,7 @@ test("removed by the owner, then in another team's app: the old one's record goe
 });
 test("on somebody else's app what is written proves nothing to a plugin, until the person says that it counts", async t => {
   const x = await dana(t), last = async (words: string) => { const n = x.got.length; await x.r.post(x.r.message(words)); await until("taken", () => x.got.length === n + 1); return x.got.at(-1).unproven; };
-  for (const plugin of ["helper", "other"]) await x.s.take(plugin, { label: "Helper", chat: "helper.take", menu: null });
+  for (const plugin of ["helper", "other"]) await x.s.take(plugin, { label: "Helper", chat: "helper.take" });
   await x.join(); const view = async () => (await x.s.setup()).answersCount;
   assert.equal(await view(), null, "nobody is chosen"); await assert.rejects(x.s.act({ do: "answers-count", yes: true }), /nothing to decide/);
   await x.s.act({ do: "chat", plugin: "helper" }); assert.equal(await view(), false); assert.equal((await x.s.status()).counts, false); assert.equal(await last("One"), true);

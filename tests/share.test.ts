@@ -61,7 +61,7 @@ test("from a token to a teammate's first message: the relay is put there, the ap
   assert.deepEqual(x.cf.calls.map(c => c.replace(/slack-relay-\w+/, "R")), ["GET /accounts", "GET /workers/subdomain", "PUT /workers/scripts/R", "POST /workers/scripts/R/subdomain", "GET /workers/scripts/R/subdomain"]);
   assert.deepEqual(x.cf.metadata.bindings.map((b: any) => `${b.type} ${b.name}`), ["durable_object_namespace RELAY", "plain_text VERSION", "secret_text ADDRESS", "secret_text DOOR", "secret_text KEY", "secret_text OWNER"]);
   const v = await x.share(), m = JSON.parse(v.manifest!).settings, whole = JSON.parse(v.manifest!);
-  assert.deepEqual([whole.features.shortcuts.length, whole.oauth_config.scopes.bot.includes("commands")], [1, true], "the menu from the start: adding it later means a new install for the whole team");
+  assert.deepEqual([whole.features.shortcuts, whole.oauth_config.scopes.bot.includes("commands")], [undefined, false], "no entry in the message menu");
   assert.equal(m.socket_mode_enabled, false); assert.equal(m.interactivity.request_url, m.event_subscriptions.request_url); assert.match(m.event_subscriptions.request_url, /^https:\/\/slack-relay-\w+\.acme-example\.workers\.dev\/slack\/[0-9a-f]{64}$/);
   // The address is half of what somebody needs to write as anybody: no agent gets it.
   const told = JSON.stringify(await (slackTools(x.s)[0]! as any).execute({ do: "look" }, { agent: { id: "a" } }));

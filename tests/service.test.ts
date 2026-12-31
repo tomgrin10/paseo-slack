@@ -86,7 +86,7 @@ test("with nobody chosen a message is kept, and goes to whoever is chosen, with 
   slack.say("hello there");
   await until("kept", async () => (await s.setup()).waiting.count === 1);
   rpcs["demo.in"] = () => ({ saved: true });
-  assert.deepEqual(await s.take("demo", { label: "Demo", chat: "demo.in", menu: null }), { chat: false, menu: false });
+  assert.deepEqual(await s.take("demo", { label: "Demo", chat: "demo.in" }), { chat: false, menu: false });
   assert.equal(calls.some(c => c.rpc === "demo.in"), false, "an offer alone gets nothing");
   await s.act({ do: "chat", plugin: "demo" });
   await until("passed on", async () => (await s.setup()).waiting.count === 0);
@@ -114,7 +114,7 @@ test("files: an id instead of Slack's address, a private copy, and no key for an
   const { s, slack, pair, rpcs, calls } = await computer(t);
   await pair();
   rpcs["demo.in"] = () => ({ saved: true });
-  await s.take("demo", { label: "Demo", chat: "demo.in", menu: null }); await s.act({ do: "chat", plugin: "demo" });
+  await s.take("demo", { label: "Demo", chat: "demo.in" }); await s.act({ do: "chat", plugin: "demo" });
   const at = slack.file("plan.png", new Uint8Array(500), { type: "image/png" });
   const pic = (url: string) => ({ id: `F${Math.random()}`, name: "plan.png", mimetype: "image/png", size: 500, url_private_download: url });
   slack.say("look", { files: [pic(at), pic("https://files.example.com/x.png"), pic("https://files.slack.com.example.com/x.png")] });
@@ -133,48 +133,37 @@ test("files: an id instead of Slack's address, a private copy, and no key for an
 test("too large a file is cut off and leaves nothing behind", async t => {
   const { s, slack, pair, rpcs, calls, folder } = await computer(t);
   await pair(); rpcs["demo.in"] = () => ({ saved: true });
-  await s.take("demo", { label: "Demo", chat: "demo.in", menu: null }); await s.act({ do: "chat", plugin: "demo" });
+  await s.take("demo", { label: "Demo", chat: "demo.in" }); await s.act({ do: "chat", plugin: "demo" });
   slack.say("", { files: [{ id: "F1", name: "a.png", mimetype: "image/png", size: 5, url_private_download: slack.file("a.png", new Uint8Array(5_000), { type: "image/png", lie: true }) }] });
   await until("passed on", () => calls.some(c => c.rpc === "demo.in"));
   const r = await s.files.get(calls.find(c => c.rpc === "demo.in")!.input.pictures[0].sources[0].at, 1_000);
   assert.equal(r.refused?.code, "too_large");
   assert.deepEqual(await readdir(join(folder, "files", ID)), []);
 });
-test("the message menu: a live answer, words when there is none, and nothing for anyone else", async t => {
+test("the message menu of an app from before: a press says to forward the message, and nothing else happens", async t => {
   const { s, slack, pair, rpcs, calls } = await computer(t);
   await pair();
-  const menu = (user = FAKE_DEVELOPER, more = {}) => slack.push("interactive", { type: "message_action", callback_id: "send_to_paseo", trigger_id: "1.2", user: { id: user, team_id: FAKE_TEAM.id }, team: { id: FAKE_TEAM.id }, ...more });
-  const views = () => slack.calls.filter(c => c.method === "views.open").map(c => JSON.stringify(c.body.view));
-  menu(); await until("told to choose", () => views().length === 1); assert.match(views()[0]!, /choose which plugin/);
-  rpcs["demo.menu"] = i => { if (i.payload.type === "view_submission") throw new Error("restarting"); return { ack: { fine: true } }; };
-  await s.take("demo", { label: "Demo", chat: null, menu: "demo.menu" }); await s.act({ do: "menu", plugin: "demo" });
-  assert.equal((await s.setup()).menuNeeds, true); assert.match((await s.setup()).manifest, /commands/);
-  const id = menu(); await until("answered", () => slack.answers.has(id)); assert.deepEqual(slack.answers.get(id), { fine: true });
-  const asked = calls.length;
-  menu("U0STRANGER9"); await until("told", () => views().length === 2); assert.equal(calls.length, asked); assert.match(views()[1]!, /answers only the person/);
-  const submit = menu(FAKE_DEVELOPER, { type: "view_submission", view: { blocks: [{ type: "input", block_id: "words" }] } });
-  await until("kept open", () => slack.answers.has(submit));
-  assert.equal((slack.answers.get(submit) as any).response_action, "errors");
+  const press = (user = FAKE_DEVELOPER, more = {}) => slack.push("interactive", { type: "message_action", callback_id: "send_to_paseo", trigger_id: "1.2", user: { id: user, team_id: FAKE_TEAM.id }, team: { id: FAKE_TEAM.id }, ...more });
+  const views = () => slack.calls.filter(c => c.method === "views.open").map(c => JSON.stringify(c.body.view)), answered = async (id: string) => { await until("answered", () => slack.answers.has(id)); return slack.answers.get(id) as any; };
+  press(); await until("told", () => views().length === 1); assert.match(views()[0]!, /This entry is gone.*Forward the message to this app's chat instead/);
+  // An older plugin still offers itself for it: it is told no, isn't listed and is never called.
+  rpcs["demo.menu"] = () => ({ ack: { fine: true } }); assert.deepEqual(await s.take("demo", { label: "Demo", chat: null, menu: "demo.menu" } as any), { chat: false, menu: false });
+  assert.deepEqual([(await s.setup()).offers, (await s.status()).menu], [[], null]); assert.doesNotMatch((await s.setup()).manifest + (await s.setup()).createLink, /commands|shortcuts/);
+  press(); await until("told again", () => views().length === 2); press("U0STRANGER9"); await until("told that it isn't theirs", () => views().length === 3); assert.match(views()[2]!, /answers only the person/);
+  // A pop-up that was open during the update keeps what was typed.
+  const kept = await answered(press(FAKE_DEVELOPER, { type: "view_submission", view: { blocks: [{ type: "input", block_id: "words" }] } })); assert.equal(kept.response_action, "errors"); assert.match(kept.errors.words, /Nothing was sent.*Forward/);
+  assert.deepEqual(await answered(press(FAKE_DEVELOPER, { type: "block_suggestion" })), { options: [] });
+  assert.deepEqual([calls.some(c => c.rpc === "demo.menu"), (await s.setup()).waiting.count], [false, 0]);
   slack.push("interactive", pressPayload("yes")); await until("a press waits for the chat", async () => (await s.setup()).waiting.count === 1);
 });
 test("an app from before stays what it is until the person makes it an agent at Slack; what Slack says about agents is nobody's message", async t => {
   const { s, slack, pair } = await computer(t); assert.match((await s.setup()).manifest, /agent_view/, "a new one is an agent"); assert.equal((await s.setup()).agent, null);
   await pair(); slack.scopes.push("commands"); await s.act({ do: "check" }); const v = await s.setup(), look = async () => (await (slackTools(s)[0]! as any).execute({ do: "look" }, { agent: { id: "a" } }));
-  assert.doesNotMatch(v.manifest, /agent_view/, "the text for something else doesn't make it one by the way"); assert.equal(v.agent!.is, false); assert.match(v.agent!.manifest!, /agent_view/); assert.match(v.agent!.manifest!, /send_to_paseo/, "its menu stays");
+  assert.doesNotMatch(v.manifest, /agent_view/, "the text for something else doesn't make it one by the way"); assert.equal(v.agent!.is, false); assert.match(v.agent!.manifest!, /agent_view/); assert.doesNotMatch(v.agent!.manifest!, /send_to_paseo|commands/, "its old menu entry goes with the new text");
   assert.match((await look()).text, /Make it an agent/); assert.equal((await look()).structuredContent.agentInSlack, false); await assert.rejects(s.act({ do: "agent-done" }), /Look again/);
   slack.scopes.push("assistant:write"); await s.act({ do: "check" }); assert.deepEqual((await s.setup()).agent, { is: true, said: false, manifest: null }); assert.match((await s.setup()).manifest, /agent_view/); assert.doesNotMatch((await look()).text, /Make it an agent/);
   for (const event of [{ type: "app_home_opened", user: FAKE_DEVELOPER, channel: "D0ACME0001", tab: "messages" }, { type: "agent_session_stopped", user: FAKE_DEVELOPER, channel: "D0ACME0001", thread_ts: "1.000001", streaming_message_ts: [] }]) slack.push("events_api", { type: "event_callback", team_id: FAKE_TEAM.id, event });
   slack.say("after them"); await until("the message waits", async () => (await s.setup()).waiting.count > 0); assert.equal((await s.setup()).waiting.count, 1, "only the words of the person");
-});
-test("a menu's plugin that started before this one was there is asked for its offer, once, only when it runs and Slack is connected", async t => {
-  const there = new Set<string>(), { s, connect, rpcs, calls } = await computer(t, { running: async () => there });
-  const asked = () => calls.filter(c => c.rpc === "send-to-paseo.slack.offer").length;
-  rpcs["send-to-paseo.slack.offer"] = async () => { await s.take("send-to-paseo", { label: "Send to Paseo", chat: null, menu: "send-to-paseo.slack.menu" }); return {}; };
-  there.add("send-to-paseo"); await s.setup(); assert.equal(asked(), 0, "nothing is set up");
-  there.clear(); await connect(); await s.setup(); assert.equal(asked(), 0, "it doesn't run");
-  there.add("send-to-paseo");
-  assert.deepEqual((await s.setup()).offers, [{ plugin: "send-to-paseo", label: "Send to Paseo", chat: false, menu: true }]);
-  await s.setup(); assert.equal(asked(), 1);
 });
 test("an app Follow-up has is never connected to: an older one, a newer one, and one that doesn't answer", async t => {
   const none = () => { throw Object.assign(new Error("no"), { absent: "no-method" }); };
@@ -248,7 +237,7 @@ test("an agent can set Slack up from nothing: the link, the keys, the code, who 
   assert.match(seen.text, /Only the user sees it, in Settings, Slack/); assert.equal(seen.structuredContent.code.state, "open");
   slack.say(code!);
   await until("paired", async () => !!(await s.setup()).person);
-  rpcs["demo.in"] = () => ({ saved: true }); await s.take("demo", { label: "Demo", chat: "demo.in", menu: null });
+  rpcs["demo.in"] = () => ({ saved: true }); await s.take("demo", { label: "Demo", chat: "demo.in" });
   assert.match((await run({ do: "chat", plugin: "demo" })).text, /Messages go to Demo/);
 });
 test("who the app answers is set only in Settings: no agent gets the code, or opens one while somebody is connected", async t => {
@@ -269,7 +258,7 @@ test("one message that is refused doesn't hold up the ones behind it: said once,
   const { s, slack, rpcs, pair } = await computer(t, { asideMs: { min: 40, max: 200 } }), got: string[] = [];
   let bad = 0, well = false;
   rpcs["acme.in"] = (d: any) => { if (d.text === "poison" && !well) { bad++; throw new Error("can't read this one"); } got.push(d.text); return { saved: true }; };
-  await pair(); await s.take("acme", { label: "Acme", chat: "acme.in", menu: null }); await s.act({ do: "chat", plugin: "acme" });
+  await pair(); await s.take("acme", { label: "Acme", chat: "acme.in" }); await s.act({ do: "chat", plugin: "acme" });
   slack.say("first"); const poison = slack.say("poison"); slack.say("second"); slack.say("third");
   await until("the others", () => got.length === 3);
   assert.deepEqual(got, ["first", "second", "third"]);
@@ -285,7 +274,7 @@ test("one message that is refused doesn't hold up the ones behind it: said once,
 });
 test("a taker that is away gets everything in order once it is back, however long that took", async t => {
   const { s, slack, rpcs, pair, calls } = await computer(t), got: string[] = [];
-  await pair(); await s.take("acme", { label: "Acme", chat: "acme.in", menu: null }); await s.act({ do: "chat", plugin: "acme" });
+  await pair(); await s.take("acme", { label: "Acme", chat: "acme.in" }); await s.act({ do: "chat", plugin: "acme" });
   slack.say("one"); slack.say("two"); slack.say("three");
   await until("asked often", () => calls.filter(c => c.rpc === "acme.in").length > 8);
   assert.ok(calls.filter(c => c.rpc === "acme.in").every(c => c.input.text === "one"), "nothing overtakes the first");
@@ -329,19 +318,19 @@ test("a post that never gets an answer doesn't keep it from stopping", async t =
   const at = Date.now(); await s.stop();
   assert.ok(Date.now() - at < 10_000);
 });
-test("a plugin that has no message menu is asked for one only once: Paseo writes every such call into its log as an error", async t => {
+test("a plugin that can't be asked for its offer is asked only once: Paseo writes every such call into its log as an error", async t => {
   let asked = 0, away = true;
-  const { s, connect } = await computer(t, { running: async () => new Set(["send-to-paseo"]), offersMs: 0,
-    call: async (_p, rpc) => { if (rpc !== "send-to-paseo.slack.offer") return { status: "absent", reason: "not-installed" } as PluginCallResult; asked++; return { status: "absent", reason: away ? "not-installed" : "no-method" } as PluginCallResult; } });
+  const { s, connect } = await computer(t, { running: async () => new Set(["follow-up"]), offersMs: 0,
+    call: async (_p, rpc) => { if (rpc !== "follow.slack-handover") return { status: "absent", reason: "not-installed" } as PluginCallResult; asked++; return { status: "absent", reason: away ? "not-installed" : "no-method" } as PluginCallResult; } });
   await connect(); const before = asked; await s.setup(); await s.setup(); assert.ok(asked >= before + 2, "one that is being updated is asked again");
   away = false; await s.setup(); const once = asked; await s.setup(); await s.setup(); assert.equal(asked, once);
 });
 test("Follow-up that started before this version is asked again while Settings is open, and can then be chosen", async t => {
   const { s, connect, rpcs, calls } = await computer(t, { running: async () => new Set(["follow-up"]), offersMs: 0 });
   let offers = false; const NOTHING = { has: false, app: null, team: null, given: null };
-  rpcs["follow.slack-handover"] = async () => { if (offers) await s.take("follow-up", { label: "Follow-up's Assistant", chat: "follow.slack-in", menu: null }); return NOTHING; };
+  rpcs["follow.slack-handover"] = async () => { if (offers) await s.take("follow-up", { label: "Follow-up's Assistant", chat: "follow.slack-in" }); return NOTHING; };
   await connect(); assert.deepEqual((await s.setup()).offers, [], "an older one offers nothing");
   offers = true; await s.setup();
-  assert.deepEqual((await s.setup()).offers, [{ plugin: "follow-up", label: "Follow-up's Assistant", chat: true, menu: false }]);
+  assert.deepEqual((await s.setup()).offers, [{ plugin: "follow-up", label: "Follow-up's Assistant" }]);
   const asked = calls.length; await s.setup(); assert.equal(calls.length, asked, "and isn't asked any more");
 });

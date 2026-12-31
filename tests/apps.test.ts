@@ -70,7 +70,7 @@ test("a new app beside the one that runs: that one goes on until the person is i
   await setting; await x.switched();
   const w = await x.a.view(); assert.deepEqual([host(w), w.chat?.agent, w.person?.user, w.state], [`${x.cf.script}.${x.cf.sub}.workers.dev`, "agent-one", OWNER.user, "connected"]);
   assert.equal(x.slack.strong.made.at(-1)!.display_information.name, "Paseo (Dana)", "called as the one before");
-  const hello = x.cf.slack.posts(); assert.equal(hello.length, 1); assert.match(String(hello[0]!.text), /I'm your new Paseo app, and your old one isn't used now\. From now on write to me here and Site answers\./);
+  const hello = x.cf.slack.posts(); assert.equal(hello.length, 1); assert.match(String(hello[0]!.text), /I'm your new Paseo app, and your old one isn't used now\. From now on write to me here and Site answers\. Forward any message here, and it comes with its pictures\./);
   assert.match(String(x.before.slack.posts().at(-1)!.text), /Your new Paseo app answers from now on, in its own chat\. This one isn't used now/);
   await x.post(x.cf, "To the new one"); await until("the new one answers", () => x.got("To the new one").length === 1); assert.deepEqual(x.got("To the new one"), ["agent-one"]);
   // Nothing of the old one was touched, and it is connected no more.

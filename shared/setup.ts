@@ -82,10 +82,7 @@ export const setupView = z.object({
   chat: z.object({ plugin: z.string().nullable(), agent: z.string().nullable(), label: z.string(), there: z.boolean(), /** It runs commands without asking first. */ free: z.boolean() }).nullable(),
   /** Whether answers from Slack count as the person's for the plugin that gets them. Null: nobody is asked, because the app is their own or an agent gets them. */
   answersCount: z.boolean().nullable(),
-  menu: z.object({ plugin: z.string(), label: z.string(), there: z.boolean() }).nullable(),
-  offers: z.array(z.object({ plugin: z.string(), label: z.string(), chat: z.boolean(), menu: z.boolean() })),
-  /** The menu needs one more permission that this app doesn't have yet. */
-  menuNeeds: z.boolean(),
+  offers: z.array(z.object({ plugin: z.string(), label: z.string() })),
   /** Whether the app is an agent in Slack. For a team's app that is the person's word, when Slack didn't say it here. `manifest`: the new text that makes one's own app an agent. Null: the app is somebody else's, or nobody is in it yet. */
   agent: z.object({ is: z.boolean(), /** Only the person says so: Slack didn't. */ said: z.boolean(), manifest: z.string().nullable() }).nullable(),
   /** The app is from before the Home tab, and it is switched off there. */ homeOff: z.boolean(),
@@ -119,7 +116,6 @@ export const actInput = z.discriminatedUnion("do", [
   z.object({ do: z.literal("chat"), plugin: z.string().nullable(), /** Instead of a plugin. */ agent: z.string().max(200).optional() }),
   /** Only a person's: no agent tool has it. */
   z.object({ do: z.literal("answers-count"), yes: z.boolean() }),
-  z.object({ do: z.literal("menu"), plugin: z.string().nullable() }),
   z.object({ do: z.literal("move") }),
   z.object({ do: z.literal("move-back") }),
   z.object({ do: z.literal("check") }),

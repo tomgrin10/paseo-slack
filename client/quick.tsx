@@ -49,7 +49,7 @@ export function Quick({ hello, onHand, back, section, apps, ...p }: Page & Pick<
   if (step === "hello") return <Stage kit={kit} section={section} n={4} of={4} title="Say hello" testID="slack-quick-4">{hello}</Stage>;
   const waits = step === "making" || step === "starting", asked = !!v.share.naming || v.share.accounts.length > 0, title = step === "none" || step === "making" ? "Put the relay on Cloudflare" : step === "starting" ? "Waiting for the relay" : q!.claim && left ? "Claim the relay at Cloudflare" : "The hour is over";
   return <Stage kit={kit} section={section} n={1} of={3} title={title} waits={waits} testID="slack-quick-1" foot={step === "claim" && no ? undefined : step !== "none" ? <GoBack kit={kit} apps={apps} /> : !asked ? <>{back}{hand}</> : undefined}>
-    {step === "none" && !asked && <Text style={t.body}>Your team writes to one Slack app, and each message goes to the Paseo of whoever wrote it. As its owner you can read what your team writes to the app, and the messages they use its menu on.</Text>}
+    {step === "none" && !asked && <Text style={t.body}>Your team writes to one Slack app, and each message goes to the Paseo of whoever wrote it. As its owner you can read what your team writes and forwards to the app.</Text>}
     {choosing(v) ? <WhereItRuns {...p} /> : <Relay {...p} left={left} no={no} setNo={setNo} />}<GoBackWords kit={kit} v={v} apps={apps} /></Stage>;
 }
 

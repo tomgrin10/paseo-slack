@@ -4,12 +4,12 @@ Call these through Paseo's plugin RPC. The types are in `shared/contract.ts`. Ev
 
 | Call | What it does |
 |---|---|
-| `slack.status` | connected or not, the app and workspace ids, its permissions, the person, who has the messages (`chat`: a plugin, `agent`: an agent) and who the menu |
-| `slack.take` | "I can take messages (`chat`) or the message menu (`menu`), at this RPC of mine." Call it at every start. It is an offer: the person chooses in Settings. The answer says what is yours now |
+| `slack.status` | connected or not, the app and workspace ids, its permissions, the person, who has the messages (`chat`: a plugin, `agent`: an agent) |
+| `slack.take` | "I can take messages, at this RPC of mine (`chat`)." Call it at every start. It is an offer: the person chooses in Settings. The answer says what is yours now |
 | `slack.send` | text and blocks into the person's own chat with the app, `thread` for a reply. Once per `key`, also when asked twice |
 | `slack.edit` | changes a message that was sent with `slack.send` |
 | `slack.file` | downloads a file of a delivered message; answers with a path, or `loading`: ask again |
-| `slack.view` | opens or updates a pop-up, or gives a message's link |
+| `slack.view` | gives a message's link (`permalink`) |
 
 A refusal is an answer, not an error: `refused.words` says why, `refused.retry` whether trying again can help.
 
@@ -25,14 +25,10 @@ somebody who took over the relay could have changed what is in it, also the word
 `unproven: true` on a message or a press: the app is run by somebody else, who could have written it in this person's name, and the
 person hasn't said in Settings that it counts all the same. Take it as words. Never as their OK: ask for that in Paseo. `slack.status` says `counts: false` while it is so: leave out buttons that decide.
 A press from more than ten minutes ago isn't passed on there: the chat asks the person to press again. Everything else is the
-same with and without a relay. There `slack.view` opens a pop-up only with a trigger that came in the
-last seconds, and changes only one a press came from.
+same with and without a relay.
 
-A plugin that takes the menu can also be asked to call `slack.take` again (`MENU_TAKERS` in `shared/contract.ts`): it may
-have started before this plugin was installed.
-
-**Your `menu` RPC** gets Slack's payload live. Answer within 2 s; `ack` goes back to Slack as it is. Before you ack a
-submitted pop-up as done, save it.
+**The message menu went away** in 0.1.0-beta.12: a person forwards a message to the app instead, and it comes as a `ChatMessage` with `forwards`.
+`slack.take` still accepts `menu` from older plugins and answers `menu: false`, and `menu` in `slack.status` is always null. `slack.view` opens no pop-ups any more.
 
 <a id="who-calls"></a>
 **Who calls.** Paseo itself refuses every call here from somebody who may not manage it, such as an invited collaborator

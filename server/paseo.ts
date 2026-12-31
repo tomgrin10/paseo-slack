@@ -12,7 +12,7 @@ import { cleanName } from "../shared/slack-setup/index.mjs";
 
 /**
  * This plugin's own connection to Paseo: a plugin gets no other way to call another one outside a request of its own.
- * Opened when it is needed. Kept while Slack is connected (the message menu has 3 s), else closed after a minute.
+ * Opened when it is needed. Kept while Slack is connected, else closed after a minute.
  */
 type Client = {
   connect(): Promise<void>; close(): Promise<void>; invokePluginRpc(plugin: string, method: string, input: unknown): Promise<unknown>;

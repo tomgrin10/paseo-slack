@@ -83,7 +83,11 @@ address in that record. What the message says about a file doesn't count. Everyt
 asked. So a forwarded picture that somebody else sent may not arrive: then the agent is told "A picture that somebody else sent
 isn't passed on." A computer never names a channel or a person: the relay takes both from its list. Each post has a key, so asking twice posts once.
 
-## The message menu
+## The message menu of an app from before
+
+New apps have no entry in Slack's message menu: a message is forwarded to the app. An app made before 0.1.0-beta.12 keeps its entry
+until somebody takes it out at Slack. A press there still goes this way, and the person's computer answers with a small window that says to
+forward the message instead. The relay has no part in that, so one that wasn't updated does the same. A computer that wasn't updated answers as before.
 
 Slack waits three seconds for an answer here, so nothing of it is kept. The relay seals Slack's request for the person's
 computer, asks it at once and gives its answer back to Slack as it is. The computer does the same checks as for a message, and three more:
@@ -95,7 +99,7 @@ computer, asks it at once and gives its answer back to Slack as it is. The compu
 
 A computer opens a pop-up only with a trigger the relay just brought it, and changes only one its own person has open. Is the
 computer away, the relay opens a small pop-up that says so, and a pop-up that was sent off stays open with what was typed.
-Without an answer Slack says itself that it didn't work. Whoever runs the relay can read the messages the menu is used on.
+Without an answer Slack says itself that it didn't work. Whoever runs the relay can still read a message that such an entry is pressed on.
 
 ## The connection
 
@@ -356,7 +360,7 @@ script, and a test fails while it is old. `tests/cloudflare.test.ts` runs them i
 
 ## What a relay that was taken over can still do
 
-- read what is written to the app, the answers, and the messages the menu is used on
+- read what is written to the app, what is forwarded to it, and the answers. With an app from before also a message its menu entry is pressed on
 - hold messages back or drop them, or bring them up to a day late and in another order. A late one is marked, a late press isn't
   passed on
 - let computers in, put them out, and show the owner any list of who is in

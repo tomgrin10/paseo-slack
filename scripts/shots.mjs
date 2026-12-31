@@ -95,15 +95,6 @@ export default function contribute(server) {
 `);
   return at;
 }
-/** A plugin with something for the message menu, and nothing else. */
-async function menuStandIn() {
-  const at = join(root, "send-to-paseo"); await fs.mkdir(at);
-  await fs.writeFile(join(at, "package.json"), JSON.stringify({ name: "stand-in", version: "1.0.0", type: "module" }));
-  await fs.writeFile(join(at, "paseo-plugin.json"), JSON.stringify({ id: "send-to-paseo", name: "Send to Paseo", requirements: { paseo: ">=0.21.0" } }));
-  await fs.writeFile(join(at, "index.server.ts"), `import { defineRpc } from "@getpaseo/plugin"; import { z } from "zod";
-export default server => { server.handle(defineRpc({ name: "stp.menu", input: z.any(), output: z.any() }), i => ({ ack: { response_action: "clear", heard: i.person.user } })); return () => {}; };\n`);
-  return at;
-}
 
 const results = [];
 let browser, client;
@@ -114,7 +105,7 @@ try {
   await exec("tar", ["-xzf", join(pack, filename), "-C", pack]);
   // Six pictures of a relay that is being made take longer than Cloudflare gets for one answer, on a busy computer.
   if (!arg("--slack")) { const at = join(pack, "package/server/relay/cloudflare-api.ts"), code = await fs.readFile(at, "utf8"), longer = code.replace("TIMEOUT_MS = 30_000", "TIMEOUT_MS = 600_000"); if (longer === code) throw new Error("no TIMEOUT_MS to lengthen"); await fs.writeFile(at, longer); }
-  for (const at of [join(pack, "package"), ...chat ? beside : [await standIn(), await menuStandIn()]]) await cli("plugin", "install", at);
+  for (const at of [join(pack, "package"), ...chat ? beside : [await standIn()]]) await cli("plugin", "install", at);
   const load = createRequire(paseo), { DaemonClient } = load("@getpaseo/client/internal/daemon-client");
   const dial = o => new DaemonClient({ url: `ws://127.0.0.1:${port}/ws`, clientId: "slack-shots", clientType: "cli", reconnect: { enabled: false }, suppressSendErrors: true, ...o });
   if (secret) { const stranger = dial({ clientId: "nobody" }); const refused = await stranger.connect().then(() => null, e => String(e.message ?? e)); await stranger.close().catch(() => undefined); console.log("without the password:", refused); results.push({ check: "this Paseo refuses a client without the password", ok: !!refused }); }
@@ -272,16 +263,13 @@ try {
   await shot("refused-message", "slack-refused", ["slack-refused", "slack-let-go"]);
   await other({ taking: true }); await act({ do: "let-go" });
   check("letting go of it leaves nothing", (await setup()).waiting.refused === 0);
-  await call("slack.take", { v: 1, plugin: "send-to-paseo", label: "Send to Paseo", menu: "stp.menu" });
-  await act({ do: "menu", plugin: "send-to-paseo" });
-  await shot("menu-todo", "slack-once", ["slack-once"]);
-  await shot("menu-permission", "slack-once", ["slack-menu-needs"], at("slack-go-who"));
-  slack.scopes.push("commands"); await act({ do: "check" });
-  await until("the permission seen", async () => !(await setup()).menuNeeds);
-  await shot("menu", "slack-rows", ["slack-chat", "slack-menu"], at("slack-go-who"));
+  // An app from before still has "Send to Paseo" in its message menu, and an older Send to Paseo still offers itself for it.
+  const offered = await call("slack.take", { v: 1, plugin: "send-to-paseo", label: "Send to Paseo", menu: "stp.menu" });
+  check("nobody gets the message menu any more", offered.menu === false && offered.chat === false && !(await setup()).offers.some(o => o.plugin === "send-to-paseo"));
   const press = slack.push("interactive", { type: "message_action", callback_id: "send_to_paseo", trigger_id: "1.2.a", api_app_id: FAKE_APP, user: { id: FAKE_DEVELOPER, team_id: FAKE_TEAM.id }, team: { id: FAKE_TEAM.id }, channel: { id: "C0ACME0001" }, message: { ts: "1700000001.000100", text: "x" } });
-  await until("the menu answered", () => slack.acks().includes(press), 5_000);
-  check("the menu's answer comes from the chosen plugin", slack.answers.get(press)?.heard === FAKE_DEVELOPER);
+  await until("the press answered", () => slack.acks().includes(press), 5_000);
+  await until("the window", () => slack.calls.some(c => c.method === "views.open" && /This entry is gone/.test(JSON.stringify(c.body.view))), 5_000);
+  check("a press there says to forward the message", true);
 
   // An agent gets the messages: real turns of an agent that only repeats.
   const dir = join(root, "site"); await fs.mkdir(dir); await exec("git", ["init", "-q", dir]);

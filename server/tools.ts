@@ -2,7 +2,7 @@ import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { Apps } from "./apps.ts";
 import type { SlackService } from "./service.ts";
-import { MENU_SCOPE, PRODUCT } from "../shared/slack.ts";
+import { PRODUCT } from "../shared/slack.ts";
 import { noNameAsk, slackName } from "../shared/slack-setup/index.mjs";
 import { threadOfLink } from "../shared/message.ts";
 import type { PageView, SetupView } from "../shared/setup.ts";
@@ -108,13 +108,11 @@ export function describe(v: SetupView & Partial<Pick<PageView, "beside">>): stri
     v.connected && !(v.relay && !v.person) && (v.person ? `It answers one person: ${v.person.user}. Only the user can change that, in ${WHERE}.` : "Nobody is connected yet: a person sends the one-time code to the app in Slack."),
     v.code?.state === "open" ? `A one-time code is open until ${at(v.code.expiresAt)}. Only the user sees it, in ${WHERE}: whoever sends it to the app is the one it answers.` : v.code ? `The one-time code ran out. ${v.person ? `The user can get a new one in ${WHERE}.` : `Open a new one with do: code; it shows in ${WHERE}.`}` : null,
     v.connected && (v.chat ? `Messages go to ${v.chat.agent ? `the agent "${v.chat.label}" (${v.chat.agent})` : v.chat.label}${v.chat.there ? "" : v.chat.agent ? ", which isn't there any more" : ", which isn't running"}.` : "Nobody is chosen to get the messages."),
-    v.menu ? `The message menu goes to ${v.menu.label}${v.menu.there ? "" : ", which isn't running"}.` : null,
-    v.menuNeeds ? `The message menu needs one more permission (${MENU_SCOPE}). The person adds it in Slack (steps in Settings, Slack), and a workspace admin may have to approve it. Everything else keeps working meanwhile.` : null,
     v.agent && !v.agent.is ? `Slack doesn't show this app as an agent yet. The user can make it one, with the steps in ${WHERE}, Make it an agent. Slack doesn't let them take that back, and asks for one new permission.${v.relay ? " Once they did it: do: agent-done." : " Then do: check."} Everything works without it too.` : null,
     v.waiting.count ? `${v.waiting.count} waiting to be passed on${v.waiting.who ? ` (the oldest to ${v.waiting.who}, whose thread it is in)` : ""}, the oldest from ${at(v.waiting.oldest!)}.` : null,
     v.waiting.refused ? `${v.waiting.refused} ${v.waiting.refuser ?? v.chat?.label ?? "nobody"} refuses. They are kept and tried again now and then. do: chat with another choice passes them on, do: let-go drops them.` : null,
     v.person && !v.relay ? `A picture for the app: the person makes and saves one in ${WHERE}, How it looks in Slack, and adds it on the app's page, ${v.pages.appLevelTokens}, under Display Information.` : null,
-    v.connected && `Can be chosen: ${[...v.offers.map(o => `${o.plugin} (${[o.chat && "chat", o.menu && "menu"].filter(Boolean).join(", ")})`), "any agent (chat)"].join("; ")}.`,
+    v.connected && `Can be chosen: ${[...v.offers.map(o => o.plugin), "any agent"].join("; ")}.`,
     m.state === "none" ? null : m.state === "moved" ? `This app came from ${m.name} and can go back there with do: move-back.${m.why ? ` ${m.why}` : ""}`
       : m.state === "moving" ? `Moving here from ${m.name}.` : m.state === "returning" ? `Going back to ${m.name}.` : m.state === "failed" ? `The move from ${m.name} didn't work. ${m.why ?? ""}`.trim() : null,
   ];
@@ -139,9 +137,9 @@ export function slackTools(of: SlackService | Apps) {
     name: "slack_setup", title: "Set up Slack",
     description: "Set up Slack for this Paseo, see how it is doing, or change it. Without `do` it only looks, and says what comes next.",
     input: z.object({
-      do: z.enum(["look", "keys", "code", "chat", "menu", "name", "check", "move", "move-back", "let-go", "agent-done", "agent-not-done", "disconnect", "join", "invite", "invite-new", "remove", "share", "share-app", "share-key", "share-update", "share-stop", "app-other", "app-keep"]).default("look")
-        .describe("keys: connect the app. code: a new one-time code while nobody is connected; the user sees it in Settings, you don't. chat, menu: who gets the messages, or the message menu; chat asks first when somebody is chosen already. check: ask Slack again. agent-done: the user switched their team's app to an agent at Slack; only when they said so. agent-not-done: they didn't after all. join: a team's app, with the link or the line somebody sent the user; also the new line after its key was changed. invite: the link that others join the user's own team app with. invite-new: the links from before end. remove: a computer from the user's own team app. share: one app for a team, through a relay on the user's Cloudflare account. share-app: its two keys. share-key: the app has a new signing secret. share-update: a newer version of that relay. share-stop: take the relay down. app-other: use the user's other Slack app that is kept here, when there is one. app-keep: forget that other one. move, move-back, let-go, disconnect, invite-new, remove, share, share-key, share-update and share-stop first say what will happen"),
-      plugin: z.string().nullable().optional().describe("For chat and menu: a plugin id, as look lists them, or null for nobody"),
+      do: z.enum(["look", "keys", "code", "chat", "name", "check", "move", "move-back", "let-go", "agent-done", "agent-not-done", "disconnect", "join", "invite", "invite-new", "remove", "share", "share-app", "share-key", "share-update", "share-stop", "app-other", "app-keep"]).default("look")
+        .describe("keys: connect the app. code: a new one-time code while nobody is connected; the user sees it in Settings, you don't. chat: who gets the messages; it asks first when somebody is chosen already. check: ask Slack again. agent-done: the user switched their team's app to an agent at Slack; only when they said so. agent-not-done: they didn't after all. join: a team's app, with the link or the line somebody sent the user; also the new line after its key was changed. invite: the link that others join the user's own team app with. invite-new: the links from before end. remove: a computer from the user's own team app. share: one app for a team, through a relay on the user's Cloudflare account. share-app: its two keys. share-key: the app has a new signing secret. share-update: a newer version of that relay. share-stop: take the relay down. app-other: use the user's other Slack app that is kept here, when there is one. app-keep: forget that other one. move, move-back, let-go, disconnect, invite-new, remove, share, share-key, share-update and share-stop first say what will happen"),
+      plugin: z.string().nullable().optional().describe("For chat: a plugin id, as look lists them, or null for nobody"),
       agent: z.string().max(200).optional().describe("For chat, instead of plugin: the id of the agent that gets the messages, or \"me\" for yourself"),
       name: z.string().max(80).optional().describe("For name: the app's name. For invite: the user's own name as the link says it, when they want another one or none is known"),
       appKeyFile: z.string().optional().describe("For keys: the path of the attached secret with the app-level token (xapp-). Never read the file."),
@@ -171,9 +169,6 @@ export function slackTools(of: SlackService | Apps) {
             if (change.from && change.to !== change.from && !i.confirm) return ask(`${change.from} gets what the user writes in Slack now. This gives new messages to ${change.to ?? "nobody"} instead, a thread stays with whoever is in it, and it says so in their Slack chat.`);
             await service.act({ do: "chat", ...to }); return done();
           }
-          case "menu":
-            if (i.plugin === undefined) return no("Say which plugin, or null for nobody.");
-            await service.act({ do: "menu", plugin: i.plugin }); return done();
           case "name": if (i.name === undefined) return no("Say the name."); await service.act({ do: "name", name: i.name }); return done("Saved. It shows on the next app made from here.");
           case "code":
             if (!await service.firstCode()) return no(`Somebody is connected already. Only the user can change who the app answers, in ${WHERE}: Remove or start over, Let someone else use it.`);
@@ -204,7 +199,7 @@ export function slackTools(of: SlackService | Apps) {
           case "share": {
             const v = await service.setup();
             if (!i.tokenFile) return no(`Easiest: the user opens ${WHERE}, For my team, and presses Set it up. That needs no token. Or they open ${v.share.tokenLink} , create the token and attach it as a secret.`);
-            if (!i.confirm) return ask("This puts a small program, the relay, on the user's Cloudflare account. It will hold one Slack app for the whole team, and whoever runs it can read what people write to that app, and the messages they use its menu on.");
+            if (!i.confirm) return ask("This puts a small program, the relay, on the user's Cloudflare account. It will hold one Slack app for the whole team, and whoever runs it can read what people write and forward to that app.");
             await service.shareFile(i.tokenFile, i.account, i.workersName);
             const { share } = await service.setup(); return share.trouble ? no(sharing(share)!) : done(tokenOver(share));
           }

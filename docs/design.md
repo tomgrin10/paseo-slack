@@ -6,7 +6,7 @@ of the messages. So on one computer one plugin holds the app, and the others ask
 ```
 Slack ── Socket Mode ──▶ slack-socket ─▶ service ─▶ inbox (saved, then acked) ─▶ the chosen plugin's RPC,
                                             │                                    or agent-chat ─▶ the chosen agent
-                                            └─▶ menu (live, within 3 s) ───────▶ the chosen plugin's RPC
+                                            └─▶ menu of an app from before ────▶ "forward it instead"
 Slack ◀── Web API ─────── out / files / views ◀──────────────────────────────── slack.send, slack.file, ...
 ```
 
@@ -48,9 +48,9 @@ another plugin, which then goes on waiting to get it back.
   the person says so.
 - A taker can get a message twice (its answer got lost). It drops the second by chat and `ts`.
 
-- Messages are taken in the order they came, one after the other. Only a menu or a button doesn't wait for the others.
+- Messages are taken in the order they came, one after the other. Only a press doesn't wait for the others.
 
-What can't be read back: a button press or a message menu press while nobody was connected. It has to be pressed again.
+What can't be read back: a button press while nobody was connected. It has to be pressed again.
 
 Slack's lower limits for reading history (May 2025) are for apps sold outside its marketplace. An app a workspace makes
 for itself keeps the normal ones.
@@ -144,7 +144,7 @@ Somebody who has an app can set up another one, for example with a newer relay, 
 set up, and which one is kept. Writing that file is the whole switch, so there is no moment without an app to use.
 
 1. The new one is set up like any first app, and touches nothing of the one in use.
-2. Once its person is in, it takes over by itself, with the same agent, the same choice for the message menu and the same name.
+2. Once its person is in, it takes over by itself, with the same agent and the same name.
    The old one says in its chat that it isn't used now, clears its Home tab, stops, and then the file is written. If Paseo is stopped in between, the
    next start uses the old one until the file is written, and tries again.
 3. Before the switch the other people in the old app are counted. The page and `slack_setup` say how many are still in it. Their

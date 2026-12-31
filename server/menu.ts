@@ -2,40 +2,24 @@ import type { SlackApi } from "./slack-api.ts";
 import { notSent, popup } from "../shared/relay/popup.ts";
 
 /**
- * The message menu and its pop-ups. Slack wants an answer in 3 s and a pop-up can be opened only within 3 s of the press,
- * so nothing is saved here: the taker is asked at once, and what it answers goes back to Slack. A pop-up sent off while
- * the taker is away stays open with what was typed.
+ * The entry "Send to Paseo" that apps from before have in Slack's message menu. New apps don't have it: a message is forwarded
+ * instead. An app keeps the entry until somebody takes it out at Slack, so a press on it gets an answer, and nothing else happens.
  */
-export const MENU_MS = 2_200;
+export const GONE = "Forward the message to this app's chat instead: your agent gets it with its pictures.";
 export type MenuOptions = {
-  /** The taker's answer, or null when it couldn't be asked. */
-  ask: (user: string, payload: Record<string, unknown>) => Promise<{ ack?: Record<string, unknown> } | null>;
-  /** This person may use the menu (it is the owner's). */
-  mine: (user: string | null) => Promise<boolean>;
-  /** A plugin was chosen for the menu. */
-  chosen: () => Promise<boolean>;
+  /** This person is one of this app's here. */
+  mine: (user: string | null) => boolean;
   api: <T>(fn: (api: SlackApi) => Promise<T>) => Promise<T | null>;
-  log?: (line: string) => void;
 };
 
-export class NotAnswered extends Error { constructor() { super("the menu's plugin didn't answer"); } }
-
-export async function menu(o: MenuOptions, user: string | null, payload: Record<string, any>): Promise<Record<string, unknown> | undefined> {
-  const say = async (title: string, text: string) => {
-    if (payload.type === "message_action" && typeof payload.trigger_id === "string") await o.api(api => api.openView({ trigger_id: payload.trigger_id, view: popup(title, text) }));
-  };
-  if (!await o.mine(user)) { void say("This isn't yours", "This Paseo answers only the person who set it up.").catch(() => undefined); return undefined; }
-  if (!await o.chosen()) { void say("Nothing here yet", "Open Paseo, Settings, Slack, and choose which plugin the message menu belongs to.").catch(() => undefined); return undefined; }
-  const answer = await o.ask(user!, payload);
-  if (answer) return answer.ack;
-  o.log?.(`the menu's plugin didn't answer a ${String(payload.type).slice(0, 30)}`);
-  if (payload.type === "view_submission") {
-    const ack = notSent(payload, "Paseo didn't answer. Nothing was sent. Press the button again in a moment.");
-    // Without a field to put the words at there is no ack: Slack then says itself that it didn't work, and the pop-up stays.
-    if (!ack) throw new NotAnswered();
-    return ack;
-  }
+export function menu(o: MenuOptions, user: string | null, payload: Record<string, any>): Record<string, unknown> | undefined {
+  // A pop-up that was open during the update: it stays, with what was typed.
+  if (payload.type === "view_submission") return notSent(payload, `Nothing was sent: this isn't here any more. ${GONE}`) ?? { response_action: "clear" };
   if (payload.type === "block_suggestion") return { options: [] };
-  void say("Paseo didn't answer", "It may be restarting. Try again in a moment.").catch(() => undefined);
+  if (payload.type === "message_action" && typeof payload.trigger_id === "string") {
+    const view = o.mine(user) ? popup("This entry is gone", GONE) : popup("This isn't yours", "This Paseo answers only the person who set it up.");
+    // Slack opens it only within 3 s of the press, and nobody waits for it here.
+    void o.api(api => api.openView({ trigger_id: payload.trigger_id, view })).catch(() => undefined);
+  }
   return undefined;
 }

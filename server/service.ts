@@ -26,16 +26,16 @@ import { Door } from "./relay/door.ts";
 import { Joiner } from "./relay/joiner.ts";
 import { Home } from "./home.ts";
 import { CLOUDFLARE_TOKEN, CloudflareError, relayNumber, relayOpener, TOKEN_LINK, TOKENS_PAGE } from "./relay/cloudflare-api.ts";
-import { menu, MENU_MS } from "./menu.ts";
+import { menu } from "./menu.ts";
 import { readEnvelope, readHistory, type Known } from "./events.ts";
 import { addressOf, homeOf, SlackError, type SlackAuth } from "./slack-api.ts";
 import type { PluginCallResult } from "./call-plugin/index.ts";
 import type { PostedRow } from "../shared/chat.ts";
-import { adminWords, openButton, settingsLink, type Admin, type Answers } from "../shared/home.ts";
-import { GIVERS, MENU_TAKERS, menuAnswerSchema, PLUGIN_ID, type ChatDelivery, savedSchema, type MenuCall } from "../shared/contract.ts";
+import { adminWords, FORWARD, openButton, settingsLink, type Admin, type Answers } from "../shared/home.ts";
+import { GIVERS, PLUGIN_ID, type ChatDelivery, savedSchema } from "../shared/contract.ts";
 import type { SendInput } from "./out.ts";
 import { relayPeople, type ActInput, type PasteAnswer, type RelayView, type SetupView } from "../shared/setup.ts";
-import { AGENT_SCOPE, BOT_TOKEN_SHAPE, botDmUrl, createLink, dmUrl, manifestText, MENU_SCOPE, SLACK_BOT_TOKEN } from "../shared/slack.ts";
+import { AGENT_SCOPE, BOT_TOKEN_SHAPE, botDmUrl, createLink, dmUrl, manifestText, SLACK_BOT_TOKEN } from "../shared/slack.ts";
 import { appPages, explainSlackError, readToken } from "../shared/slack-setup/index.mjs";
 
 /**
@@ -75,13 +75,13 @@ export type ServiceOptions = {
   /** Which plugins take messages, for every app here. */
   offers?: { all: Record<string, Offer> | null };
   /** This app is set up beside the one that runs: who gets the messages there, and what happens when its person is in. */
-  beside?: { carry: () => Promise<{ chat: Target | null; menu: PluginTarget | null } | null>; ready: () => void };
+  beside?: { carry: () => Promise<{ chat: Target | null } | null>; ready: () => void };
 };
-export type Offer = { label: string; chat: string | null; menu: string | null };
+export type Offer = { label: string; chat: string | null };
 const FILE_MAX = 50 * 1024 * 1024, NO_AGENTS = async (): Promise<never> => { throw new Error("Paseo can't be asked."); };
 /** Tries come once a minute at least: a longer pause between two means nobody was looking. */
 const GONE_MS = 10 * 60_000, TRIED_MS = 3 * 60_000;
-const SCOPES_MS = 10_000, OFFER_MS = 1_000, OFFERS_MS = 60_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3, LINK_MS = 3_000, ASK_MS = 50;
+const OFFER_MS = 1_000, OFFERS_MS = 60_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3, LINK_MS = 3_000, ASK_MS = 50;
 
 /** A code that was sent is here in a second or two. After this the page says what is missing. */
 const QUIET_MS = 20_000;
@@ -111,10 +111,9 @@ export class SlackService {
   private readonly under = new Set<Promise<unknown>>();
   private caughtUp = false;
   private others = 0;
-  private asked = 0;
   private offersAsked = 0;
-  /** Has no menu to offer. A newer one offers it by itself when it starts. */
-  private readonly menuless = new Set<string>();
+  /** Can't be asked for its offer. A newer one offers itself when it starts. */
+  private readonly offerless = new Set<string>();
   private othersTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly offers: { all: Record<string, Offer> | null };
   private suggested: Promise<string | null> | null = null; private named: Promise<string | null> | null = null;
@@ -288,7 +287,7 @@ export class SlackService {
       // Without the Allow there is no app to write to yet, and maybe not even a workspace.
       if (!t || !t.team || this.link.noSecretYet() || (await this.share.view()).app?.allowed === undefined && await this.quickUnderWay()) return;
       const was = await this.line.info(); if (was.relay && was.app && was.app !== t.app) await this.crossOut(was.app);
-      for (const id of await this.line.useTeam(t, await this.firstChat(), (await this.o.beside?.carry())?.menu ?? null)) { await this.inbox.forget(id); await this.agentChat.forget(id); await this.threads.forget(id); }
+      for (const id of await this.line.useTeam(t, await this.firstChat())) { await this.inbox.forget(id); await this.agentChat.forget(id); await this.threads.forget(id); }
       if (!t.app) return;
       if (t.user) await this.writeDown(t.app);
       await this.inbox.use(t.app); await this.threads.use(t.app);
@@ -345,12 +344,12 @@ export class SlackService {
     this.oldKey = true;
     this.sayAbout(null, this.link.status().owner ? "A message came that doesn't fit this app's signing secret, so I didn't pass it on. Did you change it in Slack? Then paste the new one in Paseo, Settings, Slack, Your team, under Change the key." : "A message came that doesn't fit your team's line, so I didn't pass it on. The key was probably changed. Ask the admin of this app for the new line, paste it in Paseo, Settings, Slack, and send your message again.");
   }
-  /** The same, for the message menu. */
+  /** A press in the message menu of an app from before. */
   private async menuFromRelay(e: Envelope): Promise<Record<string, unknown> | void> {
     const known = await this.lock.held() ? await this.line.known() : null, read = known && readEnvelope(e, known, true);
     if (read?.is !== "menu") throw new Error("no menu");
     if (this.link.hasKey(JSON.stringify(e.payload))) return this.sayKey();
-    return this.fromMenu(known!, read);
+    return this.pressedMenu(known!, read);
   }
   /** The one plugin that takes messages, when there is only one. */
   private async onlyChat(): Promise<PluginTarget | null> { const only = Object.entries(await this.readOffers()).filter(([, f]) => f.chat); return only.length === 1 ? { kind: "plugin", plugin: only[0]![0] } : null; }
@@ -369,7 +368,7 @@ export class SlackService {
     const chat = await this.chatOf(to), beside = !!this.o.beside;
     // Both apps have the same name in Slack.
     const admin = await this.admin();
-    return `${admin && admin !== "you" ? `You're in. ${adminWords(admin)}` : "Connected."} ${beside ? "I'm your new Paseo app, and your old one isn't used now. " : ""}${chat ? `${beside ? "From now on write" : "Write"} to me here and ${chat} answers.` : "Now open Paseo, Settings, Slack, and choose who gets your messages."}`;
+    return `${admin && admin !== "you" ? `You're in. ${adminWords(admin)}` : "Connected."} ${beside ? "I'm your new Paseo app, and your old one isn't used now. " : ""}${chat ? `${beside ? "From now on write" : "Write"} to me here and ${chat} answers. ${FORWARD}` : "Now open Paseo, Settings, Slack, and choose who gets your messages."}`;
   }
   /** How many others are in this app, when it is run from here. Null: nobody could say. */
   async teammates(): Promise<number | null> { return this.link.status().owner ? (await this.mates())?.length ?? null : 0; }
@@ -539,24 +538,15 @@ export class SlackService {
     return { state: s.state, host: new URL(t.url).host, owner: s.owner, invited: this.link.invited(), code: s.code, account: s.account, accountUrl: s.account && accountUrl(t.home, t.team, s.account), thrownAway: s.thrownAway, why: s.lastWhy, lastError: s.lastError, admin: s.owner ? null : await this.joiner.admin(), team: this.asking.team };
   }
 
-  private fromMenu(known: Known, read: { user: string | null; payload: Record<string, unknown> }): Promise<Record<string, unknown> | undefined> {
-    return menu({
-      mine: async user => !!user && !!known.people.get(user), chosen: async () => !!(await this.line.person())?.menu, api: fn => this.line.withApi(fn), log: this.o.log,
-      ask: async (user, payload) => {
-        const p = (await this.line.people()).find(p => p.user === user), offer = p?.menu ? (await this.readOffers())[p.menu.plugin] : null;
-        if (!p?.menu || !offer?.menu) return null;
-        const input: MenuCall = { v: 1, app: known.app, person: { id: p.id, user: p.user, team: p.team }, payload };
-        const r = await this.o.call(p.menu.plugin, offer.menu, input, MENU_MS), answer = r.status === "ok" ? menuAnswerSchema.safeParse(r.value) : null;
-        return answer?.success ? answer.data : null;
-      },
-    }, read.user, read.payload);
+  private pressedMenu(known: Known, read: { user: string | null; payload: Record<string, unknown> }) {
+    return menu({ mine: user => !!user && !!known.people.get(user), api: fn => this.line.withApi(fn) }, read.user, read.payload);
   }
   private async envelope(e: Envelope): Promise<Record<string, unknown> | void> {
     const known = await this.line.known();
     if (!known) throw new Error("not set up");
     const read = readEnvelope(e, known);
     if (read.is === "delivery") return this.inbox.take(read.delivery);
-    if (read.is === "menu") return this.fromMenu(known, read);
+    if (read.is === "menu") return this.pressedMenu(known, read);
     if (read.is === "stop") return this.stopThread(read);
     if (read.is !== "stranger") return;
     if (read.code && read.user) {
@@ -684,19 +674,18 @@ export class SlackService {
   }
 
   // What other plugins ask (shared/contract.ts).
-  async take(plugin: string, offer: Offer): Promise<{ chat: boolean; menu: boolean }> {
+  /** `menu`: older plugins still ask for the message menu. Nobody gets it. */
+  async take(plugin: string, offer: Offer): Promise<{ chat: boolean; menu: false }> {
     await this.offer(plugin, offer);
     this.away.delete(plugin);
     const p = await this.line.person();
     const chat = p?.chat?.kind === "plugin" && p.chat.plugin === plugin;
     if (await this.isSetUp()) { if (chat || await this.threads.has(plugin)) await this.inbox.retry(); else this.inbox.kick(); }
-    return { chat, menu: p?.menu?.plugin === plugin };
+    return { chat, menu: false };
   }
-  async view(input: { do: "open"; trigger: string; view: Record<string, unknown> } | { do: "update"; id: string; hash?: string; view: Record<string, unknown> } | { do: "permalink"; channel: string; ts: string }) {
+  async view(input: { do: "permalink"; channel: string; ts: string }) {
     try {
       const done = await this.line.withApi<{ permalink: string | null }>(async api => {
-        if (input.do === "open") { await api.openView({ trigger_id: input.trigger, view: input.view }); return { permalink: null }; }
-        if (input.do === "update") { await api.updateView({ view_id: input.id, view: input.view, ...(input.hash ? { hash: input.hash } : {}) }); return { permalink: null }; }
         const { relay, home } = await this.line.info(); if (relay) return { permalink: addressOf(home, input.channel, input.ts, null) };
         return { permalink: await api.permalink({ channel: input.channel, message_ts: input.ts }) };
       });
@@ -716,14 +705,12 @@ export class SlackService {
   async status() {
     const [i, p, on] = [await this.line.info(), await this.line.person(), await this.line.connected()];
     return { v: 1 as const, shared: true as const, counts: !this.theirs(i.relay) || !!p?.counts, connected: on, state: i.relay ? this.state() : this.socket.status().state, app: on ? i.app : null, team: on ? i.team?.id ?? null : null, scopes: on ? i.scopes : [],
-      person: p && { id: p.id, user: p.user, team: p.team, dm: await this.inbox.dm(p.id) }, chat: p?.chat?.kind === "plugin" ? p.chat.plugin : null, agent: p?.chat?.kind === "agent" ? p.chat.agent : null, menu: p?.menu?.plugin ?? null };
+      person: p && { id: p.id, user: p.user, team: p.team, dm: await this.inbox.dm(p.id) }, chat: p?.chat?.kind === "plugin" ? p.chat.plugin : null, agent: p?.chat?.kind === "agent" ? p.chat.agent : null, menu: null };
   }
 
   // What Settings and the tools do (shared/setup.ts).
   async setup(fresh = false): Promise<SetupView> {
-    // The missing permission shows up in Slack's own answer, never in an event: asked again while somebody looks.
     const i = await this.line.info(), relay = i.relay ? await this.relayed() : null;
-    if (!i.relay && (await this.line.person())?.menu && !(await this.line.info()).scopes.includes(MENU_SCOPE) && Date.now() - this.asked > SCOPES_MS) { this.asked = Date.now(); void this.during(this.line.refreshScopes()).catch(() => undefined); }
     const on = await this.line.connected(), t = i.relay ? { state: this.state(), reason: null, lastError: this.link.status().lastError } : this.socket.status(), b = this.line.boxes(), p = await this.line.person();
     const running = await this.o.running?.().catch(() => null) ?? null;
     if (on) await this.askOffers(running);
@@ -733,8 +720,8 @@ export class SlackService {
     // Couldn't be asked: nothing is said about whether it is there.
     const chat = c?.kind === "agent" ? { plugin: null, agent: c.agent, label: a?.title ?? c.label, there: a === undefined || !!a && !a.archived, free: !!a?.free } : c && { ...there(c)!, agent: null, free: false };
     const name = i.name ?? (on ? "" : await this.appName() ?? "");
-    const list = Object.entries(offers).filter(([id]) => !running || running.has(id)).map(([plugin, f]) => ({ plugin, label: f.label, chat: !!f.chat, menu: !!f.menu }));
-    const wantsMenu = !!p?.menu || list.some(f => f.menu), appRefused = on && !i.relay && t.state === "unauthorized";
+    const list = Object.entries(offers).filter(([id, f]) => f.chat && (!running || running.has(id))).map(([plugin, f]) => ({ plugin, label: f.label }));
+    const appRefused = on && !i.relay && t.state === "unauthorized";
     this.homeTab.look();
     const join = await this.joining();
     if (join) void this.during(this.joiner.next()).catch(error => this.o.log?.(`joining: ${(error as Error)?.name}`));
@@ -742,16 +729,16 @@ export class SlackService {
     const pages = appPages(b.appId ?? i.app), sh = await this.share.view(), quick = this.quick.view(sh, this.quickly);
     if (quick?.step === "allow") void this.during(this.quick.prepare());
     // An app that runs stays what it is until the person makes it an agent. A new one is one from the start.
-    const mine = on && !!p && (!i.relay || !!relay?.owner), isAgent = i.relay ? sh.agent === true : i.scopes.includes(AGENT_SCOPE), hasMenu = wantsMenu || on && i.scopes.includes(MENU_SCOPE);
+    const mine = on && !!p && (!i.relay || !!relay?.owner), isAgent = i.relay ? sh.agent === true : i.scopes.includes(AGENT_SCOPE);
     return {
       connected: on, state: on ? t.state : "off", reason: t.reason, lastError: t.lastError, others: this.others >= 2,
       team: on || i.relay ? i.team?.name ?? null : null, app: on ? i.app : null, dmUrl: on || i.relay ? dmUrl(i.team?.id, i.app) ?? (i.relay ? botDmUrl(i.team?.id, this.link.bot()) : null) : null,
       pages: { app: manifestPage(b.appId ?? i.app), appLevelTokens: pages.appLevelTokens, oauth: pages.oauth, install: pages.install, appHome: pages.appHome },
-      name, manifest: manifestText(name, wantsMenu, null, !on || isAgent), agent: mine ? { is: isAgent, said: !!i.relay && sh.agentSaid, manifest: i.relay || isAgent ? null : manifestText(name, hasMenu) } : null, createLink: createLink(name, wantsMenu),
+      name, manifest: manifestText(name, null, !on || isAgent), agent: mine ? { is: isAgent, said: !!i.relay && sh.agentSaid, manifest: i.relay || isAgent ? null : manifestText(name) } : null, createLink: createLink(name),
       boxes: { app: b.app ? "checked" : appRefused ? "refused" : on ? "kept" : "empty", bot: b.bot ? "checked" : on && b.refused ? "refused" : on ? "kept" : "empty",
         why: appRefused ? explainSlackError(gone(t.reason), "app") : on && b.refused ? explainSlackError(gone(b.refused), "bot") : null },
-      code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, answersCount: this.theirs(i.relay) && c?.kind === "plugin" ? !!p?.counts : null, menu: there(p?.menu ?? null), offers: list,
-      join, relay, share: { quick, invite, from: invite ? await this.door.from(await this.ownerName()) : null, runBy: await this.door.who(), crowded: this.door.crowded(), keyLeft: await this.quick.keyLeft(), gone: sh.gone, claimUntil: sh.claimUntil, unheard: sh.unheard, install: sh.app && appPages(sh.app.id).install, state: sh.state, tokenLink: TOKEN_LINK, tokensPage: TOKENS_PAGE, host: sh.host, late: sh.late, answered: sh.answered, slack: this.fromSlack(sh.heard), quiet: sh.state === "app" && relay?.state === "joining" && !!this.link.codeAt() && (this.o.now ?? Date.now)() - this.link.codeAt()! > QUIET_MS, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], naming: sh.trouble?.naming ?? null, own: this.own, runsIn: sh.runsIn, createLink: sh.address && createLink(name, true, sh.address), manifest: sh.address && manifestText(name, true, sh.address), update: await this.share.newer(this.asking.version) }, homeOff: on && !!p && this.homeTab.off() && (!i.relay || !!relay?.owner), menuNeeds: on && !i.relay && !!p?.menu && !i.scopes.includes(MENU_SCOPE), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
+      code: on ? await this.line.code() : null, person: p && { id: p.id, user: p.user }, chat, answersCount: this.theirs(i.relay) && c?.kind === "plugin" ? !!p?.counts : null, offers: list,
+      join, relay, share: { quick, invite, from: invite ? await this.door.from(await this.ownerName()) : null, runBy: await this.door.who(), crowded: this.door.crowded(), keyLeft: await this.quick.keyLeft(), gone: sh.gone, claimUntil: sh.claimUntil, unheard: sh.unheard, install: sh.app && appPages(sh.app.id).install, state: sh.state, tokenLink: TOKEN_LINK, tokensPage: TOKENS_PAGE, host: sh.host, late: sh.late, answered: sh.answered, slack: this.fromSlack(sh.heard), quiet: sh.state === "app" && relay?.state === "joining" && !!this.link.codeAt() && (this.o.now ?? Date.now)() - this.link.codeAt()! > QUIET_MS, trouble: sh.trouble && { problem: sh.trouble.problem, fix: sh.trouble.fix }, accounts: sh.trouble?.accounts ?? [], naming: sh.trouble?.naming ?? null, own: this.own, runsIn: sh.runsIn, createLink: sh.address && createLink(name, sh.address), manifest: sh.address && manifestText(name, sh.address), update: await this.share.newer(this.asking.version) }, homeOff: on && !!p && this.homeTab.off() && (!i.relay || !!relay?.owner), waiting: { count: waiting.count, oldest: waiting.oldest, refused: waiting.refused, who: waiting.first && await this.elsewhere(waiting.first), refuser: waiting.firstRefused && await this.elsewhere(waiting.firstRefused) }, move: await this.move.view(fresh),
     };
   }
   private async joining(): Promise<SetupView["join"]> {
@@ -821,12 +808,12 @@ export class SlackService {
     this.socket.wake();
     return answer;
   }
-  private async offered(plugin: string | null, what: "chat" | "menu"): Promise<PluginTarget | null> {
-    if (plugin !== null && !(await this.readOffers())[plugin]?.[what]) throw new Error(what === "chat" ? "That plugin doesn't take messages from Slack." : "That plugin has nothing for the message menu.");
+  private async offered(plugin: string | null): Promise<PluginTarget | null> {
+    if (plugin !== null && !(await this.readOffers())[plugin]?.chat) throw new Error("That plugin doesn't take messages from Slack.");
     return plugin === null ? null : { kind: "plugin", plugin };
   }
   private async wanted(a: { plugin: string | null; agent?: string }): Promise<Target | null> {
-    if (!a.agent) return this.offered(a.plugin, "chat");
+    if (!a.agent) return this.offered(a.plugin);
     const it = await this.agents.get(a.agent);
     if (!it || it.archived) throw new Error("That agent isn't there any more.");
     return { kind: "agent", agent: it.id, label: it.title };
@@ -875,8 +862,6 @@ export class SlackService {
         return this.line.count(p.id, a.yes);
       }
       case "let-go": return this.inbox.letGo();
-      case "menu":
-        return this.line.choose(await person(), { menu: await this.offered(a.plugin, "menu") });
       case "move": return this.move.begin();
       case "move-back": return this.move.back();
       case "join": return this.join(a.line);
@@ -939,16 +924,17 @@ export class SlackService {
   /** A plugin that started before this one was installed or updated offered itself to nobody: asked once a minute at most, while Settings is open. */
   private async askOffers(running: ReadonlySet<string> | null): Promise<void> {
     if (!running || Date.now() - this.offersAsked < (this.o.offersMs ?? OFFERS_MS)) return;
-    const known = await this.readOffers(), may = (plugin: string) => running.has(plugin) && !this.menuless.has(plugin);
+    const known = await this.readOffers(), may = (plugin: string) => running.has(plugin) && !this.offerless.has(plugin);
     // Follow-up takes the messages, and offers itself again when it is asked whether it has an app.
-    const ask = [...MENU_TAKERS.filter(t => may(t.plugin) && !known[t.plugin]?.menu).map(t => ({ ...t, input: { v: 1 } })), ...GIVERS.filter(g => may(g.plugin) && !known[g.plugin]?.chat).map(g => ({ ...g, input: { v: 1, ask: "look" } }))];
+    const ask = GIVERS.filter(g => may(g.plugin) && !known[g.plugin]?.chat).map(g => ({ ...g, input: { v: 1, ask: "look" } }));
     if (!ask.length) return;
     this.offersAsked = Date.now();
     // Paseo writes a call that isn't there into its log as an error: once is enough.
-    await Promise.all(ask.map(async t => { const r = await this.o.call(t.plugin, t.rpc, t.input, OFFER_MS); if (r.status === "absent" && r.reason === "no-method") this.menuless.add(t.plugin); }));
+    await Promise.all(ask.map(async t => { const r = await this.o.call(t.plugin, t.rpc, t.input, OFFER_MS); if (r.status === "absent" && r.reason === "no-method") this.offerless.add(t.plugin); }));
   }
   private async offer(plugin: string, f: Partial<Offer> & { label: string }): Promise<void> {
-    const all = await this.readOffers(), next = { label: f.label, chat: f.chat ?? null, menu: f.menu ?? null };
+    const all = await this.readOffers(), next = { label: f.label, chat: f.chat ?? null };
+    if (!next.chat && !all[plugin]) return;
     if (JSON.stringify(all[plugin]) === JSON.stringify(next)) return;
     this.offers.all = { ...all, [plugin]: next };
     await writeFileAtomic(join(this.root, "offers.json"), JSON.stringify(this.offers.all));

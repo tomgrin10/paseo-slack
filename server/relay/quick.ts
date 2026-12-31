@@ -5,7 +5,7 @@ import type { SlackAuth } from "../slack-api.ts";
 import { homeOf, SlackError } from "../slack-api.ts";
 import { backState, sameText, type Back } from "../../shared/relay/protocol.ts";
 import type { QuickView } from "../../shared/setup.ts";
-import { AGENT_SCOPE, BOT_SCOPES, MENU_SCOPE } from "../../shared/slack.ts";
+import { AGENT_SCOPE, BOT_SCOPES } from "../../shared/slack.ts";
 import { AppMaker, MakeError, tradeCode } from "./make-app.ts";
 import type { RelayLink } from "./link.ts";
 import type { OwnApp, Share } from "./share.ts";
@@ -66,7 +66,7 @@ export class Quick {
   private backOf(host: string): string { return `https://${host}/back`; }
   private host = "";
   private allowLink(a: OwnApp, state: string): string {
-    return `https://slack.com/oauth/v2/authorize?${new URLSearchParams({ client_id: a.client, scope: [...BOT_SCOPES, MENU_SCOPE, ...(a.agent ? [AGENT_SCOPE] : [])].join(","), redirect_uri: this.backOf(this.host), state, ...(a.team ? { team: a.team } : {}) })}`;
+    return `https://slack.com/oauth/v2/authorize?${new URLSearchParams({ client_id: a.client, scope: [...BOT_SCOPES, ...(a.agent ? [AGENT_SCOPE] : [])].join(","), redirect_uri: this.backOf(this.host), state, ...(a.team ? { team: a.team } : {}) })}`;
   }
 
   /** The key a person pasted. Null: the one from the last try. */

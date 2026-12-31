@@ -77,7 +77,7 @@ export class Apps {
       ...(beside ? {
         // Called as the one that runs is called, and its messages go to whoever gets them there.
         suggestName: async () => (await this.current.line.info()).name ?? await this.o.suggestName?.() ?? null,
-        beside: { carry: async () => { const p = await this.current.line.person(); return p && { chat: p.chat, menu: p.menu }; }, ready: () => { void this.takeOver(s).catch(error => this.o.log?.(`the new app didn't take over: ${(error as Error)?.name}`)); } },
+        beside: { carry: async () => { const p = await this.current.line.person(); return p && { chat: p.chat }; }, ready: () => { void this.takeOver(s).catch(error => this.o.log?.(`the new app didn't take over: ${(error as Error)?.name}`)); } },
       } : {}),
     });
     return s;

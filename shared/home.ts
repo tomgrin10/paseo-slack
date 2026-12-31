@@ -10,6 +10,9 @@ export const settingsLink = (server: string | null): string | null => server && 
 export const openButton = (url: string) => ({ type: "actions", elements: [{ type: "button", action_id: HOME_OPEN, style: "primary", text: { type: "plain_text", text: "Open in Paseo", emoji: false }, url }] });
 const words = (text: string) => ({ type: "section", text: { type: "plain_text", text, emoji: false } });
 
+/** The easiest way to hand a message over. Only pictures: of another file an agent gets the name. */
+export const FORWARD = "Forward any message here, and it comes with its pictures.";
+
 /** Who runs a team's app: "you" for the one whose Home it is. */
 export type Admin = { name: string; /** Slack says which account it is. Else only the link this person joined with does. */ signed: boolean } | "you";
 /** The app says it itself, for good: so it also says who said so. */
@@ -21,7 +24,7 @@ export function homeView(a: Answers, server: string | null, admin: Admin | null 
   const name = a.name.replace(/\s+/g, " ").trim().slice(0, 150) || "An agent without a name", link = a.over ? null : openLink(server, a.agent);
   return { type: "home", blocks: [
     { type: "header", text: { type: "plain_text", text: name, emoji: false } },
-    words(a.over ? `This agent${a.over === "archived" ? "'s chat is archived" : " isn't there any more"}. Choose another one in Paseo.` : a.agent ? "This agent answers your new messages here." : "It answers your new messages here."),
+    words(a.over ? `This agent${a.over === "archived" ? "'s chat is archived" : " isn't there any more"}. Choose another one in Paseo.` : `${a.agent ? "This agent" : "It"} answers your new messages here. ${FORWARD}`),
     ...(link ? [openButton(link)] : []),
     ...runs,
   ] };
