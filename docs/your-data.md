@@ -10,7 +10,7 @@ What Paseo for Slack may read, what it keeps and who else can see it. The short 
   internet, with a team's app neither.
 - **With a team's app** the messages, answers and files go through the relay, on the Cloudflare account of the admin of the app. They
   can read what you write to the app, the answers, the files, and what you forward to it, and can write to your agents
-  in your name. Join only if you would let them use your computer. Your Paseo
+  in your name. If the app was made before 0.1.0-beta.12, they can also read a message that you press its old menu entry on. Join only if you would let them use your computer. Your Paseo
   checks itself that a message is really from Slack ([docs/relay.md](relay.md)).
 - The two tokens are files that only your user can read, in Paseo's folder (`plugin-data/slack`). They are never shown
   again, logged or given to an agent. Messages that wait, and files for a day, are kept there too.
