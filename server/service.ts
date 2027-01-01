@@ -323,7 +323,8 @@ export class SlackService {
   /** Slack's Stop button. Only in this person's own chat with the app. */
   private async stopThread(s: { person: string; dm: string; thread: string; at: string }): Promise<void> {
     if (await this.inbox.dm(s.person) !== s.dm) return;
-    const who = await this.threads.of(s.person, s.thread), offer = who?.kind === "plugin" ? (await this.readOffers())[who.plugin] : null;
+    // As in `works`: while the first message of a thread is still being taken, nobody is known for it yet.
+    const who = await this.threads.of(s.person, s.thread) ?? (await this.line.person(s.person))?.chat, offer = who?.kind === "plugin" ? (await this.readOffers())[who.plugin] : null;
     if (who?.kind !== "plugin" || !offer?.stop) return this.agentChat.halt(s);
     // Slack waits for its answer only a moment, and the plugin may take longer.
     void this.during(this.stopPlugin(who.plugin, offer.stop, s)).catch(error => this.o.log?.(`Stop: ${(error as Error)?.name}`));
@@ -349,7 +350,8 @@ export class SlackService {
     if (!p) return no("off", "Slack isn't connected.");
     const who = await this.threads.of(p.id, i.thread) ?? p.chat;
     if (who?.kind !== "plugin" || who.plugin !== i.plugin) return no("not-yours", "Somebody else answers in this thread.");
-    if (!(await this.readOffers())[i.plugin]?.stop) return no("no-stop", "Say in slack.take where Slack's Stop button goes. Slack shows it together with this.");
+    // What it said before an older version came back, it may still end.
+    if (i.status !== "done" && !(await this.readOffers())[i.plugin]?.stop) return no("no-stop", "Say in slack.take where Slack's Stop button goes. Slack shows it together with this.");
     if (!await this.shows()) return no("no-agent", "The app isn't an agent in Slack, so Slack can't show this.");
     const r = await this.working({ person: p.id, thread: i.thread, status: WORK[i.status] });
     return r === "done" ? { told: true } : r === "later" ? no("later", "Slack can't be told right now.", true) : no("refused", "Slack doesn't take this.");
