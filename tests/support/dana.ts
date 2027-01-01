@@ -14,7 +14,7 @@ export async function dana(t: TestContext, over: Partial<ServiceOptions> = {}) {
   const r = await team(), owner = await r.owner(), home = await mkdtemp(join(tmpdir(), "paseo-slack-team-")), logs: string[] = [], agents = new FakeAgents(), got: any[] = [], line = writeLine({ ...r.line, name: "Acme Example", home: HOME });
   const all: SlackService[] = [];
   const make = () => { const s = new SlackService({ paseoHome: home, agents, computer: "Dana's laptop", open: r.open, now: () => r.clock.now, backoff: { min: 5, max: 20 }, lock: { pollMs: 5 }, collect: { quiet: 0, most: 0 }, base: "http://127.0.0.1:9",
-    call: async (_p, rpc, input) => { if (rpc === "helper.take") { got.push(input); return { status: "ok", value: { saved: true } }; } return { status: "absent", reason: "not-installed" } as never; }, hear: async () => "Delete the old one", log: l => logs.push(l), ...over }); all.push(s); return s; };
+    call: async (_p, rpc, input) => { if (rpc === "helper.take") { got.push(input); return { status: "ok", value: { saved: true } }; } if (rpc === "helper.stop") { got.push({ stop: input }); return { status: "ok", value: { stopped: false } }; } return { status: "absent", reason: "not-installed" } as never; }, hear: async () => "Delete the old one", log: l => logs.push(l), ...over }); all.push(s); return s; };
   t.after(async () => { for (const s of all) await s.stop(); await r.end(); await rm(home, { recursive: true, force: true }); });
   const x = {
     r, owner, home, logs, agents, got, line, make, s: make(), folder: join(home, "plugin-data", "slack"),

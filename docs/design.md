@@ -209,7 +209,8 @@ for it; it is answered and dropped.
   If that has joined the same turn, the turn goes on too.
 
 Known limits: all of it was tried only with the stand-in for Slack. Paseo stops whatever runs, without a way to name the turn: one that ends between
-the look and the stop can cost the next one. When a plugin answers instead of an agent, Slack doesn't show that it works, and Stop does nothing. A team's
+the look and the stop can cost the next one. When a plugin answers instead of an agent, it has to say
+itself that it works (`slack.working`) and take the Stop (contract.md): with one that doesn't, Slack shows neither. A team's
 app needs a relay from this version or later. The names on Slack's page for a team's app are from Slack's documentation.
 
 ## Keys and people
