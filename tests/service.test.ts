@@ -334,3 +334,61 @@ test("Follow-up that started before this version is asked again while Settings i
   assert.deepEqual((await s.setup()).offers, [{ plugin: "follow-up", label: "Follow-up's Assistant" }]);
   const asked = calls.length; await s.setup(); assert.equal(calls.length, asked, "and isn't asked any more");
 });
+
+// A plugin that answers says itself that it works, and gets Slack's Stop button (docs/contract.md).
+/** Demo is chosen and has one message. `press`: Stop just after it. */
+async function demoWorks(t: TestContext, offer: { stop?: string } = { stop: "demo.stop" }, over: Partial<ServiceOptions> = {}) {
+  const c = await computer(t, over); await c.pair(); c.slack.scopes.push("assistant:write"); await c.s.act({ do: "check" });
+  c.rpcs["demo.in"] = () => ({ saved: true }); await c.s.take("demo", { label: "Demo", chat: "demo.in", ...offer }); await c.s.act({ do: "chat", plugin: "demo" });
+  const root = c.slack.say("one"); await until("taken", async () => c.calls.some(x => x.rpc === "demo.in") && (await c.s.setup()).waiting.count === 0);
+  const told = () => c.slack.calls.filter(x => x.method === "agents.sessions.setStatus").map(x => [(x.body as any).thread_ts, (x.body as any).status]), at = root.replace(/\d+$/, d => String(Number(d) + 1).padStart(6, "0"));
+  const press = (more = {}) => { c.slack.push("events_api", { type: "event_callback", team_id: FAKE_TEAM.id, event: { type: "agent_session_stopped", user: FAKE_DEVELOPER, channel: FAKE_DM, thread_ts: root, event_ts: at, streaming_message_ts: [], ...more } }); };
+  return { ...c, root, at, told, press, stops: () => c.calls.filter(x => x.rpc === "demo.stop").map(x => x.input), says: (status: "working" | "waiting" | "done", thread = root, plugin = "demo") => c.s.works({ plugin, thread, status }) };
+}
+test("a plugin that answers says that it works, and Slack shows it in that thread", async t => {
+  const c = await demoWorks(t); assert.equal((await c.s.status()).working, true); const hello = c.slack.posts().length;
+  for (const status of ["working", "waiting", "done"] as const) assert.deepEqual(await c.says(status), { told: true });
+  assert.deepEqual(c.told(), [[c.root, "processing"], [c.root, "suspended"], [c.root, "active"]]); assert.equal(c.slack.posts().length, hello, "nothing is written in the chat");
+  c.slack.fail("agents.sessions.setStatus", { status: 500 }, 1); const busy = await c.says("working"); assert.deepEqual([busy.told, busy.refused!.retry], [false, true]);
+  c.slack.fail("agents.sessions.setStatus", { error: "access_denied" }, 1); const no = await c.says("working"); assert.deepEqual([no.told, no.refused!.code, no.refused!.retry], [false, "refused", false]);
+});
+test("it can say so while it still takes the message, and never in somebody else's thread", async t => {
+  const c = await demoWorks(t); let early: unknown;
+  c.rpcs["demo.in"] = async d => { early = await c.says("working", d.ts); return { saved: true }; }; c.slack.say("two"); await until("said", () => !!early); assert.deepEqual(early, { told: true });
+  const n = c.told().length; await c.s.take("other", { label: "Other", chat: "other.in", stop: "other.stop" }); assert.equal((await c.says("working", c.root, "other")).refused!.code, "not-yours");
+  await c.s.act({ do: "chat", plugin: "other" }); assert.equal((await c.says("working", c.root, "other")).refused!.code, "not-yours", "the thread stays with who is in it"); assert.equal(c.told().length, n);
+  assert.deepEqual(await c.says("done"), { told: true }, "also when somebody else was chosen since");
+});
+test("without a place for Stop, or with an app that is no agent, Slack is told nothing, and the plugin why", async t => {
+  const c = await demoWorks(t, {}); assert.equal((await c.says("working")).refused!.code, "no-stop"); c.press(); await new Promise(r => setTimeout(r, 150)); assert.deepEqual([c.stops(), c.told().filter(x => x[1] !== "active")], [[], []]);
+  await c.s.take("demo", { label: "Demo", chat: "demo.in", stop: "demo.stop" }); assert.deepEqual(await c.says("working"), { told: true });
+  c.slack.scopes.splice(c.slack.scopes.indexOf("assistant:write"), 1); await c.s.act({ do: "check" }); assert.equal((await c.says("working")).refused!.code, "no-agent"); assert.equal((await c.s.status()).working, false);
+  await c.s.act({ do: "disconnect" }); assert.equal((await c.says("working")).refused!.code, "off");
+});
+test("Stop in Slack goes to the plugin that has the thread, only from its person, and it says itself when it is over", async t => {
+  const c = await demoWorks(t); await c.says("working"); c.rpcs["demo.stop"] = () => ({ stopped: true });
+  c.press({ user: "U0NOBODY01" }); c.press({ channel: "D0OTHER001" }); await new Promise(r => setTimeout(r, 150)); assert.deepEqual(c.stops(), []);
+  const posts = c.slack.posts().length; c.press(); await until("asked", () => c.stops().length === 1); assert.deepEqual(c.stops()[0], { v: 1, app: FAKE_APP, person: ID, dm: FAKE_DM, thread: c.root, at: c.at });
+  await new Promise(r => setTimeout(r, 150)); assert.deepEqual(c.told(), [[c.root, "processing"]]); await c.says("done"); assert.deepEqual(c.told().at(-1), [c.root, "active"]); assert.equal(c.slack.posts().length, posts);
+});
+test("a plugin that has nothing of it: Slack is told here that it is over", async t => {
+  const c = await demoWorks(t); await c.says("working"); c.rpcs["demo.stop"] = () => ({ stopped: false }); c.press(); await until("over", () => c.told().length === 2); assert.deepEqual([c.told()[1], c.stops().length], [[c.root, "active"], 1]);
+});
+test("Stop while the plugin is away for a moment reaches it; if it never answers the thread says so once, and Slack is acked at once", async t => {
+  const c = await demoWorks(t); await c.says("working"); let n = 0;
+  c.rpcs["demo.stop"] = () => { if (++n < 3) throw Object.assign(new Error("away"), { absent: "not-running" }); return { stopped: true }; }; c.press(); await until("reached", () => n === 3);
+  const posts = () => c.slack.posts().map(p => p.body as any).filter(b => /couldn't stop/.test(b.text)); await new Promise(r => setTimeout(r, 150)); assert.deepEqual(posts(), []);
+  const free: (() => void)[] = []; c.rpcs["demo.stop"] = async () => { await new Promise<void>(r => free.push(r)); return "what?"; }; const acks = c.slack.acks().length; c.press({ event_ts: `${c.at.slice(0, -1)}9` });
+  await until("acked while it is asked", () => c.slack.acks().length === acks + 1 && free.length === 1); for (const k of [1, 2, 3]) { await until("asked", () => free.length === k); free[k - 1]!(); }
+  await until("said", () => posts().length === 1); assert.equal(posts()[0].thread_ts, c.root); assert.match(posts()[0].text, /Demo didn't answer/); await new Promise(r => setTimeout(r, 150)); assert.deepEqual([posts().length, free.length, c.told().length], [1, 3, 1]);
+});
+test("Stop while the plugin still takes the first message of a thread reaches it too", async t => {
+  const c = await demoWorks(t); let free!: () => void, ts = ""; c.rpcs["demo.stop"] = () => ({ stopped: true });
+  c.rpcs["demo.in"] = async d => { ts = d.ts; await c.says("working", ts); await new Promise<void>(r => { free = r; }); return { saved: true }; };
+  c.slack.say("two"); await until("being taken", () => !!free); c.press({ thread_ts: ts, event_ts: ts.replace(/\d+$/, d => String(Number(d) + 1).padStart(6, "0")) }); await until("asked", () => c.stops().length === 1);
+  assert.equal(c.stops()[0].thread, ts); await new Promise(r => setTimeout(r, 150)); assert.deepEqual(c.told(), [[ts, "processing"]]); free();
+});
+test("a plugin whose older version came back can still end what it said", async t => {
+  const c = await demoWorks(t); await c.says("working"); await c.s.take("demo", { label: "Demo", chat: "demo.in" });
+  assert.equal((await c.says("working")).refused!.code, "no-stop"); assert.deepEqual(await c.says("done"), { told: true }); assert.deepEqual(c.told().at(-1), [c.root, "active"]);
+});

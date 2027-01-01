@@ -42,7 +42,7 @@ You need Paseo 0.21 or later, and a Slack workspace where you may make an app.
 </p>
 
 - **The answer comes by itself**, in the thread of your message. When there is none to post, the thread says why.
-- **Slack shows that the agent works** on your message, if the app is an agent in Slack. Slack's Stop button stops the work your message is in, not what the agent does for others. When another plugin gets your messages, Slack shows neither. Tried only with a stand-in for Slack so far.
+- **Slack shows that the agent works** on your message, if the app is an agent in Slack. Slack's Stop button stops the work your message is in, not what the agent does for others. When another plugin gets your messages, both depend on that plugin. Tried only with a stand-in for Slack so far.
 - **Buttons.** The agent can ask you something in Slack, and you answer with a press.
 - **A few messages in a row** reach the agent together, and wait while it works.
 - **A thread stays with its agent.** Pick another one for new messages, and the old threads go on as they were.

@@ -32,7 +32,7 @@ import { addressOf, homeOf, SlackError, type SlackAuth } from "./slack-api.ts";
 import type { PluginCallResult } from "./call-plugin/index.ts";
 import type { PostedRow } from "../shared/chat.ts";
 import { adminWords, FORWARD, openButton, settingsLink, type Admin, type Answers } from "../shared/home.ts";
-import { GIVERS, PLUGIN_ID, type ChatDelivery, savedSchema } from "../shared/contract.ts";
+import { GIVERS, PLUGIN_ID, type ChatDelivery, type Refusal, savedSchema, stoppedSchema, type StopPress } from "../shared/contract.ts";
 import type { SendInput } from "./out.ts";
 import { relayPeople, type ActInput, type PasteAnswer, type RelayView, type SetupView } from "../shared/setup.ts";
 import { AGENT_SCOPE, BOT_TOKEN_SHAPE, botDmUrl, createLink, dmUrl, manifestText, SLACK_BOT_TOKEN } from "../shared/slack.ts";
@@ -77,11 +77,14 @@ export type ServiceOptions = {
   /** This app is set up beside the one that runs: who gets the messages there, and what happens when its person is in. */
   beside?: { carry: () => Promise<{ chat: Target | null } | null>; ready: () => void };
 };
-export type Offer = { label: string; chat: string | null };
+export type Offer = { label: string; chat: string | null; /** Where it gets Slack's Stop button. */ stop?: string };
 const FILE_MAX = 50 * 1024 * 1024, NO_AGENTS = async (): Promise<never> => { throw new Error("Paseo can't be asked."); };
 /** Tries come once a minute at least: a longer pause between two means nobody was looking. */
 const GONE_MS = 10 * 60_000, TRIED_MS = 3 * 60_000;
 const OFFER_MS = 1_000, OFFERS_MS = 60_000, OTHERS_MS = 60_000, OTHERS_TRIES = 3, LINK_MS = 3_000, ASK_MS = 50;
+/** A Stop is for now: a plugin that isn't there by then is never told. */
+const STOP_TRIES = 3, STOP_MS = 5_000;
+const WORK = { working: "processing", waiting: "suspended", done: "active" } as const;
 
 /** A code that was sent is here in a second or two. After this the page says what is missing. */
 const QUIET_MS = 20_000;
@@ -318,7 +321,41 @@ export class SlackService {
     if (read?.is === "stop") await this.stopThread(read);
   }
   /** Slack's Stop button. Only in this person's own chat with the app. */
-  private async stopThread(s: { person: string; dm: string; thread: string; at: string }): Promise<void> { if (await this.inbox.dm(s.person) === s.dm) await this.agentChat.halt(s); }
+  private async stopThread(s: { person: string; dm: string; thread: string; at: string }): Promise<void> {
+    if (await this.inbox.dm(s.person) !== s.dm) return;
+    // As in `works`: while the first message of a thread is still being taken, nobody is known for it yet.
+    const who = await this.threads.of(s.person, s.thread) ?? (await this.line.person(s.person))?.chat, offer = who?.kind === "plugin" ? (await this.readOffers())[who.plugin] : null;
+    if (who?.kind !== "plugin" || !offer?.stop) return this.agentChat.halt(s);
+    // Slack waits for its answer only a moment, and the plugin may take longer.
+    void this.during(this.stopPlugin(who.plugin, offer.stop, s)).catch(error => this.o.log?.(`Stop: ${(error as Error)?.name}`));
+  }
+  private async stopPlugin(plugin: string, rpc: string, s: { person: string; dm: string; thread: string; at: string }): Promise<void> {
+    const { app } = await this.line.info(); if (!app) return;
+    const press: StopPress = { v: 1, app, person: s.person, dm: s.dm, thread: s.thread, at: s.at };
+    for (let n = 1; n <= STOP_TRIES && !this.stopped; n++) {
+      const r = await this.o.call(plugin, rpc, press, STOP_MS), said = r.status === "ok" ? stoppedSchema.safeParse(r.value).data : null;
+      // Slack goes on showing that somebody works until it is told.
+      if (said) { if (!said.stopped) await this.working({ person: s.person, thread: s.thread, status: "active" }); return; }
+      if (n < STOP_TRIES) await sleep(backoffMs(n, this.o.backoff ?? { min: 1_000, max: 4_000 }));
+    }
+    if (!this.stopped) await this.out.send({ key: `no-stop:${s.thread}:${s.at}`, person: s.person, thread: s.thread, text: `I couldn't stop this: ${await this.chatOf({ kind: "plugin", plugin })} didn't answer. Press Stop again in a moment, or stop it in Paseo.` });
+  }
+  /**
+   * `slack.working`. Nothing of it is kept here: who works also says when it is over. Only in a thread that plugin has, so none
+   * speaks for an agent, and only with a place for Stop, because Slack shows that button too.
+   */
+  async works(i: { plugin: string; person?: string; thread: string; status: keyof typeof WORK }): Promise<{ told: boolean; refused?: Refusal }> {
+    const no = (code: string, words: string, retry = false) => ({ told: false, refused: { code, words, retry } });
+    const p = await this.line.connected() ? await this.line.person(i.person) : null;
+    if (!p) return no("off", "Slack isn't connected.");
+    const who = await this.threads.of(p.id, i.thread) ?? p.chat;
+    if (who?.kind !== "plugin" || who.plugin !== i.plugin) return no("not-yours", "Somebody else answers in this thread.");
+    // What it said before an older version came back, it may still end.
+    if (i.status !== "done" && !(await this.readOffers())[i.plugin]?.stop) return no("no-stop", "Say in slack.take where Slack's Stop button goes. Slack shows it together with this.");
+    if (!await this.shows()) return no("no-agent", "The app isn't an agent in Slack, so Slack can't show this.");
+    const r = await this.working({ person: p.id, thread: i.thread, status: WORK[i.status] });
+    return r === "done" ? { told: true } : r === "later" ? no("later", "Slack can't be told right now.", true) : no("refused", "Slack doesn't take this.");
+  }
   /** Of a team's app only the owner's computer knows whether it is an agent. The others ask, and a no is one. */
   private async shows(): Promise<boolean> { const i = await this.line.info(); return i.relay ? (await this.share.view()).agent !== false : i.scopes.includes(AGENT_SCOPE); }
   /** Whether the app works on something, for Slack to show. */
@@ -705,7 +742,7 @@ export class SlackService {
   async status() {
     const [i, p, on] = [await this.line.info(), await this.line.person(), await this.line.connected()];
     return { v: 1 as const, shared: true as const, counts: !this.theirs(i.relay) || !!p?.counts, connected: on, state: i.relay ? this.state() : this.socket.status().state, app: on ? i.app : null, team: on ? i.team?.id ?? null : null, scopes: on ? i.scopes : [],
-      person: p && { id: p.id, user: p.user, team: p.team, dm: await this.inbox.dm(p.id) }, chat: p?.chat?.kind === "plugin" ? p.chat.plugin : null, agent: p?.chat?.kind === "agent" ? p.chat.agent : null, menu: null };
+      person: p && { id: p.id, user: p.user, team: p.team, dm: await this.inbox.dm(p.id) }, chat: p?.chat?.kind === "plugin" ? p.chat.plugin : null, agent: p?.chat?.kind === "agent" ? p.chat.agent : null, working: on && await this.shows(), menu: null };
   }
 
   // What Settings and the tools do (shared/setup.ts).
@@ -933,7 +970,7 @@ export class SlackService {
     await Promise.all(ask.map(async t => { const r = await this.o.call(t.plugin, t.rpc, t.input, OFFER_MS); if (r.status === "absent" && r.reason === "no-method") this.offerless.add(t.plugin); }));
   }
   private async offer(plugin: string, f: Partial<Offer> & { label: string }): Promise<void> {
-    const all = await this.readOffers(), next = { label: f.label, chat: f.chat ?? null };
+    const all = await this.readOffers(), next: Offer = { label: f.label, chat: f.chat ?? null, ...(f.stop ? { stop: f.stop } : {}) };
     if (!next.chat && !all[plugin]) return;
     if (JSON.stringify(all[plugin]) === JSON.stringify(next)) return;
     this.offers.all = { ...all, [plugin]: next };

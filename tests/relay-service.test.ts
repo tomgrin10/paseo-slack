@@ -248,3 +248,11 @@ test("through a team's app too: Slack shows that the agent works, and Stop stops
   await stop(SAM); await stop(); await until("stopped", () => x.agents.canceled.length > 0); await x.s.agentChat.turnEnded("agent-one", turn, "canceled");
   await until("said", () => x.r.slack.posts.some(p => /^I was stopped/.test(p.text) && p.thread_ts === thread_ts)); await until("over", () => x.r.slack.statuses.at(-1)!.status === "active");
 });
+test("through a team's app too: another plugin says that it works, and gets the Stop", async t => {
+  const x = await dana(t); await x.s.take("helper", { label: "Helper", chat: "helper.take", stop: "helper.stop" }); await x.join();
+  await x.r.post(x.r.message("Is the deploy done?")); await until("taken", () => x.got.length === 1); const thread = (x.got[0] as any).ts as string;
+  assert.deepEqual(await x.s.works({ plugin: "helper", thread, status: "working" }), { told: true }); assert.deepEqual(x.r.slack.statuses, [{ channel_id: DANA.dm, thread_ts: thread, status: "processing" }]);
+  const e = JSON.parse(x.r.message("x")), at = x.r.ts(), stop = (who: typeof DANA) => x.r.post(JSON.stringify({ ...e, event: { type: "agent_session_stopped", user: who.user, channel: who.dm, thread_ts: thread, event_ts: at, streaming_message_ts: [] } }));
+  await stop(SAM); await stop(DANA); await until("over", () => x.r.slack.statuses.length === 2);
+  assert.deepEqual([x.got.length, x.got[1].stop.thread, x.got[1].stop.at, x.got[1].stop.dm], [2, thread, at, DANA.dm]); assert.equal(x.r.slack.statuses[1]!.status, "active");
+});

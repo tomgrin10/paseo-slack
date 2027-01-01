@@ -47,15 +47,23 @@ export const statusRpc = defineRpc({ name: "slack.status", input: z.object({ v: 
   person: z.object({ id: z.string(), user: z.string(), team: z.string(), dm: z.string().nullable() }).nullable(),
   /** The bot token's permissions, once Slack said them. */
   scopes: z.array(z.string()), /** The plugin that gets the messages, or the agent. */
+  /** Whether Slack can show that somebody works on a message (`slack.working`). Missing in 0.1.0-beta.12 and before. */ working: z.boolean(),
   chat: z.string().nullable(), agent: z.string().nullable(), /** Always null: the message menu went away. Older plugins still read it. */ menu: z.null(),
 }) });
 export const takeRpc = defineRpc({ name: "slack.take", input: z.object({ v: V, plugin: pluginId, label: z.string().trim().min(1).max(60),
-  chat: rpcName.nullable().default(null), /** From older plugins, and refused. */ menu: rpcName.nullable().optional() }), output: z.object({ chat: z.boolean(), menu: z.literal(false) }) });
+  chat: rpcName.nullable().default(null), /** Your RPC for Slack's Stop button (`StopPress`). */ stop: rpcName.nullable().default(null), /** From older plugins, and refused. */ menu: rpcName.nullable().optional() }), output: z.object({ chat: z.boolean(), menu: z.literal(false) }) });
 export const sendRpc = defineRpc({ name: "slack.send", input: z.object({ v: V, key: z.string().min(1).max(300), person: z.string().optional(), text: z.string().min(1).max(40_000),
   thread: ts.nullable().default(null), blocks: blocks.optional(), plain: z.boolean().optional() }),
   output: z.object({ sent: z.boolean(), ts: z.string().nullable(), dm: z.string().nullable(), duplicate: z.boolean().optional(), refused: refusalSchema.optional() }) });
 export const editRpc = defineRpc({ name: "slack.edit", input: z.object({ v: V, person: z.string().optional(), ts, text: z.string().min(1).max(40_000), blocks: blocks.optional() }),
   output: z.object({ edited: z.boolean(), refused: refusalSchema.optional() }) });
+/** What Slack shows in a thread: that you work on it, that you wait for the person, or nothing any more. */
+export const workingRpc = defineRpc({ name: "slack.working", input: z.object({ v: V, plugin: pluginId, person: z.string().optional(), thread: ts, status: z.enum(["working", "waiting", "done"]) }),
+  output: z.object({ told: z.boolean(), refused: refusalSchema.optional() }) });
+/** Slack's Stop button in a thread you have, pressed at `at` (a Slack time: what was written after it goes on). The same press can come twice. */
+export type StopPress = { v: 1; app: string; person: string; dm: string; thread: string; at: string };
+/** `true`: you stop it, and say `done` once it is over. `false`: you have nothing of it, and Slack is told that it is over. */
+export const stoppedSchema = z.object({ stopped: z.boolean() });
 export const fileRpc = defineRpc({ name: "slack.file", input: z.object({ v: V, file: z.string().min(1).max(200), max: z.number().int().positive().max(200 * 1024 * 1024).default(50 * 1024 * 1024) }),
   output: z.object({ state: z.enum(["ready", "loading", "refused"]), path: z.string().nullable(), bytes: z.number(), type: z.string(), refused: refusalSchema.optional() }) });
 export const viewRpc = defineRpc({ name: "slack.view", input: z.discriminatedUnion("do", [

@@ -2,7 +2,7 @@ import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin
 import { Apps } from "./server/apps.ts";
 import { gitFirstName, PaseoLink } from "./server/paseo.ts";
 import { agentTools, slackTools } from "./server/tools.ts";
-import { editRpc, fileRpc, sendRpc, statusRpc, takeRpc, viewRpc } from "./shared/contract.ts";
+import { editRpc, fileRpc, sendRpc, statusRpc, takeRpc, viewRpc, workingRpc } from "./shared/contract.ts";
 import { pictureRpc, POSTED_KIND } from "./shared/chat.ts";
 import { RULES } from "./shared/message.ts";
 import { actNextRpc, actRpc, agentsRpc, appsRpc, claimLinkRpc, inviteLinkRpc, pasteRpc, sayWhoRpc, setupRpc, teamLineRpc } from "./shared/setup.ts";
@@ -30,9 +30,10 @@ export default function contribute(server: PluginServerContext) {
 
   // For other plugins (docs/contract.md).
   server.handle(statusRpc, () => apps.current.status());
-  server.handle(takeRpc, ({ plugin, label, chat }) => apps.current.take(plugin, { label, chat }));
+  server.handle(takeRpc, ({ plugin, label, chat, stop }) => apps.current.take(plugin, { label, chat, ...(stop ? { stop } : {}) }));
   server.handle(sendRpc, ({ v: _v, ...input }) => apps.current.send(input));
   server.handle(editRpc, ({ v: _v, ...input }) => apps.current.out.edit(input));
+  server.handle(workingRpc, ({ v: _v, ...input }) => apps.current.works(input));
   server.handle(fileRpc, ({ file, max }) => apps.current.files.get(file, max));
   server.handle(viewRpc, input => apps.current.view(input));
 
